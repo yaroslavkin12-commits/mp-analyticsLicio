@@ -27,6 +27,13 @@ test('PostgreSQL: полный импорт, откат сбоя, запрет �
   assert.equal(Number((await db.query("SELECT amount FROM finance_daily WHERE sku='new'")).rows[0].amount),120);
   assert.equal(await importHistory('finance_daily','defly',[r('2026-11-02','1',1)],cols,key,[],{preserveIncompleteDays:true}),0);
   assert.throws(()=>prepare('finance_daily','defly',[r('2026-02-31','bad')],cols,key));
+  await db.exec(`CREATE TABLE sales_geo_daily(cabinet TEXT,date DATE,offer_id TEXT,region TEXT,city TEXT,qty INT,PRIMARY KEY(cabinet,date,offer_id,region,city))`);
+  const geoCols = ['cabinet','date','offer_id','region','city','qty'], geoKey = geoCols.slice(0,5);
+  const geo = (date, offer, quantity) => ['defly',date,offer,'Москва','',quantity];
+  await importHistory('sales_geo_daily','defly',[geo('2026-11-15','A',10),geo('2026-11-15','B',7)],geoCols,geoKey);
+  assert.equal(await importHistory('sales_geo_daily','defly',[geo('2026-11-15','A',5),geo('2026-11-28','A',6)],geoCols,geoKey,[],{preserveIncompleteDays:true}),1);
+  assert.deepEqual((await db.query('SELECT date::text date, sum(qty)::int qty FROM sales_geo_daily GROUP BY date ORDER BY date')).rows,
+    [{date:'2026-11-15',qty:17},{date:'2026-11-28',qty:6}]);
   await db.exec(`CREATE TABLE ad_product_stocks(id BIGSERIAL PRIMARY KEY,cabinet TEXT,platform TEXT,snapshot_date DATE,sku BIGINT,offer_id TEXT,fbo_present INT,fbo_reserved INT,fbs_present INT,fbs_reserved INT)`);
   const {saveStockSnapshot}=require('../src/lib/stockSnapshot'),stock=(date,offer,q)=>['defly','ozon',date,null,offer,q,0,0,0];
   await saveStockSnapshot('defly','2025-11-02',[stock('2025-11-02','old',10)]);

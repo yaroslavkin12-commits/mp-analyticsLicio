@@ -582,9 +582,12 @@ async function syncGeoFromSheet(cabinet, { requireRows = false } = {}) {
     if (requireRows) throw new Error('Выгрузка GeoOrders пуста или недоступна');
     return { rows: 0 };
   }
-  const saved = await replaceRange('sales_geo_daily', cabinet, out, ['cabinet', 'date', 'offer_id', 'sku', 'region', 'city', 'qty', 'revenue', 'cancelled', 'updated_at'],
-    ['cabinet', 'date', 'offer_id', 'region', 'city'], ['updated_at']);
-  return { rows: saved };
+  let warning = null;
+  const saved = await require('../../lib/historyImport').importHistory('sales_geo_daily', cabinet, out,
+    ['cabinet', 'date', 'offer_id', 'sku', 'region', 'city', 'qty', 'revenue', 'cancelled', 'updated_at'],
+    ['cabinet', 'date', 'offer_id', 'region', 'city'], ['updated_at'],
+    { preserveIncompleteDays: requireRows, onIncomplete: message => { warning = message; } });
+  return { rows: saved, warning };
 }
 
 // ── Выкуп, цены/комиссии и финансы (для «% выкупа», юнит-экономики и P&L) ──

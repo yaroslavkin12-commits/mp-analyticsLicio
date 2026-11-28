@@ -1,6 +1,7 @@
 // История в Postgres не зависит от скользящего окна внешней таблицы.
 // Нет DELETE диапазона: входящие ключи обновляются атомарно, пропавшие ключи
-// уже известного дня считаются неполной выгрузкой и блокируют весь импорт.
+// уже известного дня считаются неполной выгрузкой. Для подключённых отчётов
+// пропускаем только такие дни, сохраняя их строки без изменений.
 const {getPool}=require('../db');
 const rowDiff=require('./rowDiff');
 const TABLES=new Set(['finance_daily','buyout_daily','sales_geo_daily','stock_cluster_daily','search_query_daily']);
@@ -45,7 +46,7 @@ async function importHistory(table,cabinet,rows,columns,conflict,skip=[],{partia
   const missing=(await client.query(`SELECT t.date::text AS date,COUNT(*)::int AS missing FROM ${ident(table)} t WHERE t.cabinet=$1 AND t.date IN (SELECT DISTINCT date FROM history_stage) AND NOT EXISTS (SELECT 1 FROM history_stage s WHERE ${join}) GROUP BY t.date ORDER BY t.date`,[cabinet])).rows;
   if(!partial&&missing.length){
    const message=`Неполная выгрузка ${table} (${cabinet}): отсутствуют сохранённые строки за ${missing.slice(0,5).map(r=>r.date+' ('+r.missing+')').join(', ')}. Эти дни сохранены без изменений.`;
-   if(!preserveIncompleteDays||table!=='finance_daily')throw Object.assign(Error(message),{code:'INCOMPLETE_HISTORY'});
+   if(!preserveIncompleteDays||!['finance_daily','sales_geo_daily'].includes(table))throw Object.assign(Error(message),{code:'INCOMPLETE_HISTORY'});
    // Неполный старый день не мешает обновлять остальные полные дни.
    // Удаляем только временные входящие строки, рабочую историю не трогаем.
    const deferred=new Set(missing.map(r=>r.date));
