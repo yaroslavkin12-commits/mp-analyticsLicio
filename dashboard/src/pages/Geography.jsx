@@ -123,7 +123,11 @@ export default function Geography({ cabinet }) {
   const [sel, setSel] = useState('');
   const [brand, setBrand] = useState('');
   const [search, setSearch] = useState('');
-  const [metric, setMetric] = useState('revenue');
+  const [chosenMetric, setMetric] = useState('revenue');
+  const moneyMissing = !!data?.rows.some(r => r[3] > 0) && !data.rows.some(r => r[4] > 0);
+  const metric = moneyMissing ? 'orders' : chosenMetric;
+  const lastDate = data?.available?.max;
+  const incomplete = lastDate && lastDate < dateTo;
   const [open, setOpen] = useState(() => new Set());
   const [region, setRegion] = useState(null);
   const [mDim, setMDim] = useState('cat');
@@ -300,7 +304,7 @@ export default function Geography({ cabinet }) {
       <td className="r"><span className="s-part"><i style={{ width: `${Math.min(100, (g.share || 0) * 3)}%` }} /><b className="n">{pct1(g.share)}</b></span></td>
       <td className="r"><Delta value={g.delta} unit="pp" goodWhen="neutral" title={`Доля в прошлом периоде: ${pct1(g.pshare)}`} /></td>
       <td className="n r">{fmtInt(g.qty)}</td>
-      <td className="n r">{g.qty ? fmtInt(g.rev / g.qty) : '—'}</td>
+      <td className="n r">{g.qty && !moneyMissing ? fmtInt(g.rev / g.qty) : '—'}</td>
       <td className="n r">{g.qty + g.canc ? pct1(g.canc / (g.qty + g.canc) * 100) : '—'}</td>
       <td className="r">{view.filtered ? <IndexPill v={g.index} /> : <span className="muted">—</span>}</td>
     </tr>
@@ -320,7 +324,7 @@ export default function Geography({ cabinet }) {
               {brandsList.map(b => <option key={b} value={b}>{b}</option>)}
             </select>
           )}
-          <span className="a-seg">{[['revenue', 'по сумме'], ['orders', 'по штукам']].map(([k, l]) => <button key={k} type="button" className={metric === k ? 'on' : ''} onClick={() => setMetric(k)}>{l}</button>)}</span>
+          <span className="a-seg">{[['revenue', 'по сумме'], ['orders', 'по штукам']].map(([k, l]) => <button key={k} type="button" disabled={k === 'revenue' && moneyMissing} className={metric === k ? 'on' : ''} onClick={() => setMetric(k)}>{l}</button>)}</span>
           <label className="sw" title="Выключено — федеральные округа, включено — области (кластеры доставки) внутри округов">
             <input type="checkbox" checked={byRegion} onChange={e => setByRegion(e.target.checked)} /><i />по областям
           </label>
@@ -328,6 +332,13 @@ export default function Geography({ cabinet }) {
         </div>
         <CategoryNav tops={topCats} value={sel} onChange={setSel} childrenOf={path=>[...new Set(arts.filter(a=>a.cat.startsWith(path+SEP)).map(a=>a.cat.split(SEP)[path.split(SEP).length]).filter(Boolean))]} />
       </div>
+
+      {(incomplete || moneyMissing) && (
+        <div className="a-hint" role="status" style={{ margin: '8px 0 12px' }}>
+          {incomplete && `Последние данные по географии — ${dayjs(lastDate).format('DD.MM.YYYY')}. `}
+          {moneyMissing && 'За выбранный период суммы заказов отсутствуют. Показаны заказы в штуках.'}
+        </div>
+      )}
 
       {noData ? (
         <div className="a-card" style={{ padding: 24, lineHeight: 1.6 }}>
@@ -340,7 +351,7 @@ export default function Geography({ cabinet }) {
         <>
           <div className={`a-kpis s-kpis ${loading ? 'a-loading' : ''}`}>
             <div className="a-kpi"><span className="lbl">{metric === 'revenue' ? 'Заказано, ₽' : 'Заказы, шт'}</span><span className="val n">{fmtV(view.tot)}</span>
-              <span className="sub"><Delta value={view.totPrev ? (view.tot - view.totPrev) / view.totPrev * 100 : null} /> к прошлому периоду</span></div>
+              <span className="sub"><Delta value={!incomplete && view.totPrev ? (view.tot - view.totPrev) / view.totPrev * 100 : null} /> к прошлому периоду</span></div>
             <div className="a-kpi"><span className="lbl">Кластеров с заказами</span><span className="val n">{view.regions.filter(g => g.v > 0).length}</span>
               <span className="sub">{view.districts.length} округов и стран</span></div>
             <div className="a-kpi"><span className="lbl">Москва и область</span><span className="val n">{pct1(view.tot ? moscow / view.tot * 100 : null)}</span>
@@ -381,7 +392,7 @@ export default function Geography({ cabinet }) {
                         <td className="r"><span className="s-part"><i style={{ width: `${Math.min(100, d.share || 0)}%` }} /><b className="n">{pct1(d.share)}</b></span></td>
                         <td className="r"><Delta value={d.delta} unit="pp" goodWhen="neutral" /></td>
                         <td className="n r">{fmtInt(d.qty)}</td>
-                        <td className="n r">{d.qty ? fmtInt(d.rev / d.qty) : '—'}</td>
+                        <td className="n r">{d.qty && !moneyMissing ? fmtInt(d.rev / d.qty) : '—'}</td>
                         <td className="n r">{d.qty + d.canc ? pct1(d.canc / (d.qty + d.canc) * 100) : '—'}</td>
                         <td className="r">{view.filtered ? <IndexPill v={d.index} /> : <span className="muted">—</span>}</td>
                       </tr>

@@ -731,7 +731,7 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
   // prevMode — прошлый период: финансы прошлого периода и заказы артикула за него (a.prev).
   const finCalc = (finPer, prevMode, arts = node.arts) => {
     if (!finPer && !unitK) return null;
-    let selAd = 0, sRub = 0, sQty = 0, oz = 0, cost = 0, noCost = 0, fp = 0, fPay = 0, fQty = 0, fCost = 0, fAny = false, taxBase = 0;
+    let selAd = 0, sRub = 0, sQty = 0, oz = 0, cost = 0, noCost = 0, fp = 0, fPay = 0, fQty = 0, fRev = 0, fCost = 0, fAny = false, taxBase = 0;
     const selDay = finPer ? new Float64Array(finPer.nd) : null;
     const taxDay = finPer ? new Float64Array(finPer.nd) : null; // налог — по дням, как в «P&L» (день с отрицательной базой — 0)
     for (const a of arts) {
@@ -748,7 +748,7 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
       if (k && prevMode) {
         if ((a.prev?.orders || 0) > 0 || (a.prev?.spend || 0) > 0) {
           const r = unitProfit(k, { ordRub: a.prev.revenue, ordQty: a.prev.orders, ads: a.prev.spend }, tax);
-          fp += r.profit; fPay += r.payout; fQty += r.expQty; fCost += r.cost; fAny = true;
+          fp += r.profit; fPay += r.payout; fQty += r.expQty; fRev += r.expRev; fCost += r.cost; fAny = true;
         }
       } else if (k && (a.tOrders > 0 || a.tSpend > 0)) {
         for (let d = 0; d < N; d++) {
@@ -757,7 +757,7 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
           if (!ordRub && !ordQty && !ads) continue;
           const fs = fbsDay.get(a.o + '|' + dates[d]);
           const r = unitProfit(k, { ordRub, ordQty, ads, fbs: fs }, tax);
-          fp += r.profit; fPay += r.payout; fQty += r.expQty; fCost += r.cost; fAny = true;
+          fp += r.profit; fPay += r.payout; fQty += r.expQty; fRev += r.expRev; fCost += r.cost; fAny = true;
         }
       }
     }
@@ -782,6 +782,8 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
     const payQty = useBuyoutPayout ? buyoutFact?.qty : sQty;
     const profit = finPer && pay != null ? pay - cost - taxBase * tax / 100 : null;
     return {
+      marginForecast: fAny && fRev > 0 ? fp / fRev * 100 : null,
+      marginActual: profit != null && sRub > 0 ? profit / sRub * 100 : null,
       roiForecast: returnOnCost(fAny ? fp : null, fCost),
       roiActual: returnOnCost(profit, cost, noCost > 0),
       has: !!finPer, sRub, sQty, pay, checkSale: sQty > 0 ? sRub / sQty : null, paySale: pay != null && payQty > 0 ? pay / payQty : null,
@@ -1229,12 +1231,20 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
           <span className="val n" style={{ color: finK?.profit < 0 ? 'var(--a-bad)' : undefined }}>{finK?.has ? fmtInt(finK.profit) : (isWbCabinet(cabinet) ? '—' : '…')}</span>
           <span className="sub"><Delta value={finKP?.has && finK?.has ? dP(finK.profit, finKP.profit) : null} /> {fin?.pnl?._operational ? 'финансы пока не подключены' : finK?.noCost ? `без себестоимости: ${finK.noCost} арт.` : `налог ${tax}%`}</span>
         </div>
-        <div className="a-kpi" title="Фактическая прибыль / выручка с выкупов периода — как «Маржа» в P&L">
-          <span className="lbl">Маржа факт, %</span>
-          {(() => { const mg = finK?.pay != null && finK.sRub > 0 ? finK.profit / finK.sRub * 100 : null, mp = finKP?.profit != null && finKP.sRub > 0 ? finKP.profit / finKP.sRub * 100 : null; return (<>
-            <span className="val n" style={{ color: mg !== null && mg < 0 ? 'var(--a-bad)' : undefined }}>{finK?.has ? (mg === null ? '—' : fmtPct(mg)) : (isWbCabinet(cabinet) ? '—' : '…')}</span>
-            <span className="sub"><Delta value={mg !== null && mp !== null ? mg - mp : null} unit="pp" /> к прошлому периоду</span>
-          </>); })()}
+        <div className="a-kpi s-roi-kpi">
+          {[
+            ['Маржа прогноз', 'marginForecast', 'Прогноз чистой прибыли / ожидаемая выручка с учётом процента выкупа × 100%.'],
+            ['Маржа факт', 'marginActual', 'Фактическая чистая прибыль / выручка с выкупов × 100%.'],
+          ].map(([label, key, hint]) => {
+            const value = finK?.[key], prev = finKP?.[key];
+            return (
+              <div className="s-roi-half" key={key} title={hint}>
+                <span className="lbl">{label}</span>
+                <span className="val n" style={{ color: value < 0 ? 'var(--a-bad)' : undefined }}>{fmtPct(value)}</span>
+                {Number.isFinite(value) && Number.isFinite(prev) && <span className="sub"><Delta value={value - prev} unit="pp" title="К прошлому периоду" /></span>}
+              </div>
+            );
+          })}
         </div>
         <div className="a-kpi s-roi-kpi" title="Чистая прибыль / себестоимость × 100%. Учитываются артикулы с заполненной себестоимостью.">
           {[

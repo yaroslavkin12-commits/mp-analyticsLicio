@@ -925,12 +925,12 @@ function collectGeo_(cab, days, agg, buy) {
     const st = String(p.status || '');
     const cancelled = /cancel/i.test(st);
     const delivered = st === 'delivered';
-    (p.products || []).forEach(function (prod) {
+    (p.products || []).forEach(function (prod, i) {
       const q = Number(prod.quantity) || 1;
       const key = [cab.id, d, prod.offer_id || '', cluster].join('|');
       const r = agg[key] || (agg[key] = [cab.id, d, prod.offer_id || '', String(prod.sku || ''), cluster, 0, 0, 0]);
       if (cancelled) r[7] += q;
-      else { r[5] += q; r[6] += q * (parseRuNumber_(prod.price) || 0); }
+      else { r[5] += q; r[6] += q * (postingPrice_(p, prod, i) || 0); }
       const bk = [cab.id, d, prod.offer_id || ''].join('|');
       const b = buy[bk] || (buy[bk] = [cab.id, d, prod.offer_id || '', String(prod.sku || ''), 0, 0, 0, 0, 0]);
       b[4] += q;
@@ -939,11 +939,9 @@ function collectGeo_(cab, days, agg, buy) {
       n++;
     });
   }
-  try { eachFboPosting_(cab, since, to, { analytics_data: false, financial_data: true }, function (p) { add(p, 'FBO'); }); }
-  catch (e) { Logger.log('География FBO ' + cab.id + ': ' + e.message); }
+  eachFboPosting_(cab, since, to, { analytics_data: false, financial_data: true }, function (p) { add(p, 'FBO'); });
   Utilities.sleep(1000); // лимит запросов в секунду
-  try { eachFbsPosting_(cab, since, to, { analytics_data: false, financial_data: true }, function (p) { add(p, 'FBS'); }); }
-  catch (e) { Logger.log('География FBS ' + cab.id + ': ' + e.message); }
+  eachFbsPosting_(cab, since, to, { analytics_data: false, financial_data: true }, function (p) { add(p, 'FBS'); });
   return n;
 }
 
@@ -981,8 +979,11 @@ function replaceWindow_(sheetName, headers, rows, window, dateCol, keepRow, keyC
 function syncGeo(days) {
   const window = typeof days === 'number' ? days : 10;
   const agg = {}, buy = {};
-  getCabinets_().forEach(function (cab) {
-    try { Logger.log('География ' + cab.id + ': позиций ' + collectGeo_(cab, window, agg, buy)); } catch (e) { Logger.log('География ' + cab.id + ': ' + e.message); }
+  const cabinets = getCabinets_().filter(sellerHeaders_);
+  if (!cabinets.length) throw new Error('География: нет ключей Seller API');
+  // При сбое одной из схем не заменяем ранее собранное окно неполными данными.
+  cabinets.forEach(function (cab) {
+    Logger.log('География ' + cab.id + ': позиций ' + collectGeo_(cab, window, agg, buy));
   });
   const rows = Object.keys(agg).map(function (k) { const r = agg[k]; r[6] = Math.round(r[6] * 100) / 100; return r; });
   const brows = Object.keys(buy).map(function (k) { return buy[k]; });
