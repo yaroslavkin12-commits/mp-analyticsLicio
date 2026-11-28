@@ -27,6 +27,8 @@ test('Licio включён в автообновление из таблицы �
 test('Одновременные ручные обновления магазинов выполняются по очереди; Defly сохраняет финансовый импорт',async()=>{
  const s=scheduler();s.requestRefresh('licio',30);s.requestRefresh('defly',30);await idle(s,['licio','defly']);
  const shops=s.calls.map(x=>x[0]);assert.equal(shops.lastIndexOf('licio')<shops.indexOf('defly'),true);
- assert.ok(s.calls.some(([c,n,o])=>c==='defly'&&n==='syncFinanceFromSheet'&&o.coreOnly===false));
+ assert.ok(s.calls.some(([c,n,o])=>c==='defly'&&n==='syncFinanceFromSheet'&&o.coreOnly===false&&o.includeGeo===false));
+ assert.ok(s.calls.some(([c,n,o])=>c==='defly'&&n==='syncGeoFromSheet'&&o.requireRows===true));
+ assert.ok(!s.calls.some(([c,n])=>c==='licio'&&n==='syncGeoFromSheet'));
  assert.equal(s.max(),4,'Параллельны только четыре части рекламы одного магазина');
 });

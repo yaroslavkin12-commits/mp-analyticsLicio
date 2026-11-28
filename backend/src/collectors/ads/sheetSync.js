@@ -551,7 +551,7 @@ async function syncCpcBidsFromSheet(cabinet) {
 
 // География заказов (вкладка GeoOrders): день × артикул × регион × город.
 let geoTableReady = false;
-async function syncGeoFromSheet(cabinet) {
+async function syncGeoFromSheet(cabinet, { requireRows = false } = {}) {
   if (!geoTableReady) {
     await query(`CREATE TABLE IF NOT EXISTS sales_geo_daily (
       cabinet VARCHAR(32) NOT NULL, date DATE NOT NULL, offer_id VARCHAR(128) NOT NULL, sku BIGINT,
@@ -560,12 +560,11 @@ async function syncGeoFromSheet(cabinet) {
     geoTableReady = true;
   }
   const rows = await fetchSheetRows('GeoOrders', cabinet);
-  if (rows === null) return { rows: 0 };
   // Регион Ozon в списках отправлений почти всегда пустой — тогда берём
   // кластер доставки. Таблица хранит полные данные за свои 45 дней, поэтому
   // диапазон дат из неё заменяем целиком (без дублей и «хвостов» после отмен).
   const map = new Map();
-  for (const r of rows) {
+  for (const r of rows || []) {
     if (r.cabinet !== cabinet || !r.offer_id || !r.date) continue;
     // Только кластер доставки (регион/город Ozon отдаёт не всегда).
     const region = (String(r.cluster || '').trim() || 'Кластер не указан').slice(0, 128);
@@ -579,7 +578,10 @@ async function syncGeoFromSheet(cabinet) {
     map.set(k, [cabinet, date, r.offer_id, r.sku ? num(r.sku) || null : null, region, city, Math.round(num(r.qty)), num(r.revenue), Math.round(num(r.cancelled)), new Date()]);
   }
   const out = [...map.values()];
-  if (!out.length) return { rows: 0 };
+  if (!out.length) {
+    if (requireRows) throw new Error('Выгрузка GeoOrders пуста или недоступна');
+    return { rows: 0 };
+  }
   const saved = await replaceRange('sales_geo_daily', cabinet, out, ['cabinet', 'date', 'offer_id', 'sku', 'region', 'city', 'qty', 'revenue', 'cancelled', 'updated_at'],
     ['cabinet', 'date', 'offer_id', 'region', 'city'], ['updated_at']);
   return { rows: saved };
@@ -678,7 +680,7 @@ async function importPrices(cabinet) {
   return total;
 }
 
-async function syncFinanceFromSheet(cabinet, { coreOnly = false } = {}) {
+async function syncFinanceFromSheet(cabinet, { coreOnly = false, includeGeo = true } = {}) {
   // Отдельная задача 'finance' раз в час (см. jobs.js) — со своим, более
   // длинным таймаутом: вкладки большие (Finance ~30 тыс. строк).
   await ensureFinTables();
@@ -698,7 +700,7 @@ async function syncFinanceFromSheet(cabinet, { coreOnly = false } = {}) {
   if (!coreOnly) {
     try { total += await importFinance(); }
     catch (error) { financeError = error; }
-    await importReport('География', async () => (await syncGeoFromSheet(cabinet)).rows || 0);
+    if (includeGeo) await importReport('География', async () => (await syncGeoFromSheet(cabinet)).rows || 0);
     await importReport('Поисковые запросы', () => syncQueriesIncremental(cabinet));
     await importReport('Продажи по месяцам', async () => {
       const mon = await fetchSheetRows('AnalyticsMonthly', cabinet);

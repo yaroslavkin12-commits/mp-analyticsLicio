@@ -16,6 +16,7 @@ const {
   syncCampaignSkusFromSheet,
   syncAdDetailsFromSheet,
   syncFinanceFromSheet,
+  syncGeoFromSheet,
   cleanupSheetJunk,
 } = require('./sheetSync');
 const { collectDiscounts } = require('./ozonDiscounts');
@@ -132,6 +133,13 @@ async function catalogThenRefresh(c) {
   return res;
 }
 
+// География скачивается независимо от длинной очереди вкладок финансов.
+const usesGeoJob = cabinet => cabinet !== 'licio' && !!sheetId(cabinet);
+const GEO_JOB = {
+  id: 'geo', every: HOUR, hard: 105 * 1000,
+  run: cabinet => syncGeoFromSheet(cabinet, { requireRows: true }),
+};
+
 // Порядок важен: каталог нужен раньше всех (SKU -> артикул).
 const JOBS = [
   { id: 'catalog', every: 6 * HOUR, run: c => catalogThenRefresh(c) },
@@ -155,15 +163,14 @@ const JOBS = [
       () => collectClicks(c, { dateFrom: mskDate(59), dateTo: mskDate(0) }),
       () => syncStatsFromSheet(c)) },
   // Выкуп, цены/комиссии и финансы (юнит-экономика, P&L, % выкупа) — только из таблицы.
-  { id: 'finance', every: 1 * HOUR, hard: 170 * 1000, run: c => withTimeout(syncFinanceFromSheet(c, { coreOnly: false }), 160000, 'finance(таблица)') },
+  { id: 'finance', every: 1 * HOUR, hard: 170 * 1000, run: c => withTimeout(syncFinanceFromSheet(c, { coreOnly: false, includeGeo: !usesGeoJob(c) }), 160000, 'finance(таблица)') },
   { id: 'analytics_full', every: 20 * HOUR, run: c => withSheetFallback(c, 'analytics_full',
       () => collectProductAnalytics(c, { dateFrom: mskDate(59), dateTo: mskDate(0) }),
       () => syncAnalyticsFromSheet(c)) },
 ];
 
-// Все магазины используют полный импорт для аналитики, финансов,
-// географии, поисковых запросов и складов; задачи идут в общей очереди.
-function jobsForCabinet() { return JOBS; }
+// География не зависит от готовности каталога. В Licio остаётся прежний импорт.
+function jobsForCabinet(cabinet) { return usesGeoJob(cabinet) ? [GEO_JOB, ...JOBS] : JOBS; }
 
 // Уведомления о новых заказах (вкладка «Уведомления») — для ВСЕХ кабинетов
 // (Licio и Defly), заказы берутся из вкладки Orders Google-таблицы (её
