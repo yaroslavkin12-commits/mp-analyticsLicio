@@ -9,8 +9,11 @@ async function status() {
   if (legacyReady) return { keyConnected: keys[0]?.connected === true, legacyReady, locked };
   try {
     const r = await axios.get(LEGACY + '/api/auth/feature-status', { timeout: 7000, validateStatus: () => true });
-    legacyReady = r.status === 200 && r.data?.categoryAccessVersion === 1;
-    locked = legacyReady && r.data.auth === true;
+    // Render подтверждает остановку владельцем своим заголовком маршрутизации.
+    // Обычный 503 не считается закрытием старого адреса.
+    const suspended = r.status === 503 && r.headers?.['x-render-routing'] === 'suspend-by-user';
+    legacyReady = suspended || (r.status === 200 && r.data?.categoryAccessVersion === 1);
+    locked = suspended || (legacyReady && r.data?.auth === true);
   } catch {}
   return { keyConnected: keys[0]?.connected === true, legacyReady, locked };
 }
