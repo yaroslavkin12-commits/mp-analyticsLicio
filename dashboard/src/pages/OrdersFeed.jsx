@@ -1,3 +1,4 @@
+import WbArticle from '../components/WbArticle';
 import { isWbCabinet } from '../lib/cabinets';
 import CategoryNav from '../components/CategoryNav';
 import QuickPeriods from '../components/QuickPeriods';
@@ -309,7 +310,7 @@ export default function OrdersFeed({ cabinet }) {
                         <tr className={`${x.self ? 'of-self' : ''} ${x.st === 'cancelled' ? 'of-cancel' : ''} ${picked.has(key(x)) ? 'pr-in-order' : ''}`}>
                           {isOrders && <td><input type="checkbox" checked={picked.has(key(x))} onChange={() => toggle(x)} /></td>}
                           <td className="l n">{isBuyouts ? dateLabel?.format('DD.MM') : t ? t.format('HH:mm') : '—'}<small className="of-sub">{x.p}</small></td>
-                          <td className="l"><div className="a-art"><div style={{ minWidth: 0 }}><div className="id">{x.o || x.sku}</div><div className="model" title={x.n}>{x.n}</div><div className="of-cat">{String(x.cat || '').split(' / ').slice(-1)[0]}</div></div></div></td>
+                          <td className="l"><div className="a-art"><div style={{ minWidth: 0 }}><div className="id">{isWbCabinet(cabinet) ? <WbArticle article={x.o || x.sku} sku={x.sku} /> : x.o || x.sku}</div><div className="model" title={x.n}>{x.n}</div><div className="of-cat">{String(x.cat || '').split(' / ').slice(-1)[0]}</div></div></div></td>
                           <td className="n r">{x.qty}</td>
                           <td className="n r" title={x.est ? 'Ozon не передал цену в заказе — показана цена продавца на день заказа из истории цен' : undefined}>{x.est ? '≈' : ''}{fmtInt(x.price)}</td>
                           <td className={`n r ${payout < 0 ? 's-down' : ''}`} title={payoutDetail}><b>{fmtInt(payout)}</b></td>

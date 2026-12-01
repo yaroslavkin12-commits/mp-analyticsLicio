@@ -4,7 +4,7 @@ const positive = value => Number.isFinite(Number(value)) && Number(value) > 0 ? 
 
 module.exports = function wbDiscounts(datasets, articles, dates, prefs, daily = [], latest = []) {
   const sources = new Map(datasets.map(source => [source.kind, source]));
-  const items = articles.map(({ o, n, cat }) => ({ o, n, cat, sellerNow: null, days: {}, storefront: {}, storefrontNow: null }));
+  const items = articles.map(({ o, n, cat, sku }) => ({ o, n, cat, sku, sellerNow: null, days: {}, storefront: {}, storefrontNow: null }));
   const byOffer = new Map(items.map(item => [item.o.toLowerCase(), item]));
   const bySku = new Map((sources.get('catalog')?.rows || []).map(row => [String(row.nmId), byOffer.get(String(row.offer || '').toLowerCase())]));
   for (const article of articles) if (article.sku && !bySku.has(article.sku)) bySku.set(article.sku, byOffer.get(article.o.toLowerCase()));

@@ -1,3 +1,4 @@
+import WbArticle from '../components/WbArticle';
 import { isWbCabinet } from '../lib/cabinets';
 import AdHypotheses from './AdHypotheses';
 import FloatingInfo from '../components/FloatingInfo';
@@ -1067,7 +1068,7 @@ function Detail({ cabinet, unitCoefficients, taxPct, articles, dates, mode, even
     <div className="a-dwrap a-dwrap2">
       <div className="a-dhead">
         {!isAggregate
-          ? <><b className="a-dh-id">{offerId}</b><span className="a-dh-nm">{a?.productName}</span></>
+          ? <><b className="a-dh-id">{isWbCabinet(cabinet) ? <WbArticle article={offerId} sku={a?.sku} /> : offerId}</b><span className="a-dh-nm">{a?.productName}</span></>
           : <><b className="a-dh-id">{articles.length} арт.</b><span className="a-dh-nm">итого по списку</span></>}
         {!isAggregate && <AdKinds cpcAll={cpcAll} cpo={a?.cpo} cpoOn={isCpoActive(a?.cpo, campaigns)} />}
         {!isAggregate && a?.cpo && !a.cpo.enabled && <span className="tag off" title={cpoText(a.cpo)}>ОЗЗ выкл</span>}
@@ -1262,7 +1263,7 @@ function Matrix({ rows, dates, mode, cabinet, scopeLabel, scopeActive, controls 
             {models.map(({ a, m }) => (
               <tr key={a.offerId}>
                 <td className="a-ad-status"><AdLive article={a} /></td>
-                <td className="lbl" title={a.productName || ''}>{a.offerId} <span style={{ color: 'var(--a-ink3)', fontSize: 11 }}>{shortModel(a.productName)}</span></td>
+                <td className="lbl" title={a.productName || ''}>{isWbCabinet(cabinet) ? <WbArticle article={a.offerId} sku={a.sku} /> : a.offerId} <span style={{ color: 'var(--a-ink3)', fontSize: 11 }}>{shortModel(a.productName)}</span></td>
                 <td className="tot">{fmtBy(totalOf(m), cfg.fmt)}</td>
                 <td className="stk">{fmtInt(m.stockNow)}</td>
                 {(() => { const [lo, hi] = metric === 'sppPct' ? rangeOf(dates.map(d => m.byDate[d]?.sppPct)) : [null, null]; return dates.map(d => {
@@ -1839,7 +1840,7 @@ function AdsReport({ cabinet, dateFrom, dateTo, mode, search, refresh, setArtOpt
               {dragEnabled && <span className="a-handle" title="Перетащите, чтобы поменять порядок">⠿</span>}
               <span className="a-chev">▶</span>
               <div style={{ minWidth: 0 }}>
-                <div className="id">{a.offerId}</div>
+                <div className="id">{isWbCabinet(cabinet) ? <WbArticle article={a.offerId} sku={a.sku} /> : a.offerId}</div>
                 <div className="model" title={a.productName || ''}>{shortModel(a.productName)}</div>
               </div>
               {isGroup && members[a.offerId] === tab && (

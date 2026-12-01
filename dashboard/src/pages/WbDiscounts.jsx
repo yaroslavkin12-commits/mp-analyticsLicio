@@ -5,6 +5,7 @@ import { getWbDiscounts } from '../api';
 import ArtSearch, { artMatch } from '../components/ArtSearch';
 import CategoryNav from '../components/CategoryNav';
 import DateRangePicker from '../components/DateRangePicker';
+import WbArticle from '../components/WbArticle';
 import QuickPeriods from '../components/QuickPeriods';
 import { ChartPane, niceScale, useTip } from './AdsStats2';
 
@@ -112,14 +113,16 @@ export default function WbDiscounts({ cabinet, active }) {
         <thead><tr><th>{view === 'articles' ? 'Артикул' : 'Категория'}</th><th>Цена продавца сейчас, от</th><th>С WB Кошельком</th><th>Скидка на витрине</th><th>Цена продавца по заказам</th><th>Цена покупателя по заказам</th><th>Разница, %</th><th>Заказов с двумя ценами</th></tr></thead>
         <tbody>
           <tr className="s-total"><td><button className="a-btn ghost" onClick={() => setDetail(detail === 'all' ? null : 'all')} aria-expanded={detail === 'all'}>Итого</button></td><td>—</td><td>—</td><td>—</td>{prices(summary).map((p, i) => <td key={i}>{p}</td>)}<td>{discount(summary)}</td><td>{summary[2]}</td></tr>
-          {(view === 'articles' ? filtered.map(row => [row.o, row.n, row.sellerNow, row.value, row.storefrontNow]) : [...groups].map(([name, rows]) => [name, '', null, total(rows.map(row => row.value))])).map(([name, title, current, value, snapshot]) =>
-            <tr key={name}><td><button type="button" className="a-btn ghost" onClick={() => setDetail(detail === name ? null : name)} aria-expanded={detail === name}>{name}</button>{title && <small className="muted"> {title}</small>}</td><td>{price(current)}</td><td title={snapshot ? dayjs(snapshot.at).format('DD.MM.YYYY HH:mm') : undefined}>{price(snapshot?.buyer)}</td><td>{snapshot ? discount([snapshot.seller, snapshot.buyer, 1]) : '—'}</td>{prices(value).map((p, i) => <td key={i}>{p}</td>)}<td>{discount(value)}</td><td>{value[2]}</td></tr>)}
+          {(view === 'articles' ? filtered.map(row => [row.o, row.n, row.sellerNow, row.value, row.storefrontNow, row.sku]) : [...groups].map(([name, rows]) => [name, '', null, total(rows.map(row => row.value))])).map(([name, title, current, value, snapshot, sku]) =>
+            <tr key={name}><td>{view === 'articles' && <WbArticle article={name} sku={sku} />}
+              <button type="button" className="a-btn ghost" onClick={() => setDetail(detail === name ? null : name)} aria-expanded={detail === name}
+                aria-label={view === 'articles' ? `История цен ${name}` : undefined}>{view === 'articles' ? (detail === name ? '▾' : '▸') : name}</button>{title && <small className="muted"> {title}</small>}</td><td>{price(current)}</td><td title={snapshot ? dayjs(snapshot.at).format('DD.MM.YYYY HH:mm') : undefined}>{price(snapshot?.buyer)}</td><td>{snapshot ? discount([snapshot.seller, snapshot.buyer, 1]) : '—'}</td>{prices(value).map((p, i) => <td key={i}>{p}</td>)}<td>{discount(value)}</td><td>{value[2]}</td></tr>)}
         </tbody>
       </table>
       {!filtered.length && !loading && !error && <div className="a-hint" style={{ padding: 14 }}>Под выбранные фильтры ничего не найдено.</div>}
     </div>
     {detail && <div className="a-card" style={{ marginTop: 14, overflowX: 'auto' }}>
-      <div className="a-bar" style={{ padding: 12 }}><b>История по дням · {detail === 'all' ? 'Итого' : detail}</b><button type="button" className="a-btn ghost" onClick={() => setDetail(null)}>Свернуть</button></div>
+      <div className="a-bar" style={{ padding: 12 }}><b>История по дням · {detail === 'all' ? 'Итого' : view === 'articles' ? <WbArticle article={detail} sku={detailItems[0]?.sku} /> : detail}</b><button type="button" className="a-btn ghost" onClick={() => setDetail(null)}>Свернуть</button></div>
       {trend.some(row => row.buyer !== null) && <ResponsiveContainer width="100%" height={225}>
         <LineChart data={trend} margin={{ top: 12, right: 24, left: 12 }}>
           <CartesianGrid stroke="var(--a-line)" vertical={false} />

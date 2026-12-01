@@ -33,7 +33,7 @@ export function buildBuyoutsFeed(data, tax, shareAt) {
       if (!sold && !returned && !revenue && !payout && !(financial && day.profit)) continue;
       const selfQty = selfByDay.get(key) || 0;
       rows.push({
-        o: article.o, n: article.n, cat: article.cat, date: day.date, qty, revenue, sold, saleRub,
+        o: article.o, sku: article.sku, n: article.n, cat: article.cat, date: day.date, qty, revenue, sold, saleRub,
         price: sold > 0 && saleRub > 0 ? saleRub / sold : null,
         payout, fees: day.ozonX, ads: day.ads, payoutPerBuyout: payout != null && qty > 0 ? payout / qty : null,
         profit: financial && (qty === selfQty || data.cost?.[ai] > 0) ? day.profit : null,
