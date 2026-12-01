@@ -5,7 +5,8 @@ import { getWbDiscounts } from '../api';
 import ArtSearch, { artMatch } from '../components/ArtSearch';
 import CategoryNav from '../components/CategoryNav';
 import DateRangePicker from '../components/DateRangePicker';
-import DiscountSummaryChart, { DiscountChartCard } from '../components/DiscountSummaryChart';
+import QuickPeriods from '../components/QuickPeriods';
+import { ChartPane, niceScale, useTip } from './AdsStats2';
 
 const SEP = ' / ';
 const money = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 0 });
@@ -23,6 +24,8 @@ export default function WbDiscounts({ cabinet, active }) {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
   const [detail, setDetail] = useState(null);
+  const [hover, setHover] = useState(null);
+  const tip = useTip();
   const [view, setView] = useState('articles');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -44,11 +47,15 @@ export default function WbDiscounts({ cabinet, active }) {
   const filtered = useMemo(() => items.filter(row =>
     (!category || row.cat === category || row.cat.startsWith(category + SEP)) && artMatch(row.o, row.n, search)
   ), [items, category, search]);
-  const series = useMemo(() => (data?.dates || []).map(day => {
-    const values = filtered.flatMap(row => row.days[day] ? [row.days[day]] : []);
-    const value = total(values);
-    return { day, avgPct: discountPct(value), articles: values.length, orders: value[2] };
-  }), [data, filtered]);
+  const dates = data?.dates || [];
+  const values = useMemo(() => (data?.dates || []).map(day =>
+    discountPct(total(filtered.flatMap(row => row.days[day] ? [row.days[day]] : [])))
+  ), [data, filtered]);
+  const points = values.filter(Number.isFinite);
+  const series = points.length ? [{
+    key: 'discount', label: 'Средняя скидка покупателя', fmt: 'pct', color: 'var(--a-accent)',
+    kind: 'line', side: 'left', values, scale: niceScale(Math.min(...points), Math.max(...points), true),
+  }] : [];
   const groups = new Map();
   const depth = category ? category.split(SEP).length + 1 : 1;
   for (const row of filtered) {
@@ -63,9 +70,11 @@ export default function WbDiscounts({ cabinet, active }) {
     date, seller: n ? seller / n : null, buyer: n ? buyer / n : null,
   }));
   return <div className="mpui sa-page">
+    {tip.node}
     <div className="page-sticky"><div className="a-top">
       <h1>Соинвест WB</h1>
       <ArtSearch options={items} value={search} onChange={v => { setSearch(v); setDetail(null); }} placeholder="Артикул или название" />
+      <QuickPeriods from={range[0]} to={range[1]} onChange={(from, to) => setRange([from, to])} periods={[7, 14, 30, 90]} />
       <DateRangePicker from={range[0]} to={range[1]} onChange={(from, to) => setRange([from, to])} />
       <button type="button" className="a-btn" disabled={loading} onClick={() => setRevision(n => n + 1)}>Обновить</button>
       {data?.pricesAt && <span className="a-hint">Цены продавца на {dayjs(data.pricesAt).format('DD.MM.YYYY HH:mm')}</span>}
@@ -73,7 +82,17 @@ export default function WbDiscounts({ cabinet, active }) {
     <CategoryNav tops={[...new Set(items.map(row => row.parts[0]))]} value={category}
       onChange={value => { setCategory(value); setDetail(null); }}
       childrenOf={path => [...new Set(items.filter(row => row.cat.startsWith(path + SEP)).map(row => row.parts[path.split(SEP).length]).filter(Boolean))]} />
-    {!error && <DiscountChartCard><DiscountSummaryChart series={series} loading={loading} /></DiscountChartCard>}
+    {!error && <div className="a-card" style={{ padding: 14 }}>
+      <div className="a-bar" style={{ marginBottom: 8 }}>
+        <b style={{ fontSize: 14 }}>Как менялась скидка покупателя{category ? ` · ${category.split(SEP).pop()}` : ''}</b>
+        <span className="a-hint">По заказам с обеими ценами</span>
+      </div>
+      {loading ? <div className="a-empty" role="status">Загрузка истории…</div>
+        : series.length ? <>
+          <ChartPane dates={dates} series={series} events={[]} tip={tip} height={220} showX onHover={setHover} hoverIdx={hover} />
+          <div className="s-legend"><span><i style={{ background: series[0].color }} />{series[0].label}</span></div>
+        </> : <div className="a-empty">Нет заказов с обеими ценами за выбранный период</div>}
+    </div>}
     <div className="a-bar" style={{ margin: '16px 0 8px', flexWrap: 'wrap' }}>
       <span className="a-seg">{[['articles', 'По артикулам'], ['categories', 'По категориям']].map(([id, title]) =>
         <button type="button" key={id} className={view === id ? 'on' : ''} aria-pressed={view === id} onClick={() => { setView(id); setDetail(null); }}>{title}</button>)}</span>
