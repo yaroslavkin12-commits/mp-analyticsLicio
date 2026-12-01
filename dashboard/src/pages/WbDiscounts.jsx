@@ -5,11 +5,16 @@ import { getWbDiscounts } from '../api';
 import ArtSearch, { artMatch } from '../components/ArtSearch';
 import CategoryNav from '../components/CategoryNav';
 import DateRangePicker from '../components/DateRangePicker';
+import DiscountSummaryChart, { DiscountChartCard } from '../components/DiscountSummaryChart';
 
 const SEP = ' / ';
 const money = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 0 });
 const price = n => n == null ? '—' : money.format(n);
-const discount = ([seller, buyer, count]) => count && seller > 0 ? ((1 - buyer / seller) * 100).toFixed(1).replace('.', ',') + '%' : '—';
+const discountPct = ([seller, buyer, count]) => count > 0 && seller > 0 ? (1 - buyer / seller) * 100 : null;
+const discount = value => {
+  const pct = discountPct(value);
+  return pct == null ? '—' : pct.toFixed(1).replace('.', ',') + '%';
+};
 const total = values => values.reduce(([seller, buyer, count], row) => [seller + row[0], buyer + row[1], count + row[2]], [0, 0, 0]);
 const prices = ([seller, buyer, count]) => [price(count ? seller / count : null), price(count ? buyer / count : null)];
 
@@ -36,7 +41,14 @@ export default function WbDiscounts({ cabinet, active }) {
     return () => { cancelled = true; };
   }, [cabinet, active, range, revision]);
   const items = useMemo(() => (data?.items || []).map(row => ({ ...row, parts: row.cat.split(SEP), value: total(Object.values(row.days)) })), [data]);
-  const filtered = items.filter(row => (!category || row.cat === category || row.cat.startsWith(category + SEP)) && artMatch(row.o, row.n, search));
+  const filtered = useMemo(() => items.filter(row =>
+    (!category || row.cat === category || row.cat.startsWith(category + SEP)) && artMatch(row.o, row.n, search)
+  ), [items, category, search]);
+  const series = useMemo(() => (data?.dates || []).map(day => {
+    const values = filtered.flatMap(row => row.days[day] ? [row.days[day]] : []);
+    const value = total(values);
+    return { day, avgPct: discountPct(value), articles: values.length, orders: value[2] };
+  }), [data, filtered]);
   const groups = new Map();
   const depth = category ? category.split(SEP).length + 1 : 1;
   for (const row of filtered) {
@@ -61,6 +73,7 @@ export default function WbDiscounts({ cabinet, active }) {
     <CategoryNav tops={[...new Set(items.map(row => row.parts[0]))]} value={category}
       onChange={value => { setCategory(value); setDetail(null); }}
       childrenOf={path => [...new Set(items.filter(row => row.cat.startsWith(path + SEP)).map(row => row.parts[path.split(SEP).length]).filter(Boolean))]} />
+    {!error && <DiscountChartCard><DiscountSummaryChart series={series} loading={loading} /></DiscountChartCard>}
     <div className="a-bar" style={{ margin: '16px 0 8px', flexWrap: 'wrap' }}>
       <span className="a-seg">{[['articles', 'По артикулам'], ['categories', 'По категориям']].map(([id, title]) =>
         <button type="button" key={id} className={view === id ? 'on' : ''} aria-pressed={view === id} onClick={() => { setView(id); setDetail(null); }}>{title}</button>)}</span>

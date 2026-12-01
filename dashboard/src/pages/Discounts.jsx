@@ -1,12 +1,12 @@
 import { createPortal } from 'react-dom';
-import { barSignals } from '../lib/chartSignals';
+import DiscountSummaryChart, { DiscountChartCard } from '../components/DiscountSummaryChart';
 import React, { useState, useEffect, useCallback } from 'react';
 import ArtSearch, { artMatch, isExactArt } from '../components/ArtSearch';
 import WbDiscounts from './WbDiscounts';
 import { isWbCabinet } from '../lib/cabinets';
 import SoinvestCats from './SoinvestCats';
 import {
-  ResponsiveContainer, BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Cell,
+  ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
 } from 'recharts';
 import {
   getDiscounts, getDiscountsSummary, getDiscountsFeed, getDiscountSettings, saveDiscountSettings,
@@ -48,18 +48,6 @@ function ChangeBadge({ value }) {
     <span style={{ color: up ? 'var(--ok, #10b981)' : 'var(--danger, #ef4444)', fontWeight: 600 }}>
       {up ? '▲' : '▼'} {Math.abs(value).toFixed(1)} п.п.
     </span>
-  );
-}
-
-function SummaryTooltip({ active, payload, label }) {
-  if (!active || !payload?.length) return null;
-  const p = payload[0].payload;
-  return (
-    <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 10px', fontSize: 12 }}>
-      <div style={{ color: 'var(--text2)', marginBottom: 4 }}>{new Date(label).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })}</div>
-      <div style={{ fontWeight: 600 }}>{p.avgPct.toFixed(1)}% средняя скидка</div>
-      <div style={{ color: 'var(--text3)' }}>{p.articles} артикулов</div>
-    </div>
   );
 }
 
@@ -239,29 +227,6 @@ function ArticleHistory({ history }) {
   );
 }
 
-function SummaryChart({ summary, loading, trafficLight = true }) {
-  if (loading) return <div style={{ padding: 32, textAlign: 'center', color: 'var(--text2)' }}>Загрузка…</div>;
-  const series = summary?.series || [];
-  if (!series.length) return <div style={{ padding: 32, textAlign: 'center', color: 'var(--text3)' }}>Нет данных за выбранный период</div>;
-  const today = trafficLight ? new Date().toLocaleDateString('en-CA',{timeZone:'Europe/Moscow'}) : new Date().toISOString().slice(0,10);
-  const signals = barSignals(series.map(s=>s.avgPct),{dates:series.map(s=>s.day),metric:'avgPct',pending:series.map(s=>s.day>=today)});
-  return (
-    <ResponsiveContainer width="100%" height={220}>
-      <BarChart data={series} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-        <CartesianGrid stroke="var(--border)" vertical={false} />
-        <XAxis dataKey="day" tickFormatter={d => new Date(d).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })}
-          stroke="var(--text3)" fontSize={11} tickLine={false} axisLine={{ stroke: 'var(--border)' }} />
-        <YAxis stroke="var(--text3)" fontSize={11} tickLine={false} axisLine={false} width={40}
-          tickFormatter={v => `${v}%`} domain={['dataMin - 2', 'dataMax + 2']} />
-        <Tooltip content={<SummaryTooltip />} cursor={{ fill: 'var(--surface2)' }} />
-        <Bar dataKey="avgPct" radius={[4, 4, 0, 0]}>
-          {series.map((s, i) => <Cell key={i} fill={trafficLight ? signals[i].color : s.day === today ? 'var(--accent-oz-light, #93c5fd)' : 'var(--accent-oz)'} />)}
-        </Bar>
-      </BarChart>
-    </ResponsiveContainer>
-  );
-}
-
 function ArticlesTab({ cabinet, days, setDays, headerTarget }) {
   const [data, setData] = useState(null);
   const [summary, setSummary] = useState(null);
@@ -368,10 +333,9 @@ function ArticlesTab({ cabinet, days, setDays, headerTarget }) {
         ))}
       </div>
 
-      <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: 16, marginBottom: 14 }}>
-        <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text2)', marginBottom: 10 }}>Средняя скидка покупателя</div>
-        <SummaryChart summary={summary} loading={summaryLoading} trafficLight={cabinet!=='licio'} />
-      </div>
+      <DiscountChartCard>
+        <DiscountSummaryChart series={summary?.series} loading={summaryLoading} trafficLight={cabinet!=='licio'} />
+      </DiscountChartCard>
 
       <div style={{ fontSize: 12.5, color: 'var(--text3)', marginBottom: 12, lineHeight: 1.5 }}>
         Соинвест — доля скидки, которую Ozon покрывает сам за счёт своей комиссии (аналог СПП на Wildberries).
