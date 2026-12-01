@@ -33,7 +33,7 @@ async function saveConnection() {
   await chrome.storage.local.set({server:document.getElementById('server').value.trim(),apiKey:document.getElementById('apiKey').value.trim()});
 }
 async function render() {
-  renderCards(); renderAgent();
+  renderCards(); renderAgent(); renderWbPrices();
   document.getElementById('ver').textContent = 'v' + chrome.runtime.getManifest().version;
   const { lastRun, server, apiKey, authError, connectionCheck } = await chrome.storage.local.get(['lastRun', 'server', 'apiKey', 'authError', 'connectionCheck']);
   const check = document.getElementById('connectionStatus');
@@ -90,4 +90,29 @@ document.getElementById('checkConnection').addEventListener('click', async () =>
   await saveConnection();
   const b=document.getElementById('checkConnection'); b.disabled=true;
   try { await chrome.runtime.sendMessage({type:'checkConnection'}); } finally { b.disabled=false;render(); }
+});
+
+async function renderWbPrices() {
+  const { wbPriceRun: state } = await chrome.storage.local.get('wbPriceRun');
+  const el = document.getElementById('wbStatus');
+  const running = state?.running && Date.now() - Date.parse(state.at) < 180000;
+  el.textContent = !state ? 'Разрешите сбор один раз. После этого карточки обновляются, пока браузер открыт.'
+    : running ? 'Собираем цены WB…'
+    : [fmt(state.at), 'сохранено ' + state.saved + ' из ' + state.checked, state.error].filter(Boolean).join(' · ');
+}
+
+document.getElementById('runWbPrices').addEventListener('click', async () => {
+  const status = document.getElementById('wbStatus');
+  const nmId = document.getElementById('wbNmId').value.trim();
+  if (nmId && !/^[1-9]\d{0,14}$/.test(nmId)) {
+    status.textContent = 'Введите числовой артикул с карточки Wildberries';
+    return;
+  }
+  const allowed = await chrome.permissions.request({ origins: ['https://www.wildberries.ru/*', 'https://wildberries.ru/*'] });
+  if (!allowed) return;
+  await saveConnection();
+  const button = document.getElementById('runWbPrices');
+  button.disabled = true;
+  try { await chrome.runtime.sendMessage({ type: 'runWbPrices', nmId }); }
+  finally { button.disabled = false; renderWbPrices(); }
 });

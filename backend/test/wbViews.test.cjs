@@ -90,3 +90,19 @@ test('WB: пробел между сохранёнными периодами о
  const s=model(ds).sales();assert.equal(s.rows.find(r=>r[0]===0&&r[1]===1)[5],null);assert.equal(s.availability.orders,false);
  const {mergeCoverage}=require('../src/lib/wbHistory');assert.deepEqual(mergeCoverage({from:'2026-10-01',to:'2026-10-02'},{from:'2026-10-03',to:'2026-10-05'}),[['2026-10-01','2026-10-05']]);
 });
+
+test('витрина WB сохраняет скидку за день без заказа и отдельную цену по заказу', () => {
+  const discounts = require('../src/lib/wbDiscounts');
+  const dates = ['2026-11-30', '2026-12-01'];
+  const articles = [{ o: 'Hon7-7-2K', n: 'Чехлы', cat: 'Чехлы', sku: '256199890' }];
+  const datasets = [
+    { kind: 'prices', rows: [{ nmId: 256199890, price: 19017 }], meta: {} },
+    { kind: 'orders', rows: [{ nmId: 256199890, date: dates[0], price: 19804, customerPrice: 15419 }] },
+  ];
+  const observations = [{ nm_id: '256199890', day: dates[1], seller: '19017', buyer: '14940', count: '1' }];
+  const latest = [{ nm_id: '256199890', seller_price: '19017', wallet_price: '14940', captured_at: '2026-12-01T10:00:00Z' }];
+  const [item] = discounts(datasets, articles, dates, { self: {} }, observations, latest).items;
+  assert.deepEqual(item.days, { [dates[0]]: [19804, 15419, 1] });
+  assert.deepEqual(item.storefront, { [dates[1]]: [19017, 14940, 1] });
+  assert.deepEqual(item.storefrontNow, { seller: 19017, buyer: 14940, at: latest[0].captured_at });
+});

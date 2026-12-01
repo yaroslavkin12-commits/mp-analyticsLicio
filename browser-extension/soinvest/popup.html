@@ -12,7 +12,7 @@
   details{margin-top:10px}
 </style></head>
 <body>
-  <h1>Соинвест и конкуренты Ozon <span class="muted" id="ver"></span></h1>
+  <h1>Соинвест Ozon и Wildberries <span class="muted" id="ver"></span></h1>
   <div class="muted">Раз в час берёт цены на витрине из кабинета seller.ozon.ru (нужно быть в нём залогиненным), а раз в 6 часов — фото, цену и рейтинг конкурентов с ozon.ru, и отправляет в сервис.</div>
   <div id="status" style="margin-top:10px"></div>
   <button id="run">Собрать цены сейчас</button>
@@ -20,6 +20,10 @@
   <button id="runCards">Обновить карточки конкурентов</button>
   <div id="agent" style="margin-top:12px"></div>
   <button id="runAgent">Собрать выдачу и «Товары на Ozon» сейчас</button>
+  <div class="row" style="margin-top:12px"><b>Цены с WB Кошельком</b></div>
+  <div id="wbStatus" class="muted" role="status"></div>
+  <input id="wbNmId" inputmode="numeric" placeholder="Артикул WB для точечной проверки" aria-label="Артикул Wildberries">
+  <button id="runWbPrices">Собрать цены WB</button>
   <div id="authErr" style="color:#c0392b;font-size:12px;margin-top:8px"></div>
   <button id="checkConnection">Проверить связь с сервисом</button>
   <div id="connectionStatus" style="margin-top:8px"></div>

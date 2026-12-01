@@ -108,7 +108,11 @@ router.use(async (req, res) => {
     else source.sync().catch(()=>{});
     if (financial) { const options=['/finance/coefs','/finance/calc-base'].includes(path)?{latest:true}:req.query.dateFrom&&req.query.dateTo?{dateFrom:req.query.dateFrom,dateTo:req.query.dateTo}:{};const finance=await bridge.readFinance(options);if(finance)ds.push(finance); }
     const m = V.build(ds, prefs, req.query); let out;
-    if (path === '/discounts/wb-prices') return res.json({success:true,data:require('../lib/wbDiscounts')(ds, m.articles, m.dates, prefs)});
+    if (path === '/discounts/wb-prices') {
+      const storefront = require('../lib/wbStorefrontPrices');
+      const [daily, latest] = await Promise.all([storefront.history(cabinet, m.dates), storefront.latest(cabinet)]);
+      return res.json({ success: true, data: require('../lib/wbDiscounts')(ds, m.articles, m.dates, prefs, daily, latest) });
+    }
     if (path === '/sales/data') out = m.sales();
     if (path === '/promo/stats') out = m.ads();
     if (path === '/orders/feed') out = m.feed();

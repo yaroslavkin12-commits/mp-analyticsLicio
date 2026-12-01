@@ -455,3 +455,5 @@ async function checkConnection() {
   } catch (e) { result.ok = false; result.message = e.message; }
   result.running = false; await chrome.storage.local.set({ connectionCheck: result });
 }
+
+importScripts('wb-storefront.js');

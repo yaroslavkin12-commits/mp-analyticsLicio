@@ -71,6 +71,22 @@ async function productMap(cabinet) {
   return rows.filter(r => r.product_id);
 }
 
+const wbStorefront = require('../lib/wbStorefrontPrices');
+function wbCollectorOnly(req, res, next) {
+  if (req.apiKey || req.user?.role === 'owner') return next();
+  return res.status(403).json({ success: false, error: 'Нужен ключ расширения или доступ владельца' });
+}
+router.get('/wb-targets', wbCollectorOnly, async (req, res, next) => {
+  try { res.json({ success: true, data: await wbStorefront.targets() }); }
+  catch (error) { next(error); }
+});
+router.post('/wb-ingest', wbCollectorOnly, async (req, res, next) => {
+  const items = req.body?.items;
+  if (!Array.isArray(items) || items.length > 100) return res.status(400).json({ success: false, error: 'Допускается до 100 карточек за запрос' });
+  try { res.json({ success: true, saved: await wbStorefront.save(items) }); }
+  catch (error) { next(error); }
+});
+
 // GET /api/discounts/targets — что спросить у кабинета: по каждому кабинету
 // его company_id и список product_id.
 router.get('/targets', async (req, res) => {

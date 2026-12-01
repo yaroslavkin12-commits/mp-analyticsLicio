@@ -27,6 +27,8 @@ export default function WbDiscounts({ cabinet, active }) {
   const [hover, setHover] = useState(null);
   const tip = useTip();
   const [view, setView] = useState('articles');
+  const [basis, setBasis] = useState('storefront');
+  const storefront = basis === 'storefront';
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -48,12 +50,13 @@ export default function WbDiscounts({ cabinet, active }) {
     (!category || row.cat === category || row.cat.startsWith(category + SEP)) && artMatch(row.o, row.n, search)
   ), [items, category, search]);
   const dates = data?.dates || [];
+  const source = storefront ? 'storefront' : 'days';
   const values = useMemo(() => (data?.dates || []).map(day =>
-    discountPct(total(filtered.flatMap(row => row.days[day] ? [row.days[day]] : [])))
-  ), [data, filtered]);
+    discountPct(total(filtered.flatMap(row => row[source]?.[day] ? [row[source][day]] : [])))
+  ), [data, filtered, source]);
   const points = values.filter(Number.isFinite);
   const series = points.length ? [{
-    key: 'discount', label: 'Средняя скидка покупателя', fmt: 'pct', color: 'var(--a-accent)',
+    key: 'discount', label: storefront ? 'Скидка с WB Кошельком' : 'Средняя скидка по заказам', fmt: 'pct', color: 'var(--a-accent)',
     kind: 'line', side: 'left', values, scale: niceScale(Math.min(...points), Math.max(...points), true),
   }] : [];
   const groups = new Map();
@@ -65,7 +68,7 @@ export default function WbDiscounts({ cabinet, active }) {
   }
   const summary = total(filtered.map(row => row.value));
   const detailItems = detail === 'all' ? filtered : view === 'categories' ? groups.get(detail) || [] : filtered.filter(row => row.o === detail);
-  const daily = detail ? (data?.dates || []).map(date => [date, total(detailItems.flatMap(row => row.days[date] ? [row.days[date]] : []))]) : [];
+  const daily = detail ? (data?.dates || []).map(date => [date, total(detailItems.flatMap(row => row[source]?.[date] ? [row[source][date]] : []))]) : [];
   const trend = daily.map(([date, [seller, buyer, n]]) => ({
     date, seller: n ? seller / n : null, buyer: n ? buyer / n : null,
   }));
@@ -85,13 +88,17 @@ export default function WbDiscounts({ cabinet, active }) {
     {!error && <div className="a-card" style={{ padding: 14 }}>
       <div className="a-bar" style={{ marginBottom: 8 }}>
         <b style={{ fontSize: 14 }}>Как менялась скидка покупателя{category ? ` · ${category.split(SEP).pop()}` : ''}</b>
-        <span className="a-hint">По заказам с обеими ценами</span>
+        <span className="a-seg">
+          <button type="button" className={storefront ? 'on' : ''} aria-pressed={storefront} onClick={() => setBasis('storefront')}>Витрина</button>
+          <button type="button" className={!storefront ? 'on' : ''} aria-pressed={!storefront} onClick={() => setBasis('orders')}>Заказы</button>
+        </span>
+        <span className="a-hint">{storefront ? 'Снимки цен с WB Кошельком в браузере сбора' : 'По заказам с обеими ценами'}</span>
       </div>
       {loading ? <div className="a-empty" role="status">Загрузка истории…</div>
         : series.length ? <>
           <ChartPane dates={dates} series={series} events={[]} tip={tip} height={220} showX onHover={setHover} hoverIdx={hover} />
           <div className="s-legend"><span><i style={{ background: series[0].color }} />{series[0].label}</span></div>
-        </> : <div className="a-empty">Нет заказов с обеими ценами за выбранный период</div>}
+        </> : <div className="a-empty">{storefront ? 'За выбранный период ещё нет снимков витрины. Историю оформленных заказов можно посмотреть на вкладке «Заказы».' : 'Нет заказов с обеими ценами за выбранный период'}</div>}
     </div>}
     <div className="a-bar" style={{ margin: '16px 0 8px', flexWrap: 'wrap' }}>
       <span className="a-seg">{[['articles', 'По артикулам'], ['categories', 'По категориям']].map(([id, title]) =>
@@ -102,11 +109,11 @@ export default function WbDiscounts({ cabinet, active }) {
     {loading && <div className="a-hint" role="status">Загружаю цены WB…</div>}
     <div className="a-card" style={{ overflowX: 'auto' }}>
       <table className="a-t">
-        <thead><tr><th>{view === 'articles' ? 'Артикул' : 'Категория'}</th><th>Цена продавца сейчас, от</th><th>Цена продавца по заказам</th><th>Цена покупателя по заказам</th><th>Разница, %</th><th>Заказов с двумя ценами</th></tr></thead>
+        <thead><tr><th>{view === 'articles' ? 'Артикул' : 'Категория'}</th><th>Цена продавца сейчас, от</th><th>С WB Кошельком</th><th>Скидка на витрине</th><th>Цена продавца по заказам</th><th>Цена покупателя по заказам</th><th>Разница, %</th><th>Заказов с двумя ценами</th></tr></thead>
         <tbody>
-          <tr className="s-total"><td><button className="a-btn ghost" onClick={() => setDetail(detail === 'all' ? null : 'all')} aria-expanded={detail === 'all'}>Итого</button></td><td>—</td>{prices(summary).map((p, i) => <td key={i}>{p}</td>)}<td>{discount(summary)}</td><td>{summary[2]}</td></tr>
-          {(view === 'articles' ? filtered.map(row => [row.o, row.n, row.sellerNow, row.value]) : [...groups].map(([name, rows]) => [name, '', null, total(rows.map(row => row.value))])).map(([name, title, current, value]) =>
-            <tr key={name}><td><button type="button" className="a-btn ghost" onClick={() => setDetail(detail === name ? null : name)} aria-expanded={detail === name}>{name}</button>{title && <small className="muted"> {title}</small>}</td><td>{price(current)}</td>{prices(value).map((p, i) => <td key={i}>{p}</td>)}<td>{discount(value)}</td><td>{value[2]}</td></tr>)}
+          <tr className="s-total"><td><button className="a-btn ghost" onClick={() => setDetail(detail === 'all' ? null : 'all')} aria-expanded={detail === 'all'}>Итого</button></td><td>—</td><td>—</td><td>—</td>{prices(summary).map((p, i) => <td key={i}>{p}</td>)}<td>{discount(summary)}</td><td>{summary[2]}</td></tr>
+          {(view === 'articles' ? filtered.map(row => [row.o, row.n, row.sellerNow, row.value, row.storefrontNow]) : [...groups].map(([name, rows]) => [name, '', null, total(rows.map(row => row.value))])).map(([name, title, current, value, snapshot]) =>
+            <tr key={name}><td><button type="button" className="a-btn ghost" onClick={() => setDetail(detail === name ? null : name)} aria-expanded={detail === name}>{name}</button>{title && <small className="muted"> {title}</small>}</td><td>{price(current)}</td><td title={snapshot ? dayjs(snapshot.at).format('DD.MM.YYYY HH:mm') : undefined}>{price(snapshot?.buyer)}</td><td>{snapshot ? discount([snapshot.seller, snapshot.buyer, 1]) : '—'}</td>{prices(value).map((p, i) => <td key={i}>{p}</td>)}<td>{discount(value)}</td><td>{value[2]}</td></tr>)}
         </tbody>
       </table>
       {!filtered.length && !loading && !error && <div className="a-hint" style={{ padding: 14 }}>Под выбранные фильтры ничего не найдено.</div>}
@@ -120,10 +127,10 @@ export default function WbDiscounts({ cabinet, active }) {
           <YAxis tickFormatter={price} width={88} domain={['auto', 'auto']} />
           <Tooltip formatter={price} labelFormatter={d => dayjs(d).format('DD.MM.YYYY')} />
           <Line type="linear" name="Цена продавца" dataKey="seller" stroke="#4b8dff" strokeWidth={2} dot={{ r: 2 }} />
-          <Line type="linear" name="Цена покупателя" dataKey="buyer" stroke="#a16af7" strokeWidth={2} dot={{ r: 2 }} />
+          <Line type="linear" name={storefront ? 'С WB Кошельком' : 'Цена покупателя'} dataKey="buyer" stroke="#a16af7" strokeWidth={2} dot={{ r: 2 }} />
         </LineChart>
       </ResponsiveContainer>}
-      <table className="a-t"><thead><tr><th>Дата</th><th>Цена продавца по заказам</th><th>Цена покупателя по заказам</th><th>Разница, %</th><th>Заказов с двумя ценами</th></tr></thead>
+      <table className="a-t"><thead><tr><th>Дата</th><th>{storefront ? 'Цена продавца' : 'Цена продавца по заказам'}</th><th>{storefront ? 'С WB Кошельком' : 'Цена покупателя по заказам'}</th><th>Разница, %</th><th>{storefront ? 'Замеров' : 'Заказов с двумя ценами'}</th></tr></thead>
         <tbody>{daily.slice().reverse().map(([date, value]) => <tr key={date}><td>{dayjs(date).format('DD.MM.YYYY')}</td>{prices(value).map((p, i) => <td key={i}>{p}</td>)}<td>{discount(value)}</td><td>{value[2] || '—'}</td></tr>)}</tbody>
       </table>
     </div>}
