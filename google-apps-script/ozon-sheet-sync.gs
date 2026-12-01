@@ -1268,14 +1268,14 @@ function syncQueries(days, skipLoaded) {
   return left;
 }
 // ---------- Прямая отправка запросов в сервис ----------
-// Свойства скрипта: QUERIES_SYNC_SECRET — тот же секрет, что в Render
-// Environment (не короче 32 символов); QUERIES_PUSH_URL — адрес приёма
-// (по умолчанию — сервис на Render).
+// Свойства скрипта: QUERIES_SYNC_SECRET — тот же секрет, что в
+// настройках сервера (не короче 32 символов); QUERIES_PUSH_URL — адрес приёма
+// (по умолчанию — рабочий сервис Defly).
 function queriesPush_() {
   const p = PropertiesService.getScriptProperties();
   const secret = p.getProperty('QUERIES_SYNC_SECRET');
   if (!secret) return null;
-  return { secret: secret, url: p.getProperty('QUERIES_PUSH_URL') || 'https://mp-analyticslicio-1.onrender.com/api/queries/ingest' };
+  return { secret: secret, url: p.getProperty('QUERIES_PUSH_URL') || 'https://defly-analytics.ru/api/queries/ingest' };
 }
 function pushedDays_() {
   try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('QUERIES_PUSHED') || '{}') || {}; } catch (e) { return {}; }
@@ -1476,6 +1476,7 @@ function collectFinance_(cab, dates, agg, started, done) {
     r[4] += amount; r[5] += qty;
   };
   const nameOf = function (id, fallback) { return types[String(id)] || fallback || ('Статья ' + id); };
+  const adjustment = /^пересч[её]т стоимости услуг(?:$|[ (])/i;
   let n = 0, sampled = false;
   const names = {};
   for (let di = 0; di < dates.length; di++) {
@@ -1514,10 +1515,17 @@ function collectFinance_(cab, dates, agg, started, done) {
         const uniq = recSkus.filter(function (v, i, a) { return a.indexOf(v) === i; });
         const recSku = uniq.length === 1 ? uniq[0] : '';
         let qty = 0;
+        // Новый тип начисления может прийти с названием и суммой без type_id.
+        // Остаток записи сам по себе не доказывает, что это пересчёт услуг.
+        const adjustmentOf = function (o) {
+          if (d < '2026-12-01') return false;
+          const name = o.type_id !== undefined ? nameOf(o.type_id, o.name || o.type_name) : (o.name || o.type_name || o.title || '');
+          return adjustment.test(String(name).trim());
+        };
         const hasTyped = function (o) {
           if (!o || typeof o !== 'object') return false;
           if (Array.isArray(o)) return o.some(hasTyped);
-          if (o.type_id !== undefined && finAmount_(o) !== null) return true;
+          if ((o.type_id !== undefined || adjustmentOf(o)) && finAmount_(o) !== null) return true;
           return Object.keys(o).some(function (k) { return typeof o[k] === 'object' && hasTyped(o[k]); });
         };
         // Схема (FBO/FBS) — к названиям продажи и комиссии: комиссия у FBS
@@ -1529,10 +1537,11 @@ function collectFinance_(cab, dates, agg, started, done) {
           if (o.sku) { sku = String(o.sku); pq = Number(o.quantity) || 1; if (key === 'products' || key === 'items') qty += pq; }
           const inner = Object.keys(o).some(function (k) { return typeof o[k] === 'object' && k !== 'total_amount' && hasTyped(o[k]); });
           const v = finAmount_(o);
-          if (!inner && v !== null && (o.type_id !== undefined || key === 'commission')) {
-            const nm = o.type_id !== undefined ? nameOf(o.type_id, o.name) : 'Комиссия' + sch;
+          const isAdjustment = adjustmentOf(o);
+          if (!inner && v !== null && (o.type_id !== undefined || key === 'commission' || isAdjustment)) {
+            const nm = isAdjustment ? 'Пересчёт стоимости услуг' : o.type_id !== undefined ? nameOf(o.type_id, o.name) : 'Комиссия' + sch;
             // Количество у услуг по товару — чтобы считать стоимость одной поездки.
-            names[nm] = true; found += v; add(d, sku || recSku, nm, v, pq || 0);
+            names[nm] = true; found += v; add(d, sku || recSku, nm, v, isAdjustment ? 0 : pq || 0);
             return;
           }
           Object.keys(o).forEach(function (k) { if (k !== 'total_amount' && typeof o[k] === 'object') walk(o[k], sku, k, pq); });

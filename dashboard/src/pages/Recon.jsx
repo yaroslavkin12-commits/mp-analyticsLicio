@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import dayjs from 'dayjs';
 import { getAdsCabinets, getFinancePnl, saveBuyerShare, deleteBuyerShare } from '../api';
 import { parseWbReport } from '../lib/wbRecon';
+import { bucketOfReport, decemberAccruals, legacyBuyerShare, OZON_ACCRUAL_CHANGE } from '../lib/ozonAccrualReport';
 import { useAccess } from '../lib/AccessContext';
 import { isWbCabinet, shopOf } from '../lib/cabinets';
 import { useBuyerShare } from './buyerShare';
@@ -22,19 +23,6 @@ const BUCKETS = [['sale', 'Выручка (продажи)'], ['return', 'Воз
   ['storage', 'Хранение и размещение'], ['ads', 'Реклама'], ['promo', 'Подписки, отзывы, бейджи'], ['other', 'Прочее и штрафы']];
 const LABEL = Object.fromEntries(BUCKETS);
 
-function bucketOfReport(group, type) {
-  const g = String(group || ''), t = String(type || '');
-  if (/^Продажи/i.test(g)) return 'sale';
-  if (/^Возвраты/i.test(g)) return 'return';
-  if (/Вознаграждение/i.test(g)) return 'commission';
-  if (/эквайр/i.test(t)) return 'acquiring';
-  if (/размещени|хранени/i.test(t)) return 'storage';
-  if (/Услуги доставки|Услуги партн|Услуги FBO/i.test(g)) return 'logistics';
-  if (/упаков/i.test(t)) return 'logistics';
-  if (/Продвижение/i.test(g)) return /клик|оплатой за заказ|трафарет|продвижение в поиске/i.test(t) ? 'ads' : 'promo';
-  if (/Озон Технологии/i.test(g)) return 'promo';
-  return 'other';
-}
 const day = v => (v instanceof Date ? dayjs(v).format('YYYY-MM-DD') : /^\d{2}\.\d{2}\.\d{4}/.test(String(v)) ? `${String(v).slice(6, 10)}-${String(v).slice(3, 5)}-${String(v).slice(0, 2)}` : String(v || '').slice(0, 10));
 // Отчёт Ozon записан строками вида <c t="str"><v>&#x41F;…</v></c> — библиотека
 // xlsx портит такую кириллицу, поэтому читаем лист сами (zip → XML).
@@ -177,41 +165,28 @@ function ReconReport({ cabinet, controls }) {
       if (hi < 0) throw new Error('Не нашёл колонку «Тип начисления» — это точно отчёт «Начисления»?');
       const H = aoa[hi].map(c => String(c || '').trim());
       const col = name => H.findIndex(h => h.startsWith(name));
-      const cG = col('Группа услуг'), cT = col('Тип начисления'), cA = col('Артикул'), cS = col('Сумма итого'), cD = col('Дата начисления'), cSch = col('Схема работы');
+      const cG = col('Группа услуг'), cT = col('Тип начисления'), cA = col('Артикул'), cS = col('Сумма итого'), cD = col('Дата начисления'), cSch = col('Схема работы'), cQ = col('Количество'), cOrder = col('Дата принятия заказа');
+      if ([cG, cT, cS, cD].some(i => i < 0)) throw new Error('В отчёте отсутствует обязательная колонка начислений');
       const rows = [];
       for (const r of aoa.slice(hi + 1)) {
         if (!r || r[cT] === undefined || r[cT] === null || r[cT] === '') continue;
         const amount = Number(String(r[cS]).replace(/\s/g, '').replace(',', '.')) || 0;
-        rows.push({ d: day(r[cD]), art: String(r[cA] || ''), b: bucketOfReport(r[cG], r[cT]), group: String(r[cG] || ''), type: String(r[cT] || ''), scheme: String(r[cSch] || ''), amount });
+        rows.push({ d: day(r[cD]), orderDay: day(r[cOrder]), qty: Number(r[cQ]) || 0, art: String(r[cA] || ''), b: bucketOfReport(r[cG], r[cT]), group: String(r[cG] || ''), type: String(r[cT] || ''), scheme: String(r[cSch] || ''), amount });
       }
       if (!rows.length) throw new Error('В отчёте нет строк начислений');
       const dates = rows.map(r => r.d).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
       const period = (String(aoa[0]?.[0] || '').match(/(\d{2}\.\d{2}\.\d{4})\s*-\s*(\d{2}\.\d{2}\.\d{4})/) || []);
       const from = period[1] ? day(period[1]) : dates[0], to = period[2] ? day(period[2]) : dates[dates.length - 1];
-      setRep({ rows, from, to, name: file.name });
-      // Доля цены, которую реально заплатил покупатель: (Выручка + Программы
-      // партнёров) / (+ Баллы за скидки). От неё сервис считает налог
-      // (письмо ФНС от 02.09.2026 № СД-35-3/11693@).
-      try {
-        const per = {}; let paid = 0, all = 0;
-        for (const r of rows) {
-          if (r.group !== 'Продажи' && r.group !== 'Возвраты') continue;
-          const isPaid = /^(Выручка|Возврат выручки|Программы партн)/i.test(r.type), isPts = /^Баллы за скидки/i.test(r.type);
-          if (!isPaid && !isPts) continue;
-          const x = per[r.art] || (per[r.art] = [0, 0, 0]);
-          if (isPaid) { x[0] += r.amount; paid += r.amount; }
-          x[1] += r.amount; all += r.amount;
-          if (r.group === 'Продажи' && /^Выручка/i.test(r.type)) x[2] += 1;
-        }
-        if (all > 0 && paid > 0) {
-          const byOffer = {};
-          for (const [o, x] of Object.entries(per)) if (o && x[1] > 0 && x[0] > 0) byOffer[o] = [x[0] / x[1], x[2]];
-          const sv = await saveBuyerShare(cabinet, { from, to, total: paid / all, byOffer, file: file.name });
+      const december = to >= OZON_ACCRUAL_CHANGE ? decemberAccruals(rows) : null;
+      setRep({ rows, from, to, name: file.name, december });
+      const share = legacyBuyerShare(rows, from, to);
+      if (share) {
+        try {
+          await saveBuyerShare(cabinet, { ...share, file: file.name });
           window.dispatchEvent(new Event('mp-buyer-share'));
-          const rep0 = (sv.data.data.replaced || []).filter(([a, b]) => !(a === from && b === to));
-          setShareMsg(`Период ${dayjs(from).format('DD.MM')}–${dayjs(to).format('DD.MM.YYYY')} сохранён: покупатель платит в среднем ${(paid / all * 100).toFixed(1).replace('.', ',')}% от вашей цены (${Object.keys(byOffer).length} арт.)${rep0.length ? `; заменил ранее загруженные ${rep0.map(([a, b]) => dayjs(a).format('DD.MM') + '–' + dayjs(b).format('DD.MM')).join(', ')}` : ''}.`);
-        }
-      } catch (e) { setShareMsg('Не удалось сохранить долю оплаты покупателем: ' + (e.response?.data?.error || e.message)); }
+          setShareMsg(`Доля оплаты за ${dayjs(share.from).format('DD.MM')}–${dayjs(share.to).format('DD.MM.YYYY')} сохранена: ${pct1(share.total * 100)} · ${fmtInt(Object.keys(share.byOffer).length)} арт.`);
+        } catch (e) { setShareMsg('Не удалось сохранить долю оплаты покупателем: ' + (e.response?.data?.error || e.message)); }
+      }
       setBusy('Загружаю данные сервиса за тот же период…');
       const p = await getFinancePnl(cabinet, { dateFrom: from, dateTo: to, fresh: 1 });
       setOurs(p.data.data);
@@ -263,6 +238,15 @@ function ReconReport({ cabinet, controls }) {
         </Empty>
       )}
 
+      {rep?.december && <div className="a-card" style={{ padding: 14, marginBottom: 12 }}>
+        <b>Переход Ozon с 1 декабря</b>
+        <div className="a-hint">
+          Строк реализации по декабрьским заказам: {fmtInt(rep.december.sales)}. По более ранним заказам: {fmtInt(rep.december.legacy)}.
+          {rep.december.undated > 0 && ` Без даты заказа: ${fmtInt(rep.december.undated)}.`}
+          {rep.december.adjustments > 0 && ` Пересчёт стоимости услуг: ${fmtInt(rep.december.adjustments)} строк, ${rep.december.amount.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₽.`}
+          {' '}Декабрьский отчёт не меняет сохранённую долю оплаты до перехода.
+        </div>
+      </div>}
       {cmp && (
         <>
           <div className="a-kpis s-kpis">
