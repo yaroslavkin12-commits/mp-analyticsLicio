@@ -80,13 +80,17 @@ router.post('/ingest', async (req, res) => {
     await ensureFinTables();
     const { cabinet, date, rows } = req.body || {};
     if (!/^[a-z_]{2,32}$/.test(cabinet || '') || !/^\d{4}-\d{2}-\d{2}$/.test(date || '') || !Array.isArray(rows) || rows.length > 20000) return res.status(400).json({ success: false, error: 'Некорректные данные' });
-    const out = [];
+    const byKey = new Map();
     for (const r of rows) {
       if (!Array.isArray(r) || !/^\d{1,15}$/.test(String(r[0])) || !r[1]) continue;
       const pos = Number(r[2]);
-      out.push([cabinet, date, String(r[0]), String(r[1]).slice(0, 200), pos > 0 ? Math.round(pos * 100) / 100 : null,
+      const sku = String(r[0]).replace(/^0+(?=\d)/, ''), term = String(r[1]).slice(0, 200);
+      // Ozon может повторить запрос для одного SKU. Как и в импорте из таблицы,
+      // сохраняем последнюю запись ключа, без суммирования дублей.
+      byKey.set(JSON.stringify([sku, term]), [cabinet, date, sku, term, pos > 0 ? Math.round(pos * 100) / 100 : null,
         Math.round(num(r[3])), Math.round(num(r[4])), Math.round(num(r[5])), Math.round(num(r[6])), num(r[7]), r[8] === '' || r[8] == null ? null : num(r[8])]);
     }
+    const out = [...byKey.values()];
     const n = out.length ? await importHistory('search_query_daily', cabinet, out, ['cabinet', 'date', 'sku', 'query', 'position', 'searches', 'views', 'clicks', 'orders', 'revenue', 'conversion'], ['cabinet', 'date', 'sku', 'query'], [], {partial:true}) : 0;
     if (req.body.sample) await query(`INSERT INTO app_settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
       [`queries_sample:${cabinet}`, JSON.stringify({ at: new Date().toISOString(), date, sample: String(req.body.sample).slice(0, 1500) })]).catch(() => {});
