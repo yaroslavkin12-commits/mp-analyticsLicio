@@ -59,3 +59,9 @@ test('История считает общие диапазоны один ра�
   assert.deepEqual(after,before);assert.ok(stats.ranges<=11,`Повторные вычисления: ${stats.ranges}`);
  }
 });
+
+test('Предельные цены выкупов сохраняют дни при нарезке истории', async () => {
+  const { sliceReport } = await import('../../dashboard/src/lib/shopsHistory.js');
+  const raw={dates:['2026-12-01','2026-12-02'],buyoutPrices:[[0,0,1000,1],[0,1,-1200,-1]]};
+  assert.deepEqual(sliceReport(raw,'2026-12-02','2026-12-02').buyoutPrices,[[0,0,-1200,-1]]);
+});

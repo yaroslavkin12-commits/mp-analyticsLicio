@@ -6,12 +6,12 @@ export function sliceReport(raw,from,to){
  if(!raw)return null;
  const indices=new Map(),dates=[];raw.dates.forEach((d,i)=>{if(d>=from&&d<=to){indices.set(i,dates.length);dates.push(d);}});
  const out={...raw,dates};
- for(const key of ['rows','ads','self','taxBase'])if(Array.isArray(raw[key]))out[key]=raw[key].filter(r=>indices.has(r[1])).map(r=>{const v=[...r];v[1]=indices.get(r[1]);return v;});
+ for(const key of ['rows','ads','self','taxBase','buyoutPrices'])if(Array.isArray(raw[key]))out[key]=raw[key].filter(r=>indices.has(r[1])).map(r=>{const v=[...r];v[1]=indices.get(r[1]);return v;});
  if(raw.noSku)out.noSku=raw.noSku.filter(r=>indices.has(r[0])).map(r=>[indices.get(r[0]),...r.slice(1)]);
  if(raw.adNoSku)out.adNoSku=raw.adNoSku.filter((_,i)=>indices.has(i));
  return out;
 }
-const fields={orders:['ordersRub','ordersQty','expectedQty','expectedPayout'],finance:['revenue','qty','ozonX','payout','cost','tax','profit'],ads:['ads']};
+const fields={orders:['ordersRub','ordersQty','expectedQty','expectedPayout'],finance:['revenue','buyoutPriceRub','qty','ozonX','payout','cost','tax','profit'],ads:['ads']};
 export function historyRange(source,from,to,coverage){
  const daily=shopDaily({...source,sales:sliceReport(source.sales,from,to),pnl:sliceReport(source.pnl,from,to)});
  if(!daily)return null;
