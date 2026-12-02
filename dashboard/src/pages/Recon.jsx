@@ -1,8 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import dayjs from 'dayjs';
-import { getAdsCabinets, getFinancePnl, saveBuyerShare, deleteBuyerShare } from '../api';
+import { getAdsCabinets, getFinancePnl, saveBuyerShare, deleteBuyerShare, saveOzonBuyoutPrices } from '../api';
 import { parseWbReport } from '../lib/wbRecon';
-import { bucketOfReport, decemberAccruals, legacyBuyerShare, OZON_ACCRUAL_CHANGE } from '../lib/ozonAccrualReport';
+import { bucketOfReport, decemberAccruals, legacyBuyerShare, OZON_ACCRUAL_CHANGE, reportBuyoutPrices } from '../lib/ozonAccrualReport';
 import { useAccess } from '../lib/AccessContext';
 import { isWbCabinet, shopOf } from '../lib/cabinets';
 import { useBuyerShare } from './buyerShare';
@@ -134,7 +134,10 @@ export default function Recon({ cabinet, active }) {
 
 function ReconReport({ cabinet, controls }) {
   const wb = isWbCabinet(cabinet), market = wb ? 'WB' : 'Ozon';
+  const access = useAccess();
+  const canSavePrices = !wb && cabinet !== 'licio' && access?.role === 'owner';
   const [shareMsg, setShareMsg] = useState('');
+  const [priceMsg, setPriceMsg] = useState('');
   const [rep, setRep] = useState(null);
   const [ours, setOurs] = useState(null);
   const [busy, setBusy] = useState('');
@@ -143,7 +146,7 @@ function ReconReport({ cabinet, controls }) {
 
   async function onFile(file) {
     if (!file) return;
-    setError(null); setBusy('Читаю отчёт…'); setOurs(null); setRep(null); setShareMsg('');
+    setError(null); setBusy('Читаю отчёт…'); setOurs(null); setRep(null); setShareMsg(''); setPriceMsg('');
     try {
       const XLSX = await import('xlsx');
       const buffer = await file.arrayBuffer();
@@ -165,13 +168,13 @@ function ReconReport({ cabinet, controls }) {
       if (hi < 0) throw new Error('Не нашёл колонку «Тип начисления» — это точно отчёт «Начисления»?');
       const H = aoa[hi].map(c => String(c || '').trim());
       const col = name => H.findIndex(h => h.startsWith(name));
-      const cG = col('Группа услуг'), cT = col('Тип начисления'), cA = col('Артикул'), cS = col('Сумма итого'), cD = col('Дата начисления'), cSch = col('Схема работы'), cQ = col('Количество'), cOrder = col('Дата принятия заказа');
+      const cG = col('Группа услуг'), cT = col('Тип начисления'), cA = col('Артикул'), cS = col('Сумма итого'), cD = col('Дата начисления'), cSch = col('Схема работы'), cQ = col('Количество'), cOrder = col('Дата принятия заказа'), cSku = col('SKU'), cLimit = col('Предельная цена');
       if ([cG, cT, cS, cD].some(i => i < 0)) throw new Error('В отчёте отсутствует обязательная колонка начислений');
       const rows = [];
       for (const r of aoa.slice(hi + 1)) {
         if (!r || r[cT] === undefined || r[cT] === null || r[cT] === '') continue;
         const amount = Number(String(r[cS]).replace(/\s/g, '').replace(',', '.')) || 0;
-        rows.push({ d: day(r[cD]), orderDay: day(r[cOrder]), qty: Number(r[cQ]) || 0, art: String(r[cA] || ''), b: bucketOfReport(r[cG], r[cT]), group: String(r[cG] || ''), type: String(r[cT] || ''), scheme: String(r[cSch] || ''), amount });
+        rows.push({ d: day(r[cD]), orderDay: day(r[cOrder]), qty: Number(r[cQ]) || 0, art: String(r[cA] || ''), sku:String(r[cSku] || ''), limitPrice:Number(String(r[cLimit] ?? '').replace(/\s/g,'').replace(',','.')), b: bucketOfReport(r[cG], r[cT]), group: String(r[cG] || ''), type: String(r[cT] || ''), scheme: String(r[cSch] || ''), amount });
       }
       if (!rows.length) throw new Error('В отчёте нет строк начислений');
       const dates = rows.map(r => r.d).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
@@ -191,6 +194,18 @@ function ReconReport({ cabinet, controls }) {
       const p = await getFinancePnl(cabinet, { dateFrom: from, dateTo: to, fresh: 1 });
       setOurs(p.data.data);
     } catch (e) { setError(e.response?.data?.error || e.message); }
+    finally { setBusy(''); }
+  }
+
+  const priceRows = useMemo(() => canSavePrices && rep ? reportBuyoutPrices(rep.rows,rep.from,rep.to) : [], [canSavePrices,rep]);
+  async function savePrices() {
+    setBusy('Сохраняю предельные цены…');
+    setPriceMsg('');
+    try {
+      const { data } = (await saveOzonBuyoutPrices(cabinet,priceRows)).data;
+      setPriceMsg(data.incomplete ? 'Сохранены доступные дни. Дни с неполным отчётом сохранены в прежнем виде.'
+        : 'Предельные цены загружены. Показатель появится после сверки количества выкупов и возвратов.');
+    } catch (e) { setPriceMsg(e.response?.data?.error || 'Не удалось сохранить предельные цены'); }
     finally { setBusy(''); }
   }
 
@@ -223,6 +238,8 @@ function ReconReport({ cabinet, controls }) {
           {rep ? 'Загрузить другой отчёт' : wb ? 'Загрузить детализацию WB' : 'Загрузить отчёт «Начисления» (xlsx)'}
           <input type="file" accept=".xlsx,.xls" style={{ display: 'none' }} disabled={!!busy} onChange={e => { const file = e.target.files[0]; e.target.value = ''; onFile(file); }} />
         </label>
+        {priceRows.length > 0 && <button className="a-btn" type="button" disabled={!!busy} onClick={savePrices}>Сохранить предельные цены для {shopOf(cabinet)?.label || cabinet}</button>}
+        {priceMsg && <span className="a-hint" role="status">{priceMsg}</span>}
         {shareMsg && <span className="a-hint" style={{ color: 'var(--a-good)' }}>{shareMsg}</span>}
         {rep && <span className="a-hint">{rep.name} · {dayjs(rep.from).format('DD.MM')}–{dayjs(rep.to).format('DD.MM.YYYY')} · {fmtInt(rep.rows.length)} строк</span>}
         {busy && <span className="a-hint">{busy}</span>}

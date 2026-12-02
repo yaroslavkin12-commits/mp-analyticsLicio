@@ -1,3 +1,4 @@
+import { buyoutCheckOf } from '../lib/buyoutCheck';
 import { isWbCabinet } from '../lib/cabinets';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import dayjs from 'dayjs';
@@ -142,6 +143,17 @@ export default function AvgCheck({ cabinet }) {
   const sumOf = useCallback(items => {
     const S = { oRub: new Float64Array(n), oQty: new Float64Array(n), sRub: new Float64Array(n), sQty: new Float64Array(n), oz: new Float64Array(n) };
     for (const a of items) { const x = per[a.i]; if (!x) continue; for (const k of Object.keys(S)) { const s = x[k], t = S[k]; for (let i = 0; i < n; i++) t[i] += s[i]; } }
+    if (pnl?.buyoutPrices) {
+      S.buyoutPrice = dates.map(() => ({ value:0, qty:0, missing:0 }));
+      const offers = new Set(items.map(a => a.o)), di = new Map(dates.map((date,i) => [date,i]));
+      for (const [ai,day,value,qty] of pnl.buyoutPrices) {
+        const row = S.buyoutPrice[di.get(pnl.dates[day])];
+        if (!row || !offers.has(pnl.articles[ai]?.o)) continue;
+        row.qty += qty;
+        if (Number.isFinite(value)) row.value += value;
+        else row.missing += Math.abs(qty);
+      }
+    }
     // Без артикула — по дням пропорционально выручке дня; в день без выручки — по доле за период.
     let selT = 0, allT = 0; for (let i = 0; i < n; i++) { selT += S.sRub[i]; allT += saleDayAll[i]; }
     const shareAll = allT > 0 ? selT / allT : 0;
@@ -149,14 +161,15 @@ export default function AvgCheck({ cabinet }) {
     const adSh = adsAll > 0 ? selAd / adsAll : shareAll;
     for (let i = 0; i < n; i++) S.oz[i] += noSkuDay[i] * (saleDayAll[i] > 0 ? S.sRub[i] / saleDayAll[i] : shareAll) + noSkuAdsDay[i] * adSh;
     return S;
-  }, [per, n, saleDayAll, noSkuDay, noSkuAdsDay, adsAll]);
+  }, [per, n, saleDayAll, noSkuDay, noSkuAdsDay, adsAll, pnl, dates]);
   const metricsOf = (S, idx) => {
     let oRub = 0, oQty = 0, sRub = 0, sQty = 0, oz = 0;
     for (const i of idx) { oRub += S.oRub[i]; oQty += S.oQty[i]; sRub += S.sRub[i]; sQty += S.sQty[i]; oz += S.oz[i]; }
     if(pnl?._operational && idx.some(i=>!pnl.available?.mn||dates[i]<pnl.available.mn||dates[i]>pnl.available.mx)){sRub=NaN;sQty=NaN;}
     if(sales?._wb && !sales.availability?.orders && !per.some(Boolean)){oRub=NaN;oQty=NaN;}
     const pRub = sRub + oz;
-    return { oRub, oQty, sRub, sQty, pRub, orders: oQty > 0 ? oRub / oQty : null, sales: sQty > 0 ? sRub / sQty : null, payout: sQty > 0 ? pRub / sQty : null, share: sRub > 0 ? pRub / sRub * 100 : null };
+    const check = S.buyoutPrice ? buyoutCheckOf(idx.map(i => S.buyoutPrice[i])) : null;
+    return { oRub, oQty, sRub, sQty, pRub, buyoutPriceMissing:check?.missing, orders: oQty > 0 ? oRub / oQty : null, sales: check ? check.check : sQty > 0 ? sRub / sQty : null, payout: sQty > 0 ? pRub / sQty : null, share: sRub > 0 ? pRub / sRub * 100 : null };
   };
 
   const q = search.trim().toLowerCase();
@@ -237,7 +250,7 @@ export default function AvgCheck({ cabinet }) {
 
       <div className={`a-kpis s-kpis ${loading ? 'a-loading' : ''}`}>
         <Kpi label="Средний чек заказа" value={T.orders ? `${fmtInt(T.orders)} ₽` : '—'} sub={<span><Delta value={ch('orders')} /> последние 7 дн к 7 до них</span>} />
-        <Kpi label="Средний чек выкупа" value={T.sales ? `${fmtInt(T.sales)} ₽` : '—'} sub={<span><Delta value={ch('sales')} /> · {pnl?._operational ? 'цена продавца WB' : pnl?.financeSource === 'wb' ? 'цена реализации WB' : 'цена реализации с баллами Ozon'}</span>} />
+        <Kpi label="Средний чек выкупа" value={T.sales ? `${fmtInt(T.sales)} ₽` : '—'} sub={<span><Delta value={ch('sales')} /> · {pnl?._operational ? 'цена продавца WB' : pnl?.financeSource === 'wb' ? 'цена реализации WB' : T.buyoutPriceMissing ? 'предельная цена ещё не загружена' : 'предельная цена Ozon на момент заказа'}</span>} />
         <Kpi label="Поступление на счёт за 1 выкуп" value={T.payout ? `${fmtInt(T.payout)} ₽` : '—'} sub={<span><Delta value={ch('payout')} /> · {pnl?._operational ? 'финансы пока не подключены' : pnl?.financeSource === 'wb' ? 'за вычетом удержаний WB' : 'за вычетом удержаний Ozon'}</span>} />
         <Kpi label="Доходит до счёта" value={pct1(T.share)} sub={`${fmtInt(T.pRub)} ₽ из ${fmtInt(T.sRub)} ₽ выручки`} />
       </div>

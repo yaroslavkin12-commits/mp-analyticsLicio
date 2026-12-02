@@ -1,3 +1,4 @@
+import { buyoutCheckDays, buyoutCheckOf } from './buyoutCheck.js';
 import { pnlTotals } from './pnlCalc.js';
 export const FIN_CHART_METRICS = [
   {key:'buyoutRub',label:'Выкупы, ₽',fmt:'int'}, {key:'buyoutQty',label:'Выкупы, шт',fmt:'int'},
@@ -12,6 +13,8 @@ export const FIN_CHART_METRICS = [
 export function enrichSalesChart(arts, dates, buckets, model, { pnl, forecast, tax = 6, shareAt, dailyAds = false, today = new Date().toLocaleDateString('en-CA', {timeZone:'Europe/Moscow'}) } = {}) {
   const chosen = new Set(arts.map(a => a.o));
   const fin = pnl ? pnlTotals(pnl, { tax, shareAt: shareAt ? (o, _, d) => shareAt(o,d) : null, groupOf: a => chosen.has(a.o) ? 'selected' : 'other', withDays: true, dailyAds }).byGroup.selected : null;
+  const priceDays = buyoutCheckDays(pnl,chosen);
+  const priceByDate = priceDays ? new Map(pnl.dates.map((date,i) => [date,priceDays[i]])) : null;
   const fd = new Map((fin?.days || []).map(d => [d.date, d]));
   const expected = dates.map((date, i) => {
     let qty = 0, revenue = 0, pay = 0, profit = 0, any = false;
@@ -33,7 +36,7 @@ export function enrichSalesChart(arts, dates, buckets, model, { pnl, forecast, t
     const hasFin = known.length>0;
     byDate[b.key]={...base, _days:b.idx.length, _actualDays:known.length, _provisional:b.idx.some(i=>dates[i]>=today),
       buyoutRub:hasFin?f.revenue:null,buyoutQty:hasFin?f.qty:null,payout:hasFin&&!pnl?._operational?f.payout:null,
-      paySale:hasFin&&!pnl?._operational&&f.qty>0?f.payout/f.qty:null,avgBuyout:hasFin&&f.qty>0?f.revenue/f.qty:null,
+      paySale:hasFin&&!pnl?._operational&&f.qty>0?f.payout/f.qty:null,avgBuyout:priceByDate?buyoutCheckOf(known.map(i=>priceByDate.get(dates[i]))).check:hasFin&&f.qty>0?f.revenue/f.qty:null,
       avgOrder:base.orders>0?base.revenue/base.orders:null,adCpo:base.adOrders>0?base.spend/base.adOrders:null,drrB:e.revenue>0?base.spend/e.revenue*100:null,profitActual:hasFin&&!pnl?._operational?f.profit:null,marginActual:hasFin&&!pnl?._operational&&f.revenue>0?f.profit/f.revenue*100:null,
       profitForecast:e.any?e.profit:null,marginForecast:e.revenue>0?e.profit/e.revenue*100:null,payForecast:e.qty>0?e.pay/e.qty:null,expectedBuyouts:e.any?e.qty:null};
   }

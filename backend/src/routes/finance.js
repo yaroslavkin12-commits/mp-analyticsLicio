@@ -5,6 +5,7 @@ const router = express.Router();
 const dayjs = require('dayjs');
 const { query } = require('../db');
 const { autoPath, carBrand, ORDER } = require('../lib/categories');
+const { FIRST_DATE, buyoutPriceRows } = require('../lib/ozonBuyoutPrices');
 const { ensureFinTables } = require('../collectors/ads/sheetSync');
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -161,7 +162,7 @@ async function loadPnl(params = {}, { buyoutsOnly = false } = {}) {
     const cabinet = params.cabinet || 'defly';
     const { from, to, dates } = period(params);
     const m = await meta(cabinet);
-    const [fin, adRows, skuRows, cpoRows, campaigns, campSkus, costs, range] = await Promise.all([
+    const [fin, adRows, skuRows, cpoRows, campaigns, campSkus, costs, range, prices] = await Promise.all([
       query(`SELECT date::text d, sku, name, SUM(amount) a, SUM(qty) q FROM finance_daily WHERE cabinet = $1 AND date BETWEEN $2 AND $3 GROUP BY date, sku, name`, [cabinet, from, to]),
       buyoutsOnly ? Promise.resolve([]) : query(`SELECT date::text AS date, campaign_id, spend FROM ad_stats_daily WHERE cabinet = $1 AND platform = 'ozon' AND date BETWEEN $2 AND $3`, [cabinet, from, to]),
       buyoutsOnly ? Promise.resolve([]) : query(`SELECT date::text AS date, campaign_id, sku, expense FROM ad_sku_stats_daily WHERE cabinet = $1 AND platform = 'ozon' AND date BETWEEN $2 AND $3`, [cabinet, from, to]).catch(() => []),
@@ -170,6 +171,8 @@ async function loadPnl(params = {}, { buyoutsOnly = false } = {}) {
       buyoutsOnly ? Promise.resolve([]) : query(`SELECT campaign_id, sku FROM ad_campaign_skus WHERE cabinet = $1 AND platform = 'ozon' AND sku != 0`, [cabinet]).catch(() => []),
       buyoutsOnly ? Promise.resolve([]) : query(`SELECT article, cost_price, cabinet FROM product_costs`),
       query(`SELECT MIN(date)::text mn, MAX(date)::text mx FROM finance_daily WHERE cabinet = $1`, [cabinet]),
+      cabinet === 'licio' || to < FIRST_DATE ? [] : query(`SELECT date::text d,sku,kind,amount,qty ,0 AS priority FROM ozon_buyout_price_daily WHERE cabinet=$1 AND date BETWEEN $2 AND $3
+        UNION ALL SELECT date::text d,sku,kind,amount,qty ,1 AS priority FROM ozon_buyout_price_report_daily WHERE cabinet=$1 AND date BETWEEN $2 AND $3 ORDER BY priority`, [cabinet,from,to]),
     ]);
     const di = new Map(dates.map((d, i) => [d, i]));
     const rows = [], noSku = [];
@@ -180,7 +183,8 @@ async function loadPnl(params = {}, { buyoutsOnly = false } = {}) {
       if (o) rows.push([m.art(o), d, b, r2(num(r.a)), num(r.q)]);
       else noSku.push([d, b, r2(num(r.a))]);
     }
-    if (buyoutsOnly) return { dates, articles: m.articles, buckets: BUCKET_KEYS, rows: rows.filter(r => ['sale','return'].includes(BUCKET_KEYS[r[2]])), available: range[0] || null };
+    const orderPrices = cabinet === 'licio' ? {} : { buyoutPrices:buyoutPriceRows(fin,prices,dates,m,bucketOf) };
+    if (buyoutsOnly) return { ...orderPrices, dates, articles: m.articles, buckets: BUCKET_KEYS, rows: rows.filter(r => ['sale','return'].includes(BUCKET_KEYS[r[2]])), available: range[0] || null };
     // Реклама по дню списания.
     const ads = new Map(); // ai|d -> spend
     const addAd = (o, d, v) => { if (!o || !v) return false; const k = m.art(o) + '|' + d; ads.set(k, (ads.get(k) || 0) + v); return true; };
@@ -224,13 +228,37 @@ async function loadPnl(params = {}, { buyoutsOnly = false } = {}) {
       }
     }
     return {
-      dates, articles: m.articles, buckets: BUCKET_KEYS, rows, noSku, ads: adRowsOut, adNoSku: adNoSku.map(r2), self,
+      ...orderPrices, dates, articles: m.articles, buckets: BUCKET_KEYS, rows, noSku, ads: adRowsOut, adNoSku: adNoSku.map(r2), self,
       cost: m.articles.map(a => (cost.has(a.o) ? cost.get(a.o) : null)), available: range[0] || null, order: ORDER[cabinet] || [],
     };
 }
 router.get('/pnl', async (req, res) => {
   try { res.json({ success: true, data: await loadPnl(req.query) }); }
   catch (e) { console.error(e); res.status(500).json({ success: false, error: e.message }); }
+});
+
+// Только агрегаты отчёта, отдельно от начислений. Пропущенные строки прошлой
+// загрузки сохраняются, а для расчёта нужна сверка количества с финансами.
+router.post('/buyout-prices', async (req,res) => {
+  if (!require('../lib/accessPolicy').isOwner(req)) return res.status(403).json({success:false,error:'Доступно только главному администратору'});
+  const { cabinet, rows } = req.body || {};
+  const cfg = typeof cabinet === 'string' && require('../config/cabinets').listCabinets().find(s => s.id === cabinet);
+  if (!cfg || cfg.family !== 'defly' || cfg.platform !== 'ozon' || !Array.isArray(rows) || !rows.length || rows.length > 100000) {
+    return res.status(400).json({success:false,error:'Нужен отчёт «Начисления» кабинета Ozon с предельными ценами'});
+  }
+  const valid = rows.every(r => Array.isArray(r) && r.length === 5 && typeof r[0] === 'string' && r[0] >= FIRST_DATE
+    && /^\d{4}-\d{2}-\d{2}$/.test(r[0]) && dayjs(r[0]).format('YYYY-MM-DD') === r[0]
+    && typeof r[1] === 'string' && /^[1-9]\d{0,14}$/.test(r[1]) && ['sale','return'].includes(r[2])
+    && Number.isFinite(r[3]) && r[3] > 0 && r[3] < 1e12 && Number.isInteger(r[4]) && r[4] > 0 && r[4] < 1e8);
+  if (!valid) return res.status(400).json({success:false,error:'Проверьте даты, SKU, цены и количество в отчёте'});
+  try {
+    await ensureFinTables();
+    let incomplete = false;
+    const saved = await require('../lib/historyImport').importHistory('ozon_buyout_price_report_daily',cabinet,rows.map(r => [cabinet,...r]),
+      ['cabinet','date','sku','kind','amount','qty'],['cabinet','date','sku','kind'],[],
+      {preserveIncompleteDays:true,onIncomplete:()=>{incomplete=true;}});
+    res.json({success:true,data:{saved,incomplete}});
+  } catch (e) { console.error('[Предельные цены Ozon]',e.message); res.status(500).json({success:false,error:'Не удалось сохранить предельные цены'}); }
 });
 
 // GET /api/finance/ops?cabinet=&dateFrom=&dateTo=&bucket=storage — из чего состоит статья

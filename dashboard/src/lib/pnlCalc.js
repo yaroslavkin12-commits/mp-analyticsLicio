@@ -30,6 +30,11 @@ export function pnlTotals(data, { tax = 6, shareAt = null, groupOf = null, withD
   for (const [ai, d, v] of data.ads) get(ai).ads[d] += v;
   for (const [ai, d, q] of data.self || []) get(ai).self[d] += q;
   for (const [ai,d,v] of data.taxBase || []) get(ai).taxBase[d] += v;
+  for (const [ai,d,value] of data.buyoutPrices || []) {
+    const x = get(ai);
+    x.buyoutPrice ||= new Float64Array(n);
+    x.buyoutPrice[d] += value ?? NaN;
+  }
   const iAds = data.buckets.indexOf('ads');
   let lastFin = -1;
   for (const r of data.rows) if (r[2] === iAds && r[3]) lastFin = Math.max(lastFin, r[1]);
@@ -50,6 +55,7 @@ export function pnlTotals(data, { tax = 6, shareAt = null, groupOf = null, withD
   const calc = (items, share, wholeCabinet = false) => {
     const v = {};
     for (const k of B) v[k] = new Float64Array(n);
+    const buyoutPrice = data.buyoutPrices ? new Float64Array(n) : null;
     v.qty = new Float64Array(n); v.adsRaw = new Float64Array(n); v.costRaw = new Float64Array(n); v.taxBase = new Float64Array(n);
     for (const ai of items) {
       const x = per[ai]; if (!x) continue;
@@ -58,6 +64,7 @@ export function pnlTotals(data, { tax = 6, shareAt = null, groupOf = null, withD
       for (let i = 0; i < n; i++) {
         for (let j = 0; j < B.length; j++) v[B[j]][i] += x.b[j][i];
         v.qty[i] += x.qty[i]; v.adsRaw[i] += x.ads[i];
+        if (buyoutPrice && x.buyoutPrice) buyoutPrice[i] += x.buyoutPrice[i];
         const sh = shareAt ? (shareAt(a.o, parts, data.dates[i]) ?? 1) : 1;
         v.taxBase[i] += data.taxBase ? x.taxBase[i] : (x.b[0][i] + x.b[1][i]) * sh;
         if (cp) v.costRaw[i] += cp * (x.qty[i] - x.self[i]);
@@ -72,6 +79,7 @@ export function pnlTotals(data, { tax = 6, shareAt = null, groupOf = null, withD
       (data.adNoSku || []).forEach((a, d) => { v.adsRaw[d] += a * shD[d]; });
     }
     const T = { revenue: 0, ozonX: 0, ads: 0, cost: 0, tax: 0, profit: 0, qty: 0, payout: 0 };
+    if (buyoutPrice) T.buyoutPriceRub = 0;
     if (withDays) T.days = [];
     for (let i = 0; i < n; i++) {
       if (data.financeSource === 'wb' && ((dailyAds && (!data.available?.mn || !data.available?.mx)) || data.dates[i] < data.available.mn || data.dates[i] > data.available.mx)) { if(withDays) T.days.push({date:data.dates[i],qty:null,payout:null,revenue:null,profit:null,ozonX:null,ads:null,cost:null,tax:null}); continue; }
@@ -80,9 +88,11 @@ export function pnlTotals(data, { tax = 6, shareAt = null, groupOf = null, withD
       const ad = useAdStats(i) ? -v.adsRaw[i] : v.ads[i];
       const t = v.taxBase[i] > 0 ? -v.taxBase[i] * tax / 100 : 0;
       T.revenue += rev; T.ozonX += ozX; T.ads += ad; T.cost -= v.costRaw[i]; T.tax += t; T.qty += v.qty[i];
+      if (buyoutPrice) T.buyoutPriceRub += buyoutPrice[i];
       T.payout += rev + ozX + ad; T.profit += rev + ozX + ad - v.costRaw[i] + t;
-      if (withDays) T.days.push({ date: data.dates[i], qty: v.qty[i],ozonX:ozX,ads:ad,cost:-v.costRaw[i],tax:t, payout: rev + ozX + ad, revenue: rev, profit: rev + ozX + ad - v.costRaw[i] + t });
+      if (withDays) T.days.push({ date: data.dates[i], ...(buyoutPrice ? {buyoutPriceRub:Number.isFinite(buyoutPrice[i]) ? buyoutPrice[i] : null} : {}), qty: v.qty[i],ozonX:ozX,ads:ad,cost:-v.costRaw[i],tax:t, payout: rev + ozX + ad, revenue: rev, profit: rev + ozX + ad - v.costRaw[i] + t });
     }
+    if (buyoutPrice && !Number.isFinite(T.buyoutPriceRub)) T.buyoutPriceRub = null;
     return T;
   };
   const all = per.map((x, i) => (x ? i : -1)).filter(i => i >= 0);

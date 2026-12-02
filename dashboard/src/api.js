@@ -161,6 +161,7 @@ export const getDiscountOverview = cabinet => api.get('/discounts/overview', { p
 export const getDiscountHistory = (cabinet, range) => api.get('/discounts/history', { params: { cabinet, ...(typeof range === 'object' ? range : {days:range}) } });
 // Юнит-экономика, P&L, % выкупа
 export const getBuyerShare = cabinet => api.get('/finance/buyer-share', { params: { cabinet } });
+export const saveOzonBuyoutPrices = (cabinet, rows) => api.post('/finance/buyout-prices', { cabinet, rows });
 export const saveBuyerShare = (cabinet, body) => api.post('/finance/buyer-share', { cabinet, ...body });
 export const deleteBuyerShare = (cabinet, from, to) => api.post('/finance/buyer-share/delete', { cabinet, from, to });
 export const getFinanceCoefs = cabinet => api.get('/finance/coefs', { params: { cabinet }, timeout: 90000 });

@@ -602,6 +602,11 @@ function ensureFinTables() {
     checked_at TIMESTAMP, PRIMARY KEY (cabinet, offer_id))`);
   await query(`CREATE TABLE IF NOT EXISTS finance_daily (cabinet VARCHAR(32) NOT NULL, date DATE NOT NULL, sku VARCHAR(32) NOT NULL DEFAULT '',
     name VARCHAR(160) NOT NULL, amount DECIMAL(14,2) DEFAULT 0, qty DECIMAL(10,2) DEFAULT 0, PRIMARY KEY (cabinet, date, sku, name))`);
+  await query(`CREATE TABLE IF NOT EXISTS ozon_buyout_price_daily (
+    cabinet VARCHAR(32) NOT NULL, date DATE NOT NULL, sku VARCHAR(32) NOT NULL,
+    kind VARCHAR(8) NOT NULL CHECK (kind IN ('sale','return')), amount NUMERIC(14,2) NOT NULL, qty NUMERIC(10,2) NOT NULL,
+    PRIMARY KEY (cabinet,date,sku,kind))`);
+  await query(`CREATE TABLE IF NOT EXISTS ozon_buyout_price_report_daily (LIKE ozon_buyout_price_daily INCLUDING ALL)`);
   await query(`ALTER TABLE buyout_daily ADD COLUMN IF NOT EXISTS ordered_fbs INT DEFAULT 0`);
   await query(`ALTER TABLE product_prices ADD COLUMN IF NOT EXISTS volume_weight DECIMAL(10,3)`);
   await query(`CREATE TABLE IF NOT EXISTS stock_cluster_daily (cabinet VARCHAR(32) NOT NULL, date DATE NOT NULL, offer_id VARCHAR(128) NOT NULL,
@@ -760,17 +765,32 @@ async function syncFinanceOnlyFromSheet(cabinet,{onWarning}={}) {
   await ensureFinTables();
   const fin=await fetchSheetRows('Finance',cabinet);
   if(!fin || !fin.length) throw new Error('Финансовая выгрузка пуста или недоступна. Накопленная история сохранена.');
-  const map=new Map();
+  const map=new Map(), prices=new Map();
+  const { FIRST_DATE, ROW_NAMES } = require('../../lib/ozonBuyoutPrices');
   for(const r of fin){
     if(r.cabinet!==cabinet)continue;
     const amount=Number(String(r.amount ?? '').replace(/\s/g,'').replace(',','.')),qty=Number(String(r.qty ?? '').replace(/\s/g,'').replace(',','.'));
     if(!r.date||!r.name||String(r.amount??'').trim()===''||!Number.isFinite(amount)||!Number.isFinite(qty))throw new Error('Некорректная финансовая строка. Накопленная история сохранена.');
     const row=[cabinet,String(r.date).slice(0,10),String(r.sku||''),String(r.name).slice(0,160),amount,qty];
+    const kind = ROW_NAMES.get(row[3]);
+    if (kind) {
+      if (row[1] >= FIRST_DATE && /^\d+$/.test(row[2]) && amount > 0 && qty > 0) {
+        const key = JSON.stringify([row[1],row[2],kind]), prev = prices.get(key);
+        if (prev) { prev[4] += amount; prev[5] += qty; }
+        else prices.set(key,[cabinet,row[1],row[2],kind,amount,qty]);
+      }
+      continue;
+    }
     const key=JSON.stringify(row.slice(1,4)),cur=map.get(key);
     if(cur){cur[4]+=row[4];cur[5]+=row[5];}else map.set(key,row);
   }
   if(!map.size)throw new Error('В выгрузке нет финансов выбранного кабинета. История сохранена.');
-  return require('../../lib/historyImport').importHistory('finance_daily',cabinet,[...map.values()],['cabinet','date','sku','name','amount','qty'],['cabinet','date','sku','name'],[],{preserveIncompleteDays:true,onIncomplete:m=>{console.warn('[SheetFinance] '+m);onWarning?.(m);}});
+  const { importHistory } = require('../../lib/historyImport');
+  const count = await importHistory('finance_daily',cabinet,[...map.values()],['cabinet','date','sku','name','amount','qty'],['cabinet','date','sku','name'],[],{preserveIncompleteDays:true,onIncomplete:m=>{console.warn('[SheetFinance] '+m);onWarning?.(m);}});
+  if (prices.size) await importHistory('ozon_buyout_price_daily',cabinet,[...prices.values()],
+    ['cabinet','date','sku','kind','amount','qty'],['cabinet','date','sku','kind'],[],
+    {preserveIncompleteDays:true,onIncomplete:m=>onWarning?.(m)});
+  return count;
 }
 
 async function syncAdDetailsFromSheet(cabinet) {

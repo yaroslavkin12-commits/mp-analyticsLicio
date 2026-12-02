@@ -8,7 +8,7 @@ export function calendarWeeks(from,to){
  return out;
 }
 const includes=(a,cat)=>!cat||a.cat===cat||String(a.cat||'').startsWith(cat+SEP);
-const FIN=['revenue','qty','ozonX','ads','payout','cost','tax','profit'];
+const FIN=['revenue','buyoutPriceRub','qty','ozonX','ads','payout','cost','tax','profit'];
 // Коэффициенты и доли FBS не зависят от недельного среза. История готовит
 // их один раз, обычные страницы сохраняют прежний вызов shopDaily.
 export function prepareShopModel(coefs,shareAt=null){
@@ -35,8 +35,8 @@ export function shopDaily({sales,coefs,pnl,tax=6,shareAt=null,category='',prepar
  if(pnl){
   const f=pnlTotals(pnl,{tax,shareAt,withDays:true,groupOf:category?a=>includes(a,category)?'selected':'other':null});
   const selected=category?f.byGroup.selected:f.total,byDate=new Map((selected?.days||[]).map(d=>[d.date,d]));
-  for(const d of daily){const actual=byDate.get(d.date);if(pnl._operational&&pnl.available&&(d.date<pnl.available.mn||d.date>pnl.available.mx))continue;if(actual)for(const k of FIN)d[k]=actual[k]??null;
-   else if(!selected&&pnl.dates.includes(d.date)&&(!pnl._wb||pnl.available?.mn<=d.date&&pnl.available?.mx>=d.date))for(const k of FIN)d[k]=pnl._operational&&!['qty','revenue'].includes(k)?null:0;
+  for(const d of daily){const actual=byDate.get(d.date);if(pnl._operational&&pnl.available&&(d.date<pnl.available.mn||d.date>pnl.available.mx))continue;if(actual)for(const k of FIN)d[k]=k==='buyoutPriceRub'&&!Object.hasOwn(actual,k)?actual.revenue:actual[k]??null;
+   else if(!selected&&pnl.dates.includes(d.date)&&(!pnl._wb||pnl.available?.mn<=d.date&&pnl.available?.mx>=d.date))for(const k of FIN)d[k]=pnl._operational&&!['qty','revenue','buyoutPriceRub'].includes(k)?null:0;
   }
  }
  return daily;
@@ -45,15 +45,17 @@ const sumKnown=(days,k)=>{const values=days.map(d=>d[k]).filter(v=>v!==null&&v!=
 export function rangeTotals(series,from,to){
  if(!series?.length)return null;
  const keys=['ordersRub','ordersQty','expectedQty','expectedPayout',...FIN];
- const totals=series.map(days=>days?Object.fromEntries(keys.map(k=>[k,sumKnown(days.filter(d=>d.date>=from&&d.date<=to),k)])):Object.fromEntries(keys.map(k=>[k,null])));
+ const totals=series.map(days=>days?Object.fromEntries(keys.map(k=>[k,(k==='buyoutPriceRub'&&days.some(d=>d.date>=from&&d.date<=to&&Number.isFinite(d.revenue)&&d.buyoutPriceRub===null)
+  ?null:sumKnown(days.filter(d=>d.date>=from&&d.date<=to),k))])):Object.fromEntries(keys.map(k=>[k,null])));
  return combineTotals(totals);
 }
 export function combineTotals(totals){
  if(!totals?.length)return null;
  const keys=['ordersRub','ordersQty','expectedQty','expectedPayout',...FIN];
- const t=Object.fromEntries(keys.map(k=>[k,totals.every(s=>Number.isFinite(s[k]))?totals.reduce((n,s)=>n+s[k],0):null]));
+ const value=(s,k)=>k==='buyoutPriceRub'&&!Object.hasOwn(s,k)?s.revenue:s[k];
+ const t=Object.fromEntries(keys.map(k=>[k,totals.every(s=>Number.isFinite(value(s,k)))?totals.reduce((n,s)=>n+value(s,k),0):null]));
  const ratio=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&b>0?Math.round((a/b)*1e8)/1e8:null;
- return {...t,avgOrder:ratio(t.ordersRub,t.ordersQty),avgBuyout:ratio(t.revenue,t.qty),payForecast:ratio(t.expectedPayout,t.expectedQty),payActual:ratio(t.payout,t.qty),margin:ratio(t.profit,t.revenue)===null?null:ratio(t.profit,t.revenue)*100};
+ return {...t,avgOrder:ratio(t.ordersRub,t.ordersQty),avgBuyout:ratio(t.buyoutPriceRub,t.qty),payForecast:ratio(t.expectedPayout,t.expectedQty),payActual:ratio(t.payout,t.qty),margin:ratio(t.profit,t.revenue)===null?null:ratio(t.profit,t.revenue)*100};
 }
 export const WEEK_METRICS=[
  ['ordersRub','Заказы, ₽','money'],['ordersQty','Заказы, шт','qty'],['revenue','Выручка (выкупы), ₽','money'],['qty','Выкупы, шт','qty'],

@@ -50,7 +50,7 @@ test('Расширенная аналитика ограничивает каб�
   assert.equal(data._categoryFiltered,true);
   assert.deepEqual(data.shops.map(s=>s.id),['defly']);
   const [shop] = data.shops;
-  assert.deepEqual(shop.daily[0],[3,300,2,190,33,1,30,3,100,10,3]);
+  assert.deepEqual(shop.daily[0],[3,300,2,190,33,1,30,3,100,10,3,190]);
   assert.deepEqual(shop.daily[1].slice(0,4),[0,0,null,null]);
   assert.deepEqual(shop.categories.map(g=>g.path),['Чехлы','Чехлы / Чехлы на сиденья']);
   assert.deepEqual(shop.categories[1].daily,shop.daily);

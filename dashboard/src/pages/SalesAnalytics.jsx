@@ -6,6 +6,7 @@ import CategoryNav from '../components/CategoryNav';
 import QuickPeriods from '../components/QuickPeriods';
 import { barSignals, isRateMetric } from '../lib/chartSignals';
 import { buyoutPnlTotals } from '../lib/pnlCalc';
+import { BUYOUT_CHECK_HINT, buyoutCheckDays, buyoutCheckOf } from '../lib/buyoutCheck';
 import { enrichSalesChart, FIN_CHART_METRICS } from '../lib/salesChartModel';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { isWbCabinet, isDeflyLike, shopOf } from '../lib/cabinets';
@@ -793,13 +794,15 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
     }).byGroup.selected : null;
     const pay = finPer?.pnl._operational ? null : useBuyoutPayout ? buyoutFact?.payout ?? null : sRub + oz;
     const payQty = useBuyoutPayout ? buyoutFact?.qty : sQty;
+    const prices = buyoutCheckDays(finPer?.pnl, new Set(arts.map(a => a.o)));
+    const check = prices ? buyoutCheckOf(prices) : { check:sQty > 0 ? sRub / sQty : null, missing:0 };
     const profit = finPer && pay != null ? pay - cost - taxBase * tax / 100 : null;
     return {
       marginForecast: fAny && fRev > 0 ? fp / fRev * 100 : null,
       marginActual: profit != null && sRub > 0 ? profit / sRub * 100 : null,
       roiForecast: returnOnCost(fAny ? fp : null, fCost),
       roiActual: returnOnCost(profit, cost, noCost > 0),
-      has: !!finPer, sRub, sQty, pay, checkSale: sQty > 0 ? sRub / sQty : null, paySale: pay != null && payQty > 0 ? pay / payQty : null,
+      has: !!finPer, sRub, sQty, pay, checkSale: check.check, checkMissing:check.missing, paySale: pay != null && payQty > 0 ? pay / payQty : null,
       payOrder: !fin?.pnl?._operational && fQty > 0 ? fPay / fQty : null, fProfit: fAny ? fp : null, profit, noCost,
     };
   };
@@ -1191,10 +1194,10 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
           <span className="val n">{fmtInt(avgCheck)}</span>
           <span className="sub"><Delta value={avgCheck !== null && pAvgCheck !== null ? changePct(avgCheck, pAvgCheck) : null} /> к прошлому периоду</span>
         </div>
-        <div className="a-kpi" title="Выкупы, ₽ / выкупы, шт">
+        <div className="a-kpi" title={fin?.pnl?.buyoutPrices ? BUYOUT_CHECK_HINT : "Выкупы, ₽ / выкупы, шт"}>
           <span className="lbl">Ср. чек выкупа, ₽</span>
           <span className="val n">{finK?.has ? fmtInt(finK.checkSale) : (isWbCabinet(cabinet) ? '—' : '…')}</span>
-          <span className="sub"><Delta value={finKP?.has && finK?.has ? dP(finK.checkSale, finKP.checkSale) : null} /> по выкупленным товарам</span>
+          <span className="sub"><Delta value={finKP?.has && finK?.has ? dP(finK.checkSale, finKP.checkSale) : null} /> {finK?.checkMissing ? 'Предельная цена ещё не загружена' : fin?.pnl?.buyoutPrices ? 'По предельной цене' : 'По выкупленным товарам'}</span>
         </div>
         <div className="a-kpi" title="Прогноз по заказам периода: ожидаемая выручка (заказы × % выкупа) минус комиссия, логистика, эквайринг, хранение и реклама, делённая на ожидаемое число выкупов. Сравнима с фактическим поступлением с выкупа справа.">
           <span className="lbl">Ср. поступление с выкупа (прогноз), ₽</span>

@@ -1465,6 +1465,18 @@ function finAmount_(o) {
   for (let i = 0; i < keys.length; i++) { const v = pick(o[keys[i]]); if (v !== null) return v; }
   return null;
 }
+// seller_price в начислении товара — сумма по предельной цене заказа.
+function buyoutLimitPrices_(posting) {
+  const products = posting && posting.products;
+  if (!Array.isArray(products) || !products.length) return [];
+  const rows = products.map(function (p) {
+    const qty = Math.abs(Number(p.quantity));
+    const amount = finAmount_({ amount: p.commission && p.commission.seller_price });
+    return p.sku && Number.isInteger(qty) && qty > 0 && amount !== null && amount !== 0
+      ? [String(p.sku), Math.abs(amount), qty] : null;
+  });
+  return rows.every(Boolean) ? rows : [];
+}
 function collectFinance_(cab, dates, agg, started, done) {
   const headers = sellerHeaders_(cab);
   if (!headers) return 0;
@@ -1551,8 +1563,14 @@ function collectFinance_(cab, dates, agg, started, done) {
         if (Math.abs(rest) > 0.01) {
           const cat = String(rec.accrued_category || '');
           let nm;
-          if (cat === 'POSTING' || /posting/i.test(cat)) nm = (rest > 0 ? 'Продажа' : 'Возврат выручки') + sch;
-          else nm = rec.type_id !== undefined ? nameOf(rec.type_id, rec.name) : (rec.name || cat || 'Прочее');
+          if (cat === 'POSTING' || /posting/i.test(cat)) {
+            nm = (rest > 0 ? 'Продажа' : 'Возврат выручки') + sch;
+            if (cab.id !== 'licio' && d >= '2026-12-01') {
+              buyoutLimitPrices_(rec.posting).forEach(function (r) {
+                add(d, r[0], rest > 0 ? 'Предельная цена выкупа' : 'Предельная цена возврата', r[1], r[2]);
+              });
+            }
+          } else nm = rec.type_id !== undefined ? nameOf(rec.type_id, rec.name) : (rec.name || cat || 'Прочее');
           names[nm] = true;
           const sk = uniq.length ? uniq : [''];
           sk.forEach(function (x) { add(d, x, nm, rest / sk.length, /^Продажа/.test(nm) ? (qty || 1) / sk.length : /^Возврат выручки/.test(nm) ? -(qty || 1) / sk.length : 0); });

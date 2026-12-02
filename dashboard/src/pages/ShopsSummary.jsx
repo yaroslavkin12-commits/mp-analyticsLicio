@@ -34,8 +34,9 @@ const pre = d => a => String(a.cat || 'Без категории').split(SEP).sl
 const byPathOf = (data, opts) => Object.assign({}, ...[1, 2, 3].map(d => pnlTotals(data, { ...opts, groupOf: pre(d) }).byGroup));
 const strictSum = list => list.length && list.every(Number.isFinite) ? list.reduce((a,b)=>a+b,0) : null;
 const zeroFin = f => f ? Object.fromEntries(Object.entries(f).map(([k,v])=>[k,Number.isFinite(v)?0:null])) : null;
+const priceBase = f => f && Object.hasOwn(f,'buyoutPriceRub') ? f.buyoutPriceRub : f?.revenue;
 const FK = ['revenue', 'ozonX', 'ads', 'payout', 'cost', 'tax', 'profit', 'qty'];
-const addF = (list) => { if (!list.length || list.some(f=>!f)) return null; const o = {}; for (const k of FK) o[k] = strictSum(list.map(f=>f[k])); return o; };
+const addF = (list) => { if (!list.length || list.some(f=>!f)) return null; const o = {}; for (const k of FK) o[k] = strictSum(list.map(f=>f[k])); o.buyoutPriceRub = strictSum(list.map(priceBase)); return o; };
 
 function Delta({ cur, prev, pp }) {
   if (cur === null || prev === null || cur === undefined || prev === undefined || !Number.isFinite(cur) || !Number.isFinite(prev)) return null;
@@ -180,7 +181,7 @@ export default function ShopsSummary({ active, cabinet }) {
     const tint=(v,p)=>depth===0?{background:resultTint(v,p)}:undefined;
     const expenseTint=(v,p)=>tint(pct&&rev>0?v/rev:v,pct&&PF?.revenue>0?p/PF.revenue:p);
     const chk = oq > 0 && Number.isFinite(or) ? or / oq : null, pchk = poq > 0 && Number.isFinite(por) ? por / poq : null;
-    const bchk = F && Number.isFinite(rev) && F.qty > 0 ? rev / F.qty : null, pbchk = PF && Number.isFinite(PF.revenue) && PF.qty > 0 ? PF.revenue / PF.qty : null;
+    const bchk = Number.isFinite(priceBase(F)) && F.qty > 0 ? priceBase(F) / F.qty : null, pbchk = Number.isFinite(priceBase(PF)) && PF.qty > 0 ? priceBase(PF) / PF.qty : null;
     const pay1 = F && Number.isFinite(F.payout) && F.qty > 0 ? F.payout / F.qty : null, ppay1 = PF && Number.isFinite(PF.payout) && PF.qty > 0 ? PF.payout / PF.qty : null;
     const margin = F && Number.isFinite(F.profit) && rev > 0 ? (F.profit / rev) * 100 : null;
     const pMargin = PF && Number.isFinite(PF.profit) && PF.revenue > 0 ? (PF.profit / PF.revenue) * 100 : null;
@@ -241,7 +242,7 @@ export default function ShopsSummary({ active, cabinet }) {
                 <th className="r" title="Заказы по дню заказа, без самовыкупов">Заказы</th>
                 <th className="r" title="Заказы ₽ / заказы шт">Ср. чек заказа</th>
                 <th className="r" title="Выкупы минус возвраты по начислениям Ozon">Выручка (выкупы)</th>
-                <th className="r" title="Выручка / выкупленные штуки">Ср. чек выкупа</th>
+                <th className="r" title="Ozon — предельная цена на момент заказа. WB — по выручке отчёта. За вычетом возвратов.">Ср. чек выкупа</th>
                 <th className="r" title="По заказам периода и действующей модели юнит-экономики">Поступление · прогноз</th>
                 <th className="r" title="К перечислению / выкупленные штуки: сколько в среднем приходит на счёт за 1 выкуп (до себестоимости и налога)">Поступление · факт</th>
                 <th className="r" title="Комиссия, логистика, эквайринг, хранение и прочие удержания Ozon (без рекламы)">Услуги площадки</th>

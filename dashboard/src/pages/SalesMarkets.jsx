@@ -13,9 +13,9 @@ const MARKETS = [
 ];
 const COLORS = ['#3989ee', '#ed7c44', '#1ba680', '#d99924', '#a97bf2', '#d9528b'];
 const PERIODS = [['day','Дни'], ['week','Недели'], ['month','Месяцы']];
-const KEYS = ['orders', 'revenue', 'buyouts', 'buyoutRub', 'spend', 'adOrders', 'spendCpc', 'spendCpo', 'views', 'pdpViews', 'cart'];
+const KEYS = ['orders', 'revenue', 'buyouts', 'buyoutRub', 'spend', 'adOrders', 'spendCpc', 'spendCpo', 'views', 'pdpViews', 'cart', 'buyoutPriceRub'];
 const RATIOS = {
-  avgOrder:['revenue','orders',1], avgBuyout:['buyoutRub','buyouts',1], drr:['spend','revenue',100],
+  avgOrder:['revenue','orders',1], avgBuyout:['buyoutPriceRub','buyouts',1], drr:['spend','revenue',100],
   adShare:['adOrders','orders',100], adCPA:['spend','adOrders',1],
 };
 const CHART = [['revenue','Заказано, ₽'], ['orders','Заказы, шт'], ['buyoutRub','Выкупы, ₽'], ['buyouts','Выкупы, шт'], ['spend','Расход на рекламу, ₽'], ['views','Показы'], ['pdpViews','Переходы'], ['cart','Корзины']];
@@ -62,7 +62,9 @@ function metrics(rows, length, previous = false) {
   for (const [key,[num,den,scale]] of Object.entries(RATIOS)) {
     const ni = KEYS.indexOf(num), di = KEYS.indexOf(den);
     const pairs = rows.flatMap(row => (row[field] || []).filter(day => Number.isFinite(day?.[ni]) && Number.isFinite(day?.[di])));
-    out[key] = ratio(sum(pairs.map(day => day[ni])), sum(pairs.map(day => day[di])), scale);
+    const incompletePrice = key === 'avgBuyout' && rows.some(row => row[field]?.some(day =>
+      Number.isFinite(day?.[2]) && day?.[ni] == null));
+    out[key] = incompletePrice ? null : ratio(sum(pairs.map(day => day[ni])), sum(pairs.map(day => day[di])), scale);
   }
   for (const [mode, title] of [['forecast','Forecast'], ['actual','Actual']]) {
     out['pay'+title] = ratio(finance(mode,'payout'), finance(mode,'qty'));
@@ -81,6 +83,7 @@ function comparison(rows, length) {
   const now = metrics(rows, length);
   const before = metrics(rows, length, true);
   return { ...now, change: (key, points) => {
+    if (key === 'avgBuyout' && (now.out[key] == null || before.out[key] == null)) return null;
     const [num,den,scale] = RATIOS[key] || [key];
     const ni = KEYS.indexOf(num), di = KEYS.indexOf(den);
     if (ni < 0) return now.coverage[key].every((days,i) => days === before.coverage[key][i])
@@ -106,6 +109,7 @@ function MetricCard({ item, overall, markets, split }) {
   return <div className="sales-market-kpi-content">
     <span className="lbl">{name}</span>
     <div className="sales-market-kpi-number"><span className="val n">{value(overall.out[key])}</span>{badge(overall)}</div>
+    {key === 'avgBuyout' && overall.out[key] == null && overall.out.buyouts > 0 && <span className="a-hint">Ожидаем предельные цены Ozon</span>}
     {spark.some(Number.isFinite) && <AreaSpark values={spark} color="var(--a-accent)" />}
     <div className="sales-market-kpi-breakdown">
       {markets.map(m => <div key={m.id} className="sales-market-kpi-row">
