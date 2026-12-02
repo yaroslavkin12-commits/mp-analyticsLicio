@@ -4,7 +4,7 @@ import CategoryNav, { categoryCompare } from '../components/CategoryNav';
 import DateRangePicker from '../components/DateRangePicker';
 import QuickPeriods from '../components/QuickPeriods';
 import { getSalesMarkets } from '../api';
-import { AreaSpark, Delta, useTip } from './AdsStats2';
+import { AreaSpark, Delta, heatColor, useTip } from './AdsStats2';
 import './salesMarkets.css';
 
 const MARKETS = [
@@ -14,6 +14,10 @@ const MARKETS = [
 const COLORS = ['#3989ee', '#ed7c44', '#1ba680', '#d99924', '#a97bf2', '#d9528b'];
 const PERIODS = [['day','Дни'], ['week','Недели'], ['month','Месяцы']];
 const KEYS = ['orders', 'revenue', 'buyouts', 'buyoutRub', 'spend', 'adOrders', 'spendCpc', 'spendCpo', 'views', 'pdpViews', 'cart'];
+const RATIOS = {
+  avgOrder:['revenue','orders',1], avgBuyout:['buyoutRub','buyouts',1], drr:['spend','revenue',100],
+  adShare:['adOrders','orders',100], adCPA:['spend','adOrders',1],
+};
 const CHART = [['revenue','Заказано, ₽'], ['orders','Заказы, шт'], ['buyoutRub','Выкупы, ₽'], ['buyouts','Выкупы, шт'], ['spend','Расход на рекламу, ₽'], ['views','Показы'], ['pdpViews','Переходы'], ['cart','Корзины']];
 const KPI = [
   ['revenue','Заказы, ₽','₽'], ['orders','Заказы, шт','шт'], ['buyoutRub','Выкупы, ₽','₽'], ['buyouts','Выкупы, шт','шт'],
@@ -55,18 +59,10 @@ function metrics(rows, length, previous = false) {
   const out = Object.fromEntries(KEYS.map((k, i) => [k, sum(values.map(row => row[i]))]));
   const coverage = Object.fromEntries(KEYS.map((k, i) => [k, rows.map(row => (row[field] || []).filter(day => Number.isFinite(day?.[i])).length)]));
   const finance = (mode, key) => sum(rows.map(row => row[previous ? 'priorFin' : 'fin']?.[mode]?.[key]));
-  const orderPair = (num, den, scale) => {
+  for (const [key,[num,den,scale]] of Object.entries(RATIOS)) {
     const ni = KEYS.indexOf(num), di = KEYS.indexOf(den);
     const pairs = rows.flatMap(row => (row[field] || []).filter(day => Number.isFinite(day?.[ni]) && Number.isFinite(day?.[di])));
-    return ratio(sum(pairs.map(day => day[ni])), sum(pairs.map(day => day[di])), scale);
-  };
-  out.avgOrder = orderPair('revenue','orders');
-  out.avgBuyout = orderPair('buyoutRub','buyouts');
-  out.drr = orderPair('spend','revenue',100);
-  out.adShare = orderPair('adOrders','orders',100);
-  out.adCPA = orderPair('spend','adOrders');
-  for (const [k, primary, secondary] of [['avgOrder','revenue','orders'], ['avgBuyout','buyoutRub','buyouts'], ['drr','spend','revenue'], ['adShare','adOrders','orders'], ['adCPA','spend','adOrders']]) {
-    coverage[k] = [...coverage[primary], ...coverage[secondary]];
+    out[key] = ratio(sum(pairs.map(day => day[ni])), sum(pairs.map(day => day[di])), scale);
   }
   for (const [mode, title] of [['forecast','Forecast'], ['actual','Actual']]) {
     out['pay'+title] = ratio(finance(mode,'payout'), finance(mode,'qty'));
@@ -84,8 +80,22 @@ function metrics(rows, length, previous = false) {
 function comparison(rows, length) {
   const now = metrics(rows, length);
   const before = metrics(rows, length, true);
-  return { ...now, change: (k, points) => now.coverage[k].every((days,i) => days === before.coverage[k][i])
-    ? delta(now.out[k], before.out[k], points) : null };
+  return { ...now, change: (key, points) => {
+    const [num,den,scale] = RATIOS[key] || [key];
+    const ni = KEYS.indexOf(num), di = KEYS.indexOf(den);
+    if (ni < 0) return now.coverage[key].every((days,i) => days === before.coverage[key][i])
+      ? delta(now.out[key],before.out[key],points) : null;
+    const pairs = rows.flatMap(row => (row.daily || []).flatMap((day,i) => {
+      const prev = row.previous?.[i];
+      const known = di < 0 ? [day?.[ni],prev?.[ni]] : [day?.[ni],prev?.[ni],day?.[di],prev?.[di]];
+      return known.every(Number.isFinite) ? [[day,prev]] : [];
+    }));
+    const comparable = i => {
+      const numerator = sum(pairs.map(pair => pair[i][ni]));
+      return di < 0 ? numerator : ratio(numerator,sum(pairs.map(pair => pair[i][di])),scale);
+    };
+    return delta(comparable(0),comparable(1),points);
+  } };
 }
 
 function MetricCard({ item, overall, markets, split }) {
@@ -241,6 +251,43 @@ function Assortment({ shops, dates, category }) {
   </section>;
 }
 
+function CategoriesByPeriod({ shops, dates, buckets, gran, category, onCategory }) {
+  const [metric,setMetric] = useState('revenue');
+  const idx = KEYS.indexOf(metric);
+  const lines = useMemo(() => {
+    const groups = new Map();
+    for (const shop of shops) for (const item of shop.categories || []) {
+      if (!childOf(item.path,category) && item.path !== category) continue;
+      if (!groups.has(item.path)) groups.set(item.path,[]);
+      groups.get(item.path).push(item);
+    }
+    const paths = [...groups.keys()].filter(path => path !== category);
+    return (paths.length ? paths : [...groups.keys()]).sort((a,b) => categoryCompare(labelOf(a),labelOf(b))).map(path => {
+      const series = seriesFor(groups.get(path),dates.length);
+      const values = buckets.map(b => sum(b.idx.map(i => series[i][idx])));
+      const observed = values.filter(Number.isFinite);
+      return { path, values, min:Math.min(...observed), max:Math.max(...observed), total:sum(values) };
+    });
+  },[shops,dates,buckets,category,idx]);
+  return <section className="a-card s-card">
+    <div className="a-bar">
+      <b>Категории по {gran === 'day' ? 'дням' : gran === 'week' ? 'неделям' : 'месяцам'}</b>
+      <select className="a-sel" aria-label="Показатель таблицы по периодам" value={metric} onChange={e => setMetric(e.target.value)}>
+        {CHART.map(([key,label]) => <option value={key} key={key}>{label}</option>)}
+      </select>
+    </div>
+    <div className="a-days"><table className="a-dt a-matrix">
+      <thead><tr><th className="lbl">Категория</th><th className="tot">Итого</th>{buckets.map(b =>
+        <th key={b.key}>{gran === 'month' ? b.key.slice(5,7)+'.'+b.key.slice(2,4) : b.key.slice(8)+'.'+b.key.slice(5,7)}</th>)}</tr></thead>
+      <tbody>{lines.map(line => <tr key={line.path}>
+        <td className="lbl"><button type="button" className="a-btn ghost" title={line.path} onClick={() => onCategory(line.path)}>{labelOf(line.path)}</button></td>
+        <td className="tot">{fmt(line.total)}</td>
+        {line.values.map((value,i) => <td key={buckets[i].key} style={{ background:heatColor(value,line.min,line.max,metric === 'spend' ? 'down' : 'up') }}>{fmt(value)}</td>)}
+      </tr>)}</tbody>
+    </table></div>
+  </section>;
+}
+
 export default function SalesMarkets({ scope, search, setSearch, dateFrom, dateTo, setDateRange, gran, setGran, control, active, StackChart, bucketsOf }) {
   const [data,setData] = useState(null);
   const [category,setCategory] = useState('');
@@ -320,6 +367,7 @@ export default function SalesMarkets({ scope, search, setSearch, dateFrom, dateT
       </section>
       <SharePanel key={scope+'|'+category} {...{ markets,shops,scope,category,dates:data.dates,buckets,gran,StackChart }} />
       <Assortment shops={shops} dates={data.dates} category={category} />
+      <CategoriesByPeriod {...{ shops,dates:data.dates,buckets,gran,category,onCategory:setCategory }} />
     </> : <div className="a-empty">По этим фильтрам товары не найдены.</div>)}
   </div>;
 }
