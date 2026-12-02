@@ -19,60 +19,92 @@ function compactOrders(sales, ranges) {
   return {dates,articles,rows};
 }
 
-async function readCabinet(shop, dateFrom, dateTo) {
+const financeModels = Promise.all([
+  import('../../../dashboard/src/lib/pnlCalc.js'),
+  import('../../../dashboard/src/lib/buyerShareModel.js'),
+  import('../../../dashboard/src/lib/shopsWeekly.js'),
+  import('../../../dashboard/src/pages/unitModel.js'),
+]);
+const ignoreUnavailable = promise => promise.catch(() => null);
+const bounds = row => rangesOf(row);
+const expense = (row, wb) => [row[7], row[8], wb ? row[14] : 0].every(Number.isFinite)
+  ? row[7] + row[8] + (wb ? row[14] : 0) : null;
+
+async function readCabinet(shop, dateFrom, dateTo, full) {
   const params = { cabinet: shop.id, dateFrom, dateTo };
+  const costsRead = () => query("SELECT article,cost_price FROM product_costs WHERE cabinet='defly' OR cabinet IS NULL ORDER BY updated_at DESC");
   if (shop.platform === 'wb') {
     const bridge = require('./wbBridge').forCabinet(shop.id);
     const V = require('./wbViews');
-    const [base, prefs, finance] = await Promise.all([
-      bridge.read({kinds:['catalog','orders','sales'],projection:'metrics'}),
+    const [base, prefs, finance, ads, costs, latest, stocks] = await Promise.all([
+      bridge.read({kinds:full ? ['catalog','orders','sales','prices','funnel'] : ['catalog','orders','sales'],projection:'metrics'}),
       V.preferences(shop.id),
-      bridge.readFinance({dateFrom,dateTo}).catch(() => null),
+      ignoreUnavailable(bridge.readFinance({dateFrom,dateTo})),
+      full ? bridge.read({kinds:['ads','campaigns'],from:dateFrom,to:dateTo}) : [],
+      full ? costsRead() : [],
+      full ? ignoreUnavailable(bridge.readFinance({latest:true})) : null,
+      full ? bridge.read({kinds:['stocks']}) : [],
     ]);
-    const model = V.build(finance ? [...base, finance] : base, prefs, params);
+    const ds = [...base, ...ads, ...stocks];
+    const model = V.build(finance ? [...ds, finance] : ds, prefs, params);
     const sales = model.sales();
     const orderRanges = rangesOf(sales.coverage.orders);
     let pnl = null;
-    if (finance) {
-      try { pnl = model.pnl(); }
-      catch (error) { console.warn('[Аналитика площадок] Финансы', shop.id, error.message); }
+    if (finance || full) {
+      try {
+        pnl = model.pnl(costs);
+      } catch (error) { console.warn('[Аналитика площадок] Финансы', shop.id, error.message); }
     }
-    return {sales:compactOrders(sales,orderRanges),pnl,orderRanges};
+    const coefs = latest ? V.build([...ds, latest], prefs, params).coefs(costs) : null;
+    return {sales:compactOrders(sales,orderRanges),rawSales:full ? sales : null,pnl,orderRanges,coefs,
+      adsRanges:rangesOf(sales.coverage.ads),buyerShare:null};
   }
-  const [sales,pnl,coverage] = await Promise.all([
-    require('../routes/sales').loadSales(params, undefined, {ordersOnly:true,skipAdvertising:true}),
-    require('../routes/finance').loadPnl(params,{buyoutsOnly:true}).catch(() => null),
+  const finance = require('../routes/finance');
+  const [sales,pnl,coverage,adsCoverage,coefs,buyerShare] = await Promise.all([
+    require('../routes/sales').loadSales(params, undefined, {ordersOnly:!full,skipAdvertising:!full}),
+    ignoreUnavailable(finance.loadPnl(params,{buyoutsOnly:!full})),
     query(`SELECT MIN(date)::text AS "from", MAX(date)::text AS "to"
       FROM product_analytics_daily WHERE cabinet=$1 AND platform='ozon'`, [shop.id]),
+    full ? query(`SELECT MIN(date)::text AS "from", MAX(date)::text AS "to"
+      FROM ad_stats_daily WHERE cabinet=$1 AND platform='ozon'`, [shop.id]) : [],
+    full ? ignoreUnavailable(Promise.resolve().then(()=>finance.loadCoefs({cabinet:shop.id}))) : null,
+    full ? ignoreUnavailable(Promise.resolve().then(()=>finance.loadBuyerShare(shop.id))) : null,
   ]);
-  const orderRanges = rangesOf(coverage[0]);
-  return {sales:compactOrders(sales,orderRanges),pnl,orderRanges};
+  const orderRanges = bounds(coverage[0]);
+  return {sales:compactOrders(sales,orderRanges),rawSales:full ? sales : null,pnl,orderRanges,coefs,
+    adsRanges:bounds(adsCoverage[0]),buyerShare};
 }
 
-function cachedCabinet(shop, from, to) {
-  const key = JSON.stringify([shop.id, from, to]), now = Date.now(), ver = version.get();
+function cachedCabinet(shop, from, to, full) {
+  const key = JSON.stringify([shop.id, from, to, full]), now = Date.now(), ver = version.get();
   const hit = cache.get(key);
   if (hit && (!hit.done || (hit.ver === ver && now - hit.at < hit.ttl))) return hit.promise;
   const entry = {at:now,ver,done:false};
-  entry.promise = readCabinet(shop, from, to).then(source => {
+  entry.promise = readCabinet(shop, from, to, full).then(source => {
     // Ошибку чтения финансов можно повторить при следующем запросе.
     entry.done = true;
     entry.ttl = source.pnl ? 120000 : 15000;
     return source;
   }).catch(error => {
     if (cache.get(key) === entry) cache.delete(key);
+    if (full) console.warn('[Аналитика площадок]', shop.id, error.message);
     throw error;
   });
   cache.delete(key);
   cache.set(key,entry);
-  while (cache.size > 24) cache.delete(cache.keys().next().value);
+  while (cache.size > 48) cache.delete(cache.keys().next().value);
   return entry.promise;
 }
 
 function visibleArticles(source, context) {
-  return [...source.sales.articles, ...(source.pnl?.articles || [])].flatMap(art => {
+  const byOffer = new Map();
+  for (const art of [...(source.pnl?.articles || []), ...source.sales.articles]) {
+    const old = byOffer.get(art.o);
+    byOffer.set(art.o, { ...art, n:art.n || old?.n, sku:art.sku || old?.sku, cat:art.cat || old?.cat });
+  }
+  return [...byOffer.values()].flatMap(art => {
     const rule = context?.allowed.get(String(art.o));
-    return context && !rule ? [] : [{o:String(art.o),n:art.n,category:rule?.path || art.cat || ''}];
+    return context && !rule ? [] : [{o:String(art.o),n:art.n,category:rule?.path || art.cat || '',sku:art.sku || null}];
   });
 }
 
@@ -98,6 +130,105 @@ function summarize(source, dates, matches) {
   return buckets;
 }
 
+const groupNames = path => path.split(SEP).map((_,i,parts) => parts.slice(0,i+1).join(SEP));
+const finiteSum = values => values.some(Number.isFinite) ? values.reduce((n,v) => n + (Number.isFinite(v) ? v : 0), 0) : null;
+
+function rich(source, dates, matched, whole) {
+  const {rawSales:sales, orderRanges, adsRanges, pnl} = source;
+  const paths = new Map(matched.map(a => [a.o,a.category || 'Без категории']));
+  const finRanges = pnl?._operational ? rangesOf(sales.coverage?.sales) : financeRanges(pnl);
+  const series = () => dates.map(d => [
+    ...Array(2).fill(known(orderRanges,d) ? 0 : null),
+    ...Array(2).fill(known(finRanges,d) ? 0 : null),
+    ...Array(4).fill(known(adsRanges,d) ? 0 : null),
+    ...Array(3).fill(funnelByDay.has(d) ? 0 : null),
+  ]);
+  const funnelByDay = new Set(sales.rows.filter(r=>sales._wb ? Number.isFinite(r[2]) : r[2] > 0).map(r=>sales.dates[r[1]]));
+  const daily = series(), category = new Map(), articles = new Map();
+  const dayIndex = new Map(dates.map((date,i)=>[date,i]));
+  for (const art of matched) {
+    if (articles.has(art.o)) continue;
+    const a = {o:art.o,n:art.n,sku:art.sku,category:paths.get(art.o),stock:null,
+      totals: Array(11).fill(null), buckets:groupNames(paths.get(art.o)).map(path => {
+        if (!category.has(path)) category.set(path, {path,daily:series(),stock:null});
+        return category.get(path);
+      })};
+    articles.set(art.o,a);
+  }
+  const add = (a,i,d,value) => {
+    if (!Number.isFinite(value)) return;
+    if (daily[d][i] !== null) daily[d][i] += value;
+    for (const g of a.buckets) if (g.daily[d][i] !== null) g.daily[d][i] += value;
+    a.totals[i] = (a.totals[i] ?? 0) + value;
+  };
+  for (const row of sales.rows) {
+    const [ai,di] = row, info = sales.articles[ai], a = articles.get(String(info?.o)), d = dayIndex.get(sales.dates[di]);
+    if (!a || d === undefined) continue;
+    for (const [i,v] of [[0,row[5]],[1,row[6]],[4,expense(row,sales._wb)],[5,row[10]],[6,row[7]],[7,row[8]],[8,row[2]],[9,row[3]],[10,row[4]]]) {
+      if (daily[d][i] !== null) add(a,i,d,v);
+    }
+  }
+  for (const [ai,di,bi,rub,qty] of pnl?.rows || []) {
+    const t = pnl.buckets[bi], a = articles.get(String(pnl.articles[ai]?.o)), d = dayIndex.get(pnl.dates[di]);
+    if (!a || d === undefined || !['sale','return'].includes(t) || daily[d][2] === null) continue;
+    add(a,2,d,qty == null ? null : Math.abs(qty) * (t === 'return' ? -1 : 1)); add(a,3,d,rub);
+  }
+  if (whole) for (const [d,date] of dates.entries()) {
+    const extra = sales.unallocated?.byDate?.[date];
+    if (Number.isFinite(extra) && daily[d][4] !== null) daily[d][4] += extra;
+  }
+  for (const art of sales.articles) {
+    const a = articles.get(String(art.o));
+    if (a && Number.isFinite(art.st)) a.stock = art.st;
+  }
+  for (const a of articles.values()) if (a.stock !== null) for (const g of a.buckets) g.stock = (g.stock ?? 0) + a.stock;
+  return {daily,categories:[...category.values()],articles:[...articles.values()].map(({buckets,...a})=>a),
+    stock:finiteSum([...articles.values()].map(a=>a.stock))};
+}
+
+async function financial(source, matched, context, cabinet) {
+  if (!matched.length) return {actual:null,forecast:null};
+  const [{buyoutPnlTotals},{makeShareAt},{prepareShopModel},{unitProfit}] = await financeModels;
+  const {pnl,coefs,buyerShare,rawSales:sales,adsRanges,orderRanges} = source;
+  const matches = new Set(matched.map(a=>a.o));
+  const projection = (path,value) => context && value ? require('./categoryAccess').projection(path,value,context) : value;
+  const report = projection('/finance/pnl',pnl);
+  const tax = (await require('./taxSettings').getTaxSettings(cabinet)).effectiveRate;
+  const share = projection('/finance/buyer-share',buyerShare);
+  const shareAt = makeShareAt(share, (report?.articles || []).map(a=>({...a,parts:String(a.cat || 'Без категории').split(SEP)})));
+  let actual = null, forecast = null;
+  if (report && !report._operational && financeRanges(report).length) {
+    const opts = {tax, shareAt};
+    const whole = report.articles.every(a => matches.has(String(a.o)));
+    const calc = buyoutPnlTotals(report,whole ? opts : {...opts,groupOf:a=>matches.has(String(a.o))?'selected':'other'});
+    const selected = whole ? calc.total : calc.byGroup.selected;
+    if (selected) {
+      const covered = new Set(report.articles.filter((a,i)=>report.cost[i]>0 && matches.has(String(a.o))).map(a=>a.o));
+      const roi = covered.size ? buyoutPnlTotals(report,{...opts,groupOf:a=>covered.has(a.o)?'selected':'other'}).byGroup.selected : null;
+      actual = { payout:selected.payout,profit:selected.profit,qty:selected.qty,revenue:selected.revenue,
+        roiProfit:roi?.profit ?? null,roiCost:roi ? -roi.cost : null,
+        days:report.dates.filter(d=>known(financeRanges(report),d)).length };
+    }
+  }
+  const model = prepareShopModel(projection('/finance/coefs',coefs),shareAt);
+  if (model.ks && !report?._operational) {
+    const out = { payout:0,profit:0,qty:0,revenue:0,roiProfit:0,roiCost:0 };
+    const observed = new Set();
+    for (const row of sales.rows) {
+      const [ai,di] = row, a = sales.articles[ai], d = sales.dates[di], [qty,rub,ads] = [row[5],row[6],expense(row,sales._wb)];
+      if (!a || !matches.has(String(a.o)) || !known(orderRanges,d) || !known(adsRanges,d) || ![qty,rub,ads].every(Number.isFinite) || (!qty && !rub && !ads)) continue;
+      const k = model.kByOffer.get(a.o);
+      if (!k) continue;
+      const v = unitProfit(k,{ordQty:qty,ordRub:rub,ads,fbs:model.fbs.get(a.o+'|'+d)},tax);
+      observed.add(d);
+      out.payout += v.payout;out.profit += v.profit;out.qty += v.expQty;out.revenue += v.expRev;
+      if (k.cost > 0) {out.roiProfit += v.profit;out.roiCost += v.cost;}
+    }
+    if (observed.size) forecast = {...out,days:sales.dates.filter(d=>known(orderRanges,d)&&known(adsRanges,d)).length};
+  }
+  return {actual,forecast};
+}
+
 async function load(params, contexts) {
   const {dateFrom:from,dateTo:to} = params;
   const valid = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && dayjs(d).format('YYYY-MM-DD') === d;
@@ -107,11 +238,18 @@ async function load(params, contexts) {
   const text = typeof params.search === 'string' ? normalize(params.search.slice(0,200)) : '';
   const category = typeof params.category === 'string' ? params.category.slice(0,256) : '';
   const dates = Array.from({length:dayjs(to).diff(from,'day')+1}, (_,i) => dayjs(from).add(i,'day').format('YYYY-MM-DD'));
-  const shops = listCabinets().filter(s => s.family === 'defly' && s.connected && (!contexts || contexts[s.id]));
-  const sources = [];
+  const full = params.layout === 'full';
+  const prevFrom = dayjs(from).subtract(dates.length,'day').format('YYYY-MM-DD');
+  const prevTo = dayjs(from).subtract(1,'day').format('YYYY-MM-DD');
+  const prevDates = dates.map((_,i)=>dayjs(prevFrom).add(i,'day').format('YYYY-MM-DD'));
+  const platform = ['ozon','wb'].includes(params.market) ? params.market : null;
+  const shops = listCabinets().filter(s => s.family === 'defly' && s.connected && (!platform || s.platform === platform) && (!contexts || contexts[s.id]));
+  const sources = [], previous = [];
   for (let i = 0; i < shops.length; i += 3) {
-    const batch = await Promise.allSettled(shops.slice(i,i+3).map(s => cachedCabinet(s,from,to)));
-    sources.push(...batch.map(r => r.status === 'fulfilled' ? r.value : null));
+    const batch = shops.slice(i,i+3);
+    const current = await Promise.all(batch.map(s => ignoreUnavailable(cachedCabinet(s,from,to,full))));
+    sources.push(...current);
+    if (full) previous.push(...await Promise.all(batch.map(s => ignoreUnavailable(cachedCabinet(s,prevFrom,prevTo,full)))));
   }
   const articles = sources.map((s,i) => s ? visibleArticles(s,contexts?.[shops[i].id]) : []);
   const all = articles.flat();
@@ -125,10 +263,18 @@ async function load(params, contexts) {
     const parts = a.category.split(SEP).filter(Boolean);
     return parts.map((_,i) => parts.slice(0,i+1).join(SEP));
   }))];
-  return {dates,options,categories,matched:selected.some(set => set.size > 0),_categoryFiltered:!!contexts,
-    shops:shops.map(({id,label,platform},i) => ({
-      id,label,platform,matched:selected[i].size > 0,
-      daily:sources[i] ? summarize(sources[i],dates,selected[i]) : null,
-    }))};
+  const views = await Promise.all(shops.map(async ({id,label,platform},i) => {
+    const source = sources[i], past = previous[i], base = {id,label,platform,matched:selected[i].size > 0};
+    if (!source || !full) return {...base,daily:source ? summarize(source,dates,selected[i]) : null};
+    const shown = articles[i].filter(a=>selected[i].has(a.o));
+    const whole = !contexts && !text && !category;
+    const current = rich(source,dates,shown,whole), before = past ? rich(past,prevDates,shown,whole) : null;
+    const [fin, priorFin] = await Promise.all([
+      ignoreUnavailable(financial(source,shown,contexts?.[id],id)),
+      past ? ignoreUnavailable(financial(past,shown,contexts?.[id],id)) : null,
+    ]);
+    return {...base,...current,previous:before?.daily || null, previousCategories:before?.categories.map(({path,daily})=>({path,daily})) || [],previousArticles:before?.articles.map(({o,totals})=>({o,totals})) || [],fin,priorFin};
+  }));
+  return {dates,options,categories,matched:selected.some(set => set.size > 0),_categoryFiltered:!!contexts,shops:views};
 }
 module.exports = { load };

@@ -1,17 +1,31 @@
-.mpui .sales-market-scopes { flex-wrap:wrap; }
-.mpui .sales-market-scopes button.on { background:var(--a-accent-soft); color:var(--a-accent); font-weight:650; }
-.mpui .sales-market-kpis { grid-template-columns: repeat(auto-fit,minmax(185px,1fr)); }
-.sales-market-mini { display: flex; flex-wrap: wrap; gap: 5px 14px; color: var(--a-ink2); font-size: 12px; }
-.sales-market-mini span, .sales-market-toggle { display: inline-flex; align-items: center; gap: 6px; }
-.sales-market-mini i, .sales-market-tip i, .sales-market-toggle i { width: 8px; height: 8px; border-radius: 2px; flex: none; display:inline-block; }
-.sales-market-gran { margin-left:auto; }
-.sales-market-chart { overflow-x: auto; overflow-y: hidden; }
-.sales-market-legend { justify-content:center; margin: 8px 0 0; }
-.sales-market-tip { min-width:120px; padding:9px 12px; border:1px solid var(--a-line); border-radius:8px; background:var(--a-panel); box-shadow:0 8px 22px #0003; color:var(--a-ink); font-size:12px; }
-.sales-market-tip div { display:flex; align-items:center; gap:7px; margin-top:5px; }
-.sales-market-tip b { margin-left:auto; }
-.sales-market-table-head, .sales-market-note { padding: 12px 14px; }
-.mpui table.a-t.sales-market-table { min-width: 650px; }
-.sales-market-table th:not(:first-child), .sales-market-table td:not(:first-child) { text-align:center; }
-.sales-market-table .sales-market-total { background:var(--a-panel2); font-weight:600; }
-.sales-market-table .sales-market-shop { padding-left:32px; }
+.mpui .sales-market-scopes { flex-wrap: wrap; }
+.mpui .sales-market-scopes button.on { background: var(--a-accent-soft); color: var(--a-accent); font-weight: 650; }
+.sales-market-coverage { margin: 0 0 10px; }
+.sales-market-kpi-content { display: flex; flex-direction: column; min-width: 0; gap: 5px; }
+.sales-market-kpi-number { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.sales-market-kpi-breakdown:not(:empty) { border-top: 1px solid var(--a-line); padding-top: 5px; margin-top: 4px; display: grid; gap: 4px; }
+.sales-market-kpi-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; color: var(--a-ink2); font-size: 12px; }
+.sales-market-kpi-row b { margin-inline-start: auto; color: var(--a-ink); }
+.sales-market-kpi-row > span:first-child, .sales-market-label, .sales-market-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.sales-market-kpi-row i, .sales-market-label i, .sales-market-toggle i { width: 8px; height: 8px; border-radius: 2px; flex: none; display: inline-block; }
+.sales-market-kpi-row .delta { font-size: 11px; }
+.sales-market-gran { margin-inline-start: auto; }
+.sales-market-chart { min-width: 0; }
+.sales-market-legend { display: flex; justify-content: center; gap: 14px; margin: 8px 0 0; color: var(--a-ink2); }
+.sales-market-breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; color: var(--a-ink2); }
+.mpui .sales-market-breadcrumb .a-btn { padding: 3px 6px; color: var(--a-accent); }
+.sales-market-share-strip { display: flex; gap: 2px; overflow: hidden; border-radius: 8px; margin: 8px 0 12px; }
+.sales-market-share-strip button { border: 0; color: white; font: inherit; font-weight: 650; min-width: 3px; padding: 8px 0; overflow: hidden; cursor: pointer; }
+.sales-market-share-strip button:disabled { cursor: default; }
+.sales-market-share-strip button:focus-visible { outline: 2px solid white; outline-offset: -3px; }
+.sales-market-share-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 14px; }
+.mpui table.a-t.sales-market-share-table { min-width: 0; }
+.sales-market-share-table th:not(:first-child), .sales-market-share-table td:not(:first-child) { text-align: right; white-space: nowrap; }
+.mpui .sales-market-toggle { color: var(--a-accent); }
+.sales-market-assortment-name { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+.sales-market-assortment-name small { color: var(--a-ink3); }
+.sales-market-assortment-name a { color: var(--a-accent); }
+.sales-market-table td:nth-child(2) svg { width: 90px; min-width: 90px; height: 24px; }
+.sales-market-table .sales-market-total td { border-block: 2px solid var(--a-line); font-weight: 650; }
+@media (max-width: 1050px) { .sales-market-share-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 575px) { .mpui .sales-market-kpis { grid-template-columns: minmax(0, 1fr); } }

@@ -2,10 +2,10 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const dates = ['2026-11-24','2026-11-25'];
-const article = (o,n) => ({o,n,cat:'Дефлекторы / Окна'});
+const article = (o,n) => ({o,n,cat:'Дефлекторы / Окна',sku:'1012',st:5});
 const allowed = new Map([['A-1',{path:'Дефлекторы / Окна'}],['AA-1',{path:'Дефлекторы / Окна'}]]);
 const articles = [article('A-1','Дефлектор'),article('AA-1','Другой'),article('hidden','Закрытый')];
-const sales = {dates,articles,rows:[[0,0,0,0,0,3,300],[1,0,0,0,0,9,900],[2,0,0,0,0,12,1200]]};
+const sales = {dates,articles,rows:[[0,0,100,10,3,3,300,30,3,4,1],[1,0,200,20,6,9,900,60,6,8,2],[2,0,300,30,9,12,1200,12,2,2,1]]};
 const pnl = {dates,articles,available:{mn:dates[0],mx:dates[0]},buckets:['sale','return','commission'],
   rows:[[0,0,0,280,3],[0,0,1,-90,-1],[0,0,2,-60,3],[1,0,0,200,2],[2,0,0,100,1]]};
 const mock = (name,exports) => { require.cache[require.resolve(name)] = {exports}; };
@@ -17,6 +17,7 @@ mock('../src/config/cabinets', {listCabinets:()=>[
 ]});
 mock('../src/routes/sales', {loadSales:async()=>sales});
 mock('../src/routes/finance', {loadPnl:async()=>pnl});
+mock('../src/lib/taxSettings', {getTaxSettings:async()=>({effectiveRate:0})});
 mock('../src/lib/wbBridge', {forCabinet:()=>({read:async()=>[],readFinance:async()=>({})})});
 mock('../src/lib/wbViews', {
   preferences:async()=>({}),
@@ -39,4 +40,20 @@ test('Артикулы вне разрешённых категорий не п�
   assert.deepEqual(data.options,[]);
   assert.deepEqual(data.shops[0].daily[0],[0,0,0,0]);
   await assert.rejects(load({dateFrom:'2026-02-31',dateTo:dates[1]}), {status:400});
+});
+
+test('Расширенная аналитика ограничивает кабинеты, категории и рекламные метрики разрешённым ассортиментом', async () => {
+  const seat = new Map([['A-1', {path:'Чехлы / Чехлы на сиденья'}]]);
+  const data = await load({dateFrom:dates[0],dateTo:dates[1],layout:'full',market:'ozon'}, {
+    defly:{allowed:seat},nabauto_wb:{allowed},
+  });
+  assert.equal(data._categoryFiltered,true);
+  assert.deepEqual(data.shops.map(s=>s.id),['defly']);
+  const [shop] = data.shops;
+  assert.deepEqual(shop.daily[0],[3,300,2,190,33,1,30,3,100,10,3]);
+  assert.deepEqual(shop.daily[1].slice(0,4),[0,0,null,null]);
+  assert.deepEqual(shop.categories.map(g=>g.path),['Чехлы','Чехлы / Чехлы на сиденья']);
+  assert.deepEqual(shop.categories[1].daily,shop.daily);
+  assert.deepEqual(shop.articles.map(a=>[a.o,a.sku,a.stock]),[['A-1','1012',5]]);
+  assert.ok(shop.previous.every(row=>row.every(v=>v === null)));
 });

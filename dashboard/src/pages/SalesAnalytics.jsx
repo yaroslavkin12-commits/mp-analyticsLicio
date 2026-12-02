@@ -539,7 +539,7 @@ export default function SalesAnalytics({ cabinet, view, active = true }) {
     ? <SalesScope scope={scope} setScope={setScope} cabinetLabel={shopOf(cabinet)?.label || cabinet} />
     : null;
   if (control && scope !== 'cabinet') return <SalesMarkets
-    {...{scope,search,setSearch,dateFrom,dateTo,setDateRange,gran,setGran,control,active}} />;
+    {...{scope,search,setSearch,dateFrom,dateTo,setDateRange,gran,setGran,control,active,StackChart,bucketsOf}} />;
   return <CabinetSales {...{cabinet,view,active,control,dateFrom,dateTo,setDateFrom,setDateTo,search,setSearch,gran,setGran}} />;
 }
 

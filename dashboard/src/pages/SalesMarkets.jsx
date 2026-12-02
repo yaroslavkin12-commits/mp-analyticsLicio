@@ -1,25 +1,40 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import dayjs from 'dayjs';
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import React, { useEffect, useMemo, useState } from 'react';
 import ArtSearch from '../components/ArtSearch';
-import CategoryNav from '../components/CategoryNav';
+import CategoryNav, { categoryCompare } from '../components/CategoryNav';
 import DateRangePicker from '../components/DateRangePicker';
 import QuickPeriods from '../components/QuickPeriods';
 import { getSalesMarkets } from '../api';
+import { AreaSpark, Delta, useTip } from './AdsStats2';
 import './salesMarkets.css';
 
 const MARKETS = [
-  {id:'ozon', name:'Ozon', color:'#3989ee'},
-  {id:'wb', name:'WB', color:'#9a65f2'},
+  { id: 'ozon', name: 'Ozon', color: '#3989ee' },
+  { id: 'wb', name: 'WB', color: '#9a65f2' },
 ];
-const METRICS = ['Заказы, шт.','Заказано, ₽','Выкупы, шт.','Выкупы, ₽'];
-const PERIODS = [['day','Дни'],['week','Недели'],['month','Месяцы']];
-const number = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:0});
-const pct = new Intl.NumberFormat('ru-RU',{style:'percent', maximumFractionDigits:1});
+const COLORS = ['#3989ee', '#ed7c44', '#1ba680', '#d99924', '#a97bf2', '#d9528b'];
+const PERIODS = [['day','Дни'], ['week','Недели'], ['month','Месяцы']];
+const KEYS = ['orders', 'revenue', 'buyouts', 'buyoutRub', 'spend', 'adOrders', 'spendCpc', 'spendCpo', 'views', 'pdpViews', 'cart'];
+const CHART = [['revenue','Заказано, ₽'], ['orders','Заказы, шт'], ['buyoutRub','Выкупы, ₽'], ['buyouts','Выкупы, шт'], ['spend','Расход на рекламу, ₽'], ['views','Показы'], ['pdpViews','Переходы'], ['cart','Корзины']];
+const KPI = [
+  ['revenue','Заказы, ₽','₽'], ['orders','Заказы, шт','шт'], ['buyoutRub','Выкупы, ₽','₽'], ['buyouts','Выкупы, шт','шт'],
+  ['avgOrder','Ср. чек заказа, ₽','₽'], ['avgBuyout','Ср. чек выкупа, ₽','₽'], ['payForecast','Ср. поступление с выкупа (прогноз), ₽','₽'], ['payActual','Ср. поступление с выкупа (факт), ₽','₽'],
+  ['spend','Расход на рекламу, ₽','₽','down'], ['drr','ДРР','%','down'], ['adShare','Заказы с рекламы','%'], ['adCPA','Цена заказа с рекламы, ₽','₽','down'],
+  ['profitForecast','Прогнозируемая прибыль (с заказов), ₽','₽'], ['profitActual','Фактическая прибыль (с выкупов), ₽','₽'],
+  [['marginForecast','Маржа прогноз','%'], ['marginActual','Маржа факт','%']], [['roiForecast','ROI прогноз','%'], ['roiActual','ROI факт','%']],
+];
+const SEP = ' / ';
+const number = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
+const pct = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
 const fmt = value => Number.isFinite(value) ? number.format(value) : '—';
-const sum = values => values.some(Number.isFinite) ? values.reduce((s,v) => s + (Number.isFinite(v) ? v : 0),0) : null;
-const weekStart = date => dayjs(date).subtract((dayjs(date).day()+6)%7,'day');
-const labelOf = (date, gran) => gran === 'week' ? weekStart(date).format('DD.MM.YY') : dayjs(date).format(gran === 'month' ? 'MM.YY' : 'DD.MM.YY');
+const percent = value => Number.isFinite(value) ? pct.format(value) + '%' : '—';
+const sum = values => values.some(Number.isFinite) ? values.reduce((n, v) => n + (Number.isFinite(v) ? v : 0), 0) : null;
+const ratio = (value, base, scale = 1) => Number.isFinite(value) && base > 0 ? value / base * scale : null;
+const delta = (value, prior, points) => !Number.isFinite(value) || !Number.isFinite(prior) ? null
+  : points ? value - prior : prior !== 0 ? (value - prior) / Math.abs(prior) * 100 : value === 0 ? 0 : null;
+const childOf = (path, parent) => (parent ? path.startsWith(parent + SEP) && !path.slice(parent.length + SEP.length).includes(SEP) : !path.includes(SEP));
+const labelOf = path => path.split(SEP).at(-1);
+const marketName = id => MARKETS.find(m => m.id === id)?.name;
+
 const segment = (scope, setScope, label, choices, extraClass = '') => (
   <div className={`a-seg ${extraClass}`} role="group" aria-label={label}>
     {choices.map(([v,l]) => <button key={v} type="button" className={v===scope?'on':''} aria-pressed={v===scope} onClick={()=>setScope(v)}>{l}</button>)}
@@ -30,148 +45,281 @@ export function SalesScope({ scope, setScope, cabinetLabel }) {
   return segment(scope,setScope,'Кабинеты аналитики', [['cabinet',cabinetLabel],['all','Все кабинеты'],['ozon','Ozon'],['wb','WB']], 'sales-market-scopes');
 }
 
-function Hint({active, payload, metric, gran}) {
-  if (!active || !payload?.length) return null;
-  const point = payload[0].payload;
-  return <div className="sales-market-tip">
-    <strong>{gran === 'week' ? 'Неделя с ' : ''}{point.label}</strong>
-    {MARKETS.filter(m=>point[m.id]!==undefined).map(m=><div key={m.id}><i style={{background:m.color}} />{m.name} <b>{fmt(point[m.id])}{metric%2===1 && Number.isFinite(point[m.id]) ? ' ₽' : ''}</b></div>)}
+function seriesFor(rows, length, field = 'daily') {
+  return Array.from({ length }, (_, day) => KEYS.map((_, i) => sum(rows.map(row => row[field]?.[day]?.[i]))));
+}
+
+function metrics(rows, length, previous = false) {
+  const field = previous ? 'previous' : 'daily';
+  const values = seriesFor(rows, length, field);
+  const out = Object.fromEntries(KEYS.map((k, i) => [k, sum(values.map(row => row[i]))]));
+  const coverage = Object.fromEntries(KEYS.map((k, i) => [k, rows.map(row => (row[field] || []).filter(day => Number.isFinite(day?.[i])).length)]));
+  const finance = (mode, key) => sum(rows.map(row => row[previous ? 'priorFin' : 'fin']?.[mode]?.[key]));
+  const orderPair = (num, den, scale) => {
+    const ni = KEYS.indexOf(num), di = KEYS.indexOf(den);
+    const pairs = rows.flatMap(row => (row[field] || []).filter(day => Number.isFinite(day?.[ni]) && Number.isFinite(day?.[di])));
+    return ratio(sum(pairs.map(day => day[ni])), sum(pairs.map(day => day[di])), scale);
+  };
+  out.avgOrder = orderPair('revenue','orders');
+  out.avgBuyout = orderPair('buyoutRub','buyouts');
+  out.drr = orderPair('spend','revenue',100);
+  out.adShare = orderPair('adOrders','orders',100);
+  out.adCPA = orderPair('spend','adOrders');
+  for (const [k, primary, secondary] of [['avgOrder','revenue','orders'], ['avgBuyout','buyoutRub','buyouts'], ['drr','spend','revenue'], ['adShare','adOrders','orders'], ['adCPA','spend','adOrders']]) {
+    coverage[k] = [...coverage[primary], ...coverage[secondary]];
+  }
+  for (const [mode, title] of [['forecast','Forecast'], ['actual','Actual']]) {
+    out['pay'+title] = ratio(finance(mode,'payout'), finance(mode,'qty'));
+    out['profit'+title] = finance(mode,'profit');
+    out['margin'+title] = ratio(out['profit'+title], finance(mode,'revenue'), 100);
+    out['roi'+title] = ratio(finance(mode,'roiProfit'), finance(mode,'roiCost'), 100);
+    for (const k of ['pay','profit','margin','roi']) coverage[k+title] = rows.flatMap(row => {
+      const current = row[previous ? 'priorFin' : 'fin']?.[mode];
+      return [Number.isFinite(current?.profit) ? current.days ?? 1 : 0];
+    });
+  }
+  return { values, out, coverage };
+}
+
+function comparison(rows, length) {
+  const now = metrics(rows, length);
+  const before = metrics(rows, length, true);
+  return { ...now, change: (k, points) => now.coverage[k].every((days,i) => days === before.coverage[k][i])
+    ? delta(now.out[k], before.out[k], points) : null };
+}
+
+function MetricCard({ item, overall, markets, split }) {
+  const [key, name, unit, direction] = item;
+  const spark = ['orders','revenue','buyouts','buyoutRub'].includes(key) ? overall.values.map(row => row[KEYS.indexOf(key)]) : [];
+  const value = v => unit === '%' ? percent(v) : fmt(v) + (split && Number.isFinite(v) ? ' ' + unit : '');
+  const badge = stats => <Delta value={stats.change(key,unit === '%')} unit={unit === '%' ? 'pp' : '%'} goodWhen={direction} title="К предыдущему периоду такой же длины с сопоставимым покрытием" />;
+  return <div className="sales-market-kpi-content">
+    <span className="lbl">{name}</span>
+    <div className="sales-market-kpi-number"><span className="val n">{value(overall.out[key])}</span>{badge(overall)}</div>
+    {spark.some(Number.isFinite) && <AreaSpark values={spark} color="var(--a-accent)" />}
+    <div className="sales-market-kpi-breakdown">
+      {markets.map(m => <div key={m.id} className="sales-market-kpi-row">
+        <span><i style={{ background:m.color }} />{m.name}</span><b className="n">{value(m.stats.out[key])}</b>{badge(m.stats)}
+      </div>)}
+    </div>
   </div>;
 }
 
-function cabinetTotals(shops, n) {
-  return shops.map(s => ({
-    ...s,
-    totals: METRICS.map((_,i)=>sum((s.daily || []).map(row=>row[i]))),
-    partial:METRICS.map((_,i)=>!s.daily || s.daily.filter(row=>Number.isFinite(row[i])).length<n),
-  }));
+function graphGroup(group, buckets) {
+  return {
+    ...group,
+    model: { byDate: Object.fromEntries(buckets.map(b => [b.key, Object.fromEntries(KEYS.map((k, i) => [k, sum(b.idx.map(d => group.daily[d]?.[i]))]))])) },
+  };
 }
 
-export default function SalesMarkets({ scope, search, setSearch, dateFrom, dateTo, setDateRange, gran, setGran, control, active }) {
+function SharePanel({ markets, shops, scope, category, dates, buckets, gran, StackChart }) {
+  const [level, setLevel] = useState(() => scope === 'all' ? {} : { platform:scope });
+  const [metric, setMetric] = useState('revenue');
+  const tip = useTip();
+  const platform = markets.find(m => m.id === level.platform);
+  const shop = shops.find(s => s.id === level.shop && s.platform === platform?.id);
+  const path = shop ? level.path || '' : '';
+  const base = path || category;
+  const idx = KEYS.indexOf(metric);
+  const jump = value => { tip.hide(); setLevel(value); };
+  const make = (key, name, color, rows, next = null) => ({
+    key, name, color, daily:seriesFor(rows,dates.length), previous:seriesFor(rows,dates.length,'previous'), next,
+  });
+  const groups = shop ? (shop.categories || []).filter(g => childOf(g.path,base))
+    .sort((a,b) => categoryCompare(labelOf(a.path),labelOf(b.path)))
+    .map((g,i) => make(g.path,labelOf(g.path),COLORS[i % COLORS.length],
+      [{ ...g, previous:shop.previousCategories.find(p => p.path === g.path)?.daily }],
+      shop.categories.some(c => childOf(c.path,g.path)) ? { ...level, path:g.path } : null))
+    : platform ? shops.filter(s => s.platform === platform.id).map((s,i) =>
+      make(s.id,s.label,COLORS[i % COLORS.length],[s],s.daily ? { platform:platform.id, shop:s.id } : null))
+    : markets.map(m => make(m.id,m.name,m.color,shops.filter(s => s.platform === m.id),{ platform:m.id }));
+  const shown = groups.length || !shop ? groups : shop.categories.filter(g => g.path === base)
+    .map(g => make(g.path,labelOf(g.path),platform.color,[{ ...g, previous:shop.previousCategories.find(p => p.path === g.path)?.daily }]));
+  const lines = shown.map(g => ({ ...g, value:sum(g.daily.map(row => row[idx])), prev:sum(g.previous.map(row => row[idx])),
+    comparable:g.daily.filter(row => Number.isFinite(row[idx])).length === g.previous.filter(row => Number.isFinite(row[idx])).length }));
+  const total = sum(lines.map(g => g.value));
+  const prior = sum(lines.map(g => g.prev));
+  return <section className="a-card s-card">
+    <div className="a-bar">
+      <b>Доли</b>
+      <nav className="sales-market-breadcrumb" aria-label="Уровень долей">
+        <button type="button" className="a-btn ghost" onClick={() => jump(scope === 'all' ? {} : { platform:scope })}>
+          {scope === 'all' ? 'Площадки' : 'Кабинеты ' + marketName(scope)}
+        </button>
+        {platform && scope === 'all' && <><span>›</span><button type="button" className="a-btn ghost" onClick={() => jump({ platform:platform.id })}>{platform.name}</button></>}
+        {shop && <><span>›</span><button type="button" className="a-btn ghost" onClick={() => jump({ platform:platform.id,shop:shop.id })}>{shop.label}</button></>}
+        {path && <><span>›</span><span>{labelOf(path)}</span></>}
+      </nav>
+      {segment(metric,setMetric,'Расчёт доли',[['revenue','По сумме заказов'],['orders','По штукам']])}
+    </div>
+    {total > 0 && <div className="sales-market-share-strip">
+      {lines.filter(g => g.value > 0).map(g => <button key={g.key} type="button" style={{ flex:g.value, background:g.color }}
+        title={g.name + ' · ' + percent(ratio(g.value,total,100))} aria-label={g.name + ' · ' + percent(ratio(g.value,total,100))}
+        disabled={!g.next} onClick={() => jump(g.next)}>{g.value / total >= .09 ? percent(ratio(g.value,total,100)) : ''}</button>)}
+    </div>}
+    <div className="sales-market-share-grid">
+      <div className="a-scroll"><table className="a-t sales-market-share-table">
+        <thead><tr><th>{shop ? 'Категория' : platform ? 'Кабинет' : 'Площадка'}</th><th>{metric === 'orders' ? 'Заказы, шт' : 'Заказано, ₽'}</th><th>Доля</th><th>Была</th><th>Изменение</th></tr></thead>
+        <tbody>{lines.map(g => {
+          const value = ratio(g.value,total,100), before = ratio(g.prev,prior,100);
+          return <tr key={g.key}><td>
+            {g.next ? <button type="button" className="a-btn ghost sales-market-toggle" onClick={() => jump(g.next)}><i style={{ background:g.color }} />{g.name}<span aria-hidden="true">›</span></button>
+              : <span className="sales-market-label"><i style={{ background:g.color }} />{g.name}</span>}
+          </td><td className="n">{fmt(g.value)}</td><td className="n">{percent(value)}</td><td className="n">{percent(before)}</td>
+            <td><Delta value={lines.every(line => line.comparable) ? delta(value,before,true) : null} unit="pp" goodWhen="neutral" /></td></tr>;
+        })}</tbody>
+      </table></div>
+      {!!lines.length && <div className="sales-market-chart">
+        <div className="a-hint">Доля по периодам (каждый столбец — 100%)</div>
+        <StackChart buckets={buckets} groups={shown.map(g => graphGroup(g,buckets))} metric={metric} gran={gran} tip={tip} normalize showOrderBreakdown />
+      </div>}
+    </div>
+    {tip.node}
+  </section>;
+}
+
+const TABLE = [['revenue','Заказано, ₽'], ['change','Δ'], ['share','Доля'], ['orders','Заказы, шт'], ['avgOrder','Ср. чек'], ['views','Показы'], ['ctr','CTR'], ['crCart','CR корз.'], ['crOrder','CR заказ'], ['stock','Остаток'], ['spend','Расход, ₽'], ['drr','ДРР']];
+function Assortment({ shops, dates, category }) {
+  const [open, setOpen] = useState({});
+  const [sort, setSort] = useState({ key:'revenue', desc:true });
+  const { groups, inventory, total } = useMemo(() => {
+    const groups = new Map(), inventory = new Map();
+    for (const shop of shops) {
+      const prior = new Map((shop.previousCategories || []).map(g => [g.path,g.daily]));
+      for (const g of shop.categories || []) {
+        if (!groups.has(g.path)) groups.set(g.path,[]);
+        groups.get(g.path).push({ ...g, previous:prior.get(g.path) });
+      }
+      const previous = new Map((shop.previousArticles || []).map(a => [a.o,a.totals]));
+      for (const a of shop.articles || []) {
+        if (!inventory.has(a.category)) inventory.set(a.category,[]);
+        inventory.get(a.category).push({ ...a, previous:[previous.get(a.o)], daily:[a.totals], shop });
+      }
+    }
+    const model = rows => {
+      const current = comparison(rows,rows[0]?.o ? 1 : dates.length);
+      const { out } = current;
+      return { ...out, chart:rows[0]?.o ? [] : current.values.map(day => day[1]), stock:sum(rows.map(r => r.stock)), change:current.change('revenue'),
+        ctr:ratio(out.pdpViews,out.views,100), crCart:ratio(out.cart,out.pdpViews,100), crOrder:ratio(out.orders,out.pdpViews,100) };
+    };
+    return { groups:new Map([...groups].map(([path, rows]) => [path,model(rows)])),
+      inventory:new Map([...inventory].map(([path, rows]) => [path,rows.map(a => ({ ...a, values:model([a]) }))])), total:model(shops) };
+  },[shops,dates]);
+  const toggle = path => setOpen(o => ({ ...o,[path]:!o[path] }));
+  const sorted = items => [...items].sort((a,b) => (sort.desc ? -1 : 1) * ((a.values[sort.key === 'share' ? 'revenue' : sort.key] ?? -Infinity) - (b.values[sort.key === 'share' ? 'revenue' : sort.key] ?? -Infinity)));
+  function line(label, values, depth, key, kind) {
+    return <tr key={key} className={kind === 'total' ? 'a-total sales-market-total' : kind === 'category' ? 's-cat d'+depth : ''}>
+      <td><div className="sales-market-assortment-name" style={{ paddingInlineStart:depth*14 }}>{label}</div></td>
+      <td>{values.chart.some(Number.isFinite) && <AreaSpark values={values.chart} color="var(--a-accent)" />}</td>
+      {TABLE.map(([k]) => <td key={k} className="n">{k === 'change' ? (values.change == null ? '—' : <Delta value={values.change} />)
+        : k === 'share' ? percent(ratio(values.revenue,total.revenue,100))
+          : ['ctr','crCart','crOrder','drr'].includes(k) ? percent(values[k]) : fmt(values[k])}</td>)}
+    </tr>;
+  }
+  function branch(parent, depth, self = false) {
+    const candidates = [...groups].filter(([path]) => self ? path === parent : childOf(path,parent));
+    return sorted(candidates.map(([path,values]) => ({ path,values }))).map(({path,values}) => {
+      const expanded = !!open[path];
+      return <React.Fragment key={path}>
+        {line(<button type="button" className="a-btn ghost sales-market-toggle" aria-expanded={expanded} onClick={() => toggle(path)}><span aria-hidden="true">{expanded ? '▾' : '▸'}</span>{labelOf(path)}</button>,values,depth,path,'category')}
+        {expanded && branch(path,depth+1)}
+        {expanded && sorted(inventory.get(path) || []).map(a => {
+          const href = /^\d+$/.test(a.sku) ? (a.shop.platform === 'wb' ? 'https://www.wildberries.ru/catalog/'+a.sku+'/detail.aspx' : 'https://www.ozon.ru/product/'+a.sku+'/') : null;
+          return line(<>{href ? <a href={href} target="_blank" rel="noreferrer" data-no-art>{a.o}</a> : <span data-no-art>{a.o}</span>}<small title={a.n}>{a.shop.label}</small></>,a.values,depth+1,a.shop.id+'|'+a.o);
+        })}
+      </React.Fragment>;
+    });
+  }
+  return <section className="a-card s-card">
+    <div className="a-bar"><b>Категории и артикулы</b>{Object.values(open).some(Boolean) && <button className="a-btn ghost" onClick={() => setOpen({})}>Свернуть всё</button>}</div>
+    <div className="a-scroll"><table className="a-t s-tree sales-market-table">
+      <thead><tr><th>Категория / артикул</th><th>Заказы по дням, ₽</th>{TABLE.map(([key,label]) =>
+        <th key={key} aria-sort={sort.key === key ? sort.desc ? 'descending' : 'ascending' : 'none'}><button type="button" className="a-btn ghost"
+          onClick={() => setSort({ key,desc:sort.key === key ? !sort.desc : true })}>{label}{sort.key === key ? sort.desc ? ' ↓' : ' ↑' : ''}</button></th>)}</tr></thead>
+      <tbody>{branch(category,0,!!category)}{line('Итого',total,0,'total','total')}</tbody>
+    </table></div>
+  </section>;
+}
+
+export default function SalesMarkets({ scope, search, setSearch, dateFrom, dateTo, setDateRange, gran, setGran, control, active, StackChart, bucketsOf }) {
   const [data,setData] = useState(null);
   const [category,setCategory] = useState('');
-  const [metric,setMetric] = useState(2);
-  const [open,setOpen] = useState({});
-  const [status,setStatus] = useState({loading:true,error:null});
+  const [metric,setMetric] = useState('revenue');
+  const [grouping,setGrouping] = useState('platform');
+  const [status,setStatus] = useState({ loading:true,error:null });
   const [retry,setRetry] = useState(0);
-  const marketScope = useRef(scope);
-  marketScope.current = scope;
+  const tip = useTip();
   useEffect(() => {
     if (!active) return undefined;
     const controller = new AbortController();
-    setStatus({loading:true,error:null});
+    setStatus({ loading:true,error:null });
     async function refresh(background) {
       try {
-        const response = await getSalesMarkets({dateFrom,dateTo,search,category},controller.signal);
-        if (!controller.signal.aborted) { setData(response.data.data); setStatus({loading:false,error:null}); }
+        const response = await getSalesMarkets({ dateFrom,dateTo,search,category,market:scope,layout:'full' },controller.signal);
+        if (!controller.signal.aborted) { setData(response.data.data); setStatus({ loading:false,error:null }); }
       } catch (error) {
-        if (!background && !controller.signal.aborted) setStatus({loading:false,error:error.response?.data?.error || error.message});
+        if (!background && !controller.signal.aborted) setStatus({ loading:false,error:error.response?.data?.error || error.message });
       }
     }
-    const timer = setTimeout(() => refresh(false), search ? 240 : 0);
+    const timer = setTimeout(() => refresh(false),search ? 240 : 0);
     const update = setInterval(() => {
-      const moscowDay = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Moscow' });
-      if (marketScope.current !== 'wb' && !document.hidden && dateFrom <= moscowDay && dateTo >= moscowDay) refresh(true);
-    }, 15 * 60 * 1000);
-    return () => {clearTimeout(timer);clearInterval(update);controller.abort();};
-  },[search,dateFrom,dateTo,category,retry,active]);
-
-  const markets = MARKETS.filter(m=>scope==='all'||m.id===scope);
-  const { totals, points } = useMemo(()=>{
-    if (!data) return {totals:[],points:[]};
-    const shops = cabinetTotals(data.shops,data.dates.length);
-    const totals = markets.map(m=>{
-      const subset=shops.filter(s=>s.platform===m.id);
-      return {...m,shops:subset,values:METRICS.map((_,i)=>sum(subset.map(s=>s.totals[i]))),
-        partial:METRICS.map((_,i)=>subset.some(s=>s.partial[i]))};
-    });
-    const buckets = new Map();
-    data.dates.forEach((date,di)=>{
-      const label = labelOf(date,gran);
-      if (!buckets.has(label)) buckets.set(label, Object.fromEntries(markets.map(m=>[m.id,[]])));
-      for (const m of totals) buckets.get(label)[m.id].push(sum(m.shops.map(s=>s.daily?.[di]?.[metric])));
-    });
-    return {totals,points:[...buckets].map(([label,v])=>({label,...Object.fromEntries(markets.map(m=>[m.id,sum(v[m.id])]))}))};
-  },[scope,data,gran,metric]);
-  const knownTotal = sum(totals.map(m=>m.values[metric]));
-  const share = (value,base) => Number.isFinite(value)&&value>=0&&base>0&&value<=base ? pct.format(value/base) : '—';
-  const sourceReady = totals.some(m=>m.shops.some(s=>s.daily));
-  const partial = totals.some(m=>m.partial.some(Boolean));
+      const today = new Date().toLocaleDateString('en-CA',{ timeZone:'Europe/Moscow' });
+      if (!document.hidden && dateFrom <= today && dateTo >= today) refresh(true);
+    },15*60*1000);
+    return () => { clearTimeout(timer); clearInterval(update); controller.abort(); };
+  },[scope,search,dateFrom,dateTo,category,retry,active]);
+  const { markets, shops, overall, buckets, graphs } = useMemo(() => {
+    if (!data) return {};
+    const { dates } = data;
+    const shops = data.shops.filter(s => scope === 'all' || s.platform === scope);
+    const markets = MARKETS.filter(m => shops.some(s => s.platform === m.id)).map(m => ({
+      ...m, stats:comparison(shops.filter(s => s.platform === m.id),dates.length),
+    }));
+    const overall = comparison(shops,dates.length);
+    const buckets = bucketsOf(dates,gran);
+    const groups = scope === 'all' && grouping === 'platform' ? markets : [{ id:'total',name:'Итого',color:'var(--a-accent)',stats:overall }];
+    return { markets,shops,overall,buckets,graphs:groups.map(g => graphGroup({ key:g.id,name:g.name,color:g.color,daily:g.stats.values },buckets)) };
+  },[data,scope,gran,grouping,bucketsOf]);
   const categories = data?.categories || [];
-  const childrenOf = parent => categories.filter(path=>parent ? path.startsWith(parent+' / ') && !path.slice(parent.length+3).includes(' / ') : !path.includes(' / '))
-    .map(path=>parent?path.slice(parent.length+3):path);
-  const top = childrenOf('');
-  const toggle = id => setOpen(value=>({...value,[id]:!value[id]}));
-
+  const childrenOf = parent => categories.filter(path => childOf(path,parent)).map(labelOf);
+  const ready = shops?.some(s => s.daily);
+  const partial = shops?.some(s => !s.daily || s.daily.some(d => d.slice(0,4).some(v => !Number.isFinite(v))));
   return <div className="mpui sa-page sales-markets">
     <div className="page-sticky">
       <div className="a-top">
         <h1>Аналитика продаж</h1>
-        <ArtSearch value={search} onChange={setSearch} options={data?.options} style={{minWidth:200}} />
+        <ArtSearch value={search} onChange={setSearch} options={data?.options} style={{ minWidth:200 }} />
         <QuickPeriods from={dateFrom} to={dateTo} onChange={setDateRange} periods={[7,14,30,90]} />
         <DateRangePicker from={dateFrom} to={dateTo} onChange={setDateRange} />
         {control}
       </div>
-      {!!top.length && <CategoryNav tops={top} value={category} onChange={setCategory} childrenOf={childrenOf} />}
+      {!!categories.length && <CategoryNav tops={childrenOf('')} value={category} onChange={setCategory} childrenOf={childrenOf} />}
     </div>
-    {status.error && <div className="a-empty" role="alert">{status.error} <button className="a-btn" onClick={()=>setRetry(v=>v+1)}>Повторить</button></div>}
+    {status.error && <div className="a-empty" role="alert">{status.error} <button className="a-btn" onClick={() => setRetry(v => v+1)}>Повторить</button></div>}
     {status.loading && <div className="a-hint" role="status">Загружаем данные кабинетов…</div>}
-    {data && !status.loading && !status.error && !sourceReady && <div className="a-empty" role="status">Данные выбранных кабинетов недоступны. <button className="a-btn" onClick={()=>setRetry(v=>v+1)}>Повторить</button></div>}
-    {data && !status.loading && !status.error && sourceReady && ((totals.some(m=>m.shops.some(s=>s.matched)) || (!search.trim() && !category)) ? <>
-      <div className="a-kpis sales-market-kpis">
-        {METRICS.map((name,i)=><div className="a-kpi" key={name}>
-          <span className="lbl">{name}</span><span className="val n">{fmt(sum(totals.map(m=>m.values[i])))}</span>
-          <div className="sales-market-mini">
-            {totals.map(m=><span key={m.id}><i style={{background:m.color}} />{m.name} <b>{fmt(m.values[i])}</b></span>)}
-          </div>
-        </div>)}
+    {data && !status.loading && !status.error && !ready && <div className="a-empty">Данные выбранных кабинетов недоступны. <button className="a-btn" onClick={() => setRetry(v => v+1)}>Повторить</button></div>}
+    {ready && !status.loading && !status.error && (shops.some(s => s.matched) ? <>
+      {partial && <div className="a-hint sales-market-coverage">Часть данных за выбранный период ещё недоступна. Итоги включают загруженные дни и кабинеты.</div>}
+      <div className="a-kpis s-kpis sales-market-kpis">
+        {KPI.map(item => Array.isArray(item[0]) ? <div className="a-kpi s-roi-kpi" key={item[0][0]}>
+          {item.map(metric => <div className="s-roi-half" key={metric[0]}><MetricCard item={metric} overall={overall} markets={scope === 'all' ? markets : []} split /></div>)}
+        </div> : <div className="a-kpi" key={item[0]}><MetricCard item={item} overall={overall} markets={scope === 'all' ? markets : []} /></div>)}
       </div>
-      <div className="a-card s-card">
+      <section className="a-card s-card">
         <div className="a-bar">
-          <b>Динамика продаж</b>
-          <select className="a-sel" aria-label="Показатель столбчатого графика" value={metric} onChange={e=>setMetric(Number(e.target.value))}>
-            {METRICS.map((name,i)=><option value={i} key={name}>{name}</option>)}
+          <b>Динамика</b>
+          {scope === 'all' && segment(grouping,setGrouping,'Разбивка динамики',[['total','Итого'],['platform','По площадкам']])}
+          <select className="a-sel" aria-label="Показатель динамики" value={metric} onChange={e => setMetric(e.target.value)}>
+            {CHART.map(([key,label]) => <option value={key} key={key}>{label}</option>)}
           </select>
           <div className="sales-market-gran">{segment(gran,setGran,'Период столбцов',PERIODS)}</div>
         </div>
-        <div className="sales-market-chart">
-          <div style={{minWidth:Math.max(290, points.length*17)}}>
-            <ResponsiveContainer width="100%" height={280}>
-              <BarChart data={points} stackOffset="sign" margin={{top:14,right:15,left:4,bottom:4}}>
-                <CartesianGrid vertical={false} stroke="var(--a-line)" />
-                <XAxis dataKey="label" tickFormatter={v=>gran==='month'?v:v.slice(0,5)} tick={{fill:'var(--a-ink3)',fontSize:11}} minTickGap={16} />
-                <YAxis tickFormatter={fmt} tick={{fill:'var(--a-ink3)',fontSize:11}} width={68}/>
-                <Tooltip content={<Hint metric={metric} gran={gran}/>} cursor={{fill:'var(--a-line)',opacity:.35}} />
-                {totals.map(m=><Bar key={m.id} dataKey={m.id} name={m.name} stackId="market" fill={m.color} maxBarSize={62} isAnimationActive={false} />)}
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-        <div className="sales-market-mini sales-market-legend">{totals.map(m=><span key={m.id}><i style={{background:m.color}} />{m.name}</span>)}</div>
-      </div>
-      <div className="a-card">
-        <div className="a-bar sales-market-table-head"><b>Доли площадок и кабинетов</b><span className="a-hint">{METRICS[metric]}</span></div>
-        <div className="a-scroll">
-          <table className="a-t sales-market-table">
-            <thead><tr><th>Площадка / кабинет</th>{METRICS.map(m=><th key={m}>{m}</th>)}<th>Доля</th></tr></thead>
-            <tbody>
-              {totals.map(m=><React.Fragment key={m.id}>
-                <tr className="sales-market-total">
-                  <td><button className="a-btn ghost sales-market-toggle" type="button" aria-expanded={!!open[m.id]} onClick={()=>toggle(m.id)}><span>{open[m.id]?'▾':'▸'}</span><i style={{background:m.color}} />{m.name}</button></td>
-                  {m.values.map((v,i)=><td key={i} className="n">{fmt(v)}</td>)}
-                  <td className="n">{share(m.values[metric],knownTotal)}</td>
-                </tr>
-                {open[m.id] && m.shops.map(s=><tr key={s.id}>
-                  <td className="sales-market-shop">{s.label}{!s.daily&&<small className="a-hint"> · данные не загрузились</small>}</td>
-                  {s.totals.map((v,i)=><td key={i} className="n">{fmt(v)}</td>)}
-                  <td className="n">{share(s.totals[metric],m.values[metric])}</td>
-                </tr>)}
-              </React.Fragment>)}
-            </tbody>
-          </table>
-        </div>
-        <div className="a-hint sales-market-note">Доля кабинета считается внутри площадки. Выкупы учитываются за вычетом возвратов по датам начислений.{partial&&' Итоги и доли рассчитаны по загруженным дням.'}</div>
-      </div>
+        <div className="sales-market-chart"><StackChart buckets={buckets} groups={graphs} metric={metric} gran={gran} tip={tip} labels /></div>
+        {graphs.length > 1 && <div className="sales-market-legend">{graphs.map(g => <span className="sales-market-label" key={g.key}><i style={{ background:g.color }} />{g.name}</span>)}</div>}
+        {tip.node}
+      </section>
+      <SharePanel key={scope+'|'+category} {...{ markets,shops,scope,category,dates:data.dates,buckets,gran,StackChart }} />
+      <Assortment shops={shops} dates={data.dates} category={category} />
     </> : <div className="a-empty">По этим фильтрам товары не найдены.</div>)}
   </div>;
 }
