@@ -1,57 +1,36 @@
-// Читаем явно подписанную цену из открытой в браузере карточки WB.
-function readWbWallet(nmId) {
-  if (location.pathname !== '/catalog/' + nmId + '/detail.aspx') return null;
-  if (/captcha|проверка безопасности|доступ ограничен|подтвердите, что вы/i.test(document.title)) return { blocked: true };
-  const labels = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  const wallet = /^с\s+(?:wb|вб)\s+кошельком$/i;
-  const amount = /(?:^|[^\d])([\d][\d \u00a0\u202f\u2009]*)(?:[,.](\d{2}))?\s*₽\s*$/;
-  let found, value = null;
-  while ((found = labels.nextNode())) {
-    if (!wallet.test(found.textContent.trim())) continue;
-    const label = found.parentElement;
-    if (!label?.getClientRects().length) continue;
-    for (let box = label; box && box !== document.body; box = box.parentElement) {
-      const text = box.innerText || '';
-      if (text.length > 240) break;
-      const before = text.trim().split(/с\s+(?:wb|вб)\s+кошельком/i)[0].trim();
-      const match = amount.exec(before);
-      if (!match) continue;
-      const price = Number(match[1].replace(/\D/g, '') + (match[2] ? '.' + match[2] : ''));
-      if (price > 0) {
-        if (value !== null && value !== price) return null;
-        value = price;
-        break;
-      }
-    }
-  }
-  return value == null ? null : { walletPrice: value };
-}
-
+// Один скрытый документ на весь пакет. Окна и вкладки для WB не создаются.
 const wbHosts = ['https://www.wildberries.ru/*', 'https://wildberries.ru/*'];
+const wbAlarm = 'wb-prices';
+const wbPeriod = 15;
 const wbBatchSize = 12;
+const wbFrame = 'wb-background.html';
+const wbReader = 'wb-background-card';
 let wbRunning = false;
 
-async function readWbCard(tabId, nmId) {
-  const ready = waitComplete(tabId, 12000);
-  await chrome.tabs.update(tabId, { url: 'https://www.wildberries.ru/catalog/' + nmId + '/detail.aspx' });
-  if (!await ready) return null;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await sleep(900);
-    const [frame] = await chrome.scripting.executeScript({ target: { tabId }, func: readWbWallet, args: [nmId] });
-    if (frame?.result) return frame.result;
-  }
-  return null;
+async function openWbBackground() {
+  if (!chrome.offscreen?.createDocument) throw new Error('В этом браузере недоступен фоновой сбор WB. Обновите браузер.');
+  const registered = await chrome.scripting.getRegisteredContentScripts({ ids:[wbReader] });
+  if (!registered.length) await chrome.scripting.registerContentScripts([{
+    id:wbReader, matches:['https://www.wildberries.ru/catalog/*','https://wildberries.ru/catalog/*'],
+    js:['wb-card-reader.js'], allFrames:true, persistAcrossSessions:false, runAt:'document_idle',
+  }]);
+  const opened = chrome.offscreen.hasDocument ? await chrome.offscreen.hasDocument()
+    : (await chrome.runtime.getContexts({ contextTypes:['OFFSCREEN_DOCUMENT'],documentUrls:[chrome.runtime.getURL(wbFrame)] })).length > 0;
+  if (!opened) await chrome.offscreen.createDocument({
+    url:wbFrame, reasons:['IFRAME_SCRIPTING'],
+    justification:'Проверка цены WB Кошелька в карточке без открытых вкладок',
+  });
 }
 
 async function runWbPrices(nmId, manual = false) {
-  if (wbRunning || !await chrome.permissions.contains({ origins: wbHosts })) return;
+  if (wbRunning || !await chrome.permissions.contains({ origins:wbHosts })) return;
   if (wbRunning) return;
   wbRunning = true;
   const state = { running: true, at: new Date().toISOString(), checked: 0, saved: 0 };
-  let tab, paused = false;
+  let opened = false, paused = false;
   try {
     const { wbPriceBlockedAt } = await chrome.storage.local.get('wbPriceBlockedAt');
-    paused = !manual && Date.now() - (wbPriceBlockedAt || 0) < 30 * 60000;
+    paused = !manual && Date.now() - (wbPriceBlockedAt || 0) < 60 * 60000;
     if (paused) return;
     await chrome.storage.local.set({ wbPriceRun: state });
     const server = await getServer();
@@ -66,19 +45,25 @@ async function runWbPrices(nmId, manual = false) {
     const ordered = next < 0 ? ids : ids.slice(next).concat(ids.slice(0, next));
     const batch = nmId ? [nmId] : ordered.slice(0, wbBatchSize);
     const items = [];
-    let lastId = cursor;
-    tab = await chrome.tabs.create({ url: 'about:blank', active: false });
+    let lastId = cursor, misses = 0;
+    await openWbBackground();
+    opened = true;
     for (const id of batch) {
-      let result = null;
-      try { result = await readWbCard(tab.id, id); } catch { /* карточка недоступна */ }
-      if (result?.blocked) {
-        await chrome.storage.local.set({ wbPriceBlockedAt: Date.now() });
-        state.error = 'WB запросил проверку браузера. Откройте Wildberries и пройдите её вручную.';
+      const result = await chrome.runtime.sendMessage({ type:'wb-read-card',nmId:id }).catch(() => null);
+      if (!result || result.blocked || result.unavailable) {
+        await chrome.storage.local.set({ wbPriceBlockedAt:Date.now() });
+        state.error = result?.blocked ? 'WB запросил проверку. Откройте Wildberries вручную.'
+          : 'WB не загрузился в фоне. Следующая автоматическая попытка не раньше чем через час.';
         break;
       }
       state.checked++;
       lastId = id;
-      if (result?.walletPrice) items.push({ nmId: id, walletPrice: result.walletPrice });
+      if (result.walletPrice) {
+        items.push({ nmId:id,walletPrice:result.walletPrice });
+        misses = 0;
+      } else if (++misses >= 2) {
+        break;
+      }
     }
     if (items.length) {
       const uploaded = await srvFetch(server + '/api/discounts/wb-ingest', {
@@ -93,21 +78,27 @@ async function runWbPrices(nmId, manual = false) {
   } catch (error) {
     state.error = error.message;
   } finally {
-    if (tab) await chrome.tabs.remove(tab.id).catch(() => {});
+    if (opened) await chrome.offscreen.closeDocument().catch(() => {});
     wbRunning = false;
     if (!paused) await chrome.storage.local.set({ wbPriceRun: { ...state, running: false } });
   }
 }
 
+async function scheduleWbPrices() {
+  const alarm = await chrome.alarms.get(wbAlarm);
+  if (alarm?.periodInMinutes !== wbPeriod) {
+    await chrome.alarms.create(wbAlarm,{ delayInMinutes:wbPeriod,periodInMinutes:wbPeriod });
+  }
+}
+chrome.runtime.onInstalled.addListener(() => { scheduleWbPrices().catch(() => {}); });
+chrome.runtime.onStartup.addListener(() => { scheduleWbPrices().catch(() => {}); });
 chrome.alarms.onAlarm.addListener(alarm => {
-  if (alarm.name === 'wb-prices') runWbPrices();
+  if (alarm.name === wbAlarm) runWbPrices();
 });
-chrome.alarms.get('wb-prices').then(alarm => {
-  if (!alarm) chrome.alarms.create('wb-prices', { delayInMinutes: 2, periodInMinutes: 2 });
-});
-chrome.runtime.onMessage.addListener((message, _sender, reply) => {
+scheduleWbPrices().catch(() => {});
+chrome.runtime.onMessage.addListener((message,_sender,reply) => {
   if (message?.type !== 'runWbPrices') return false;
   const nmId = /^[1-9]\d{0,14}$/.test(message.nmId || '') ? message.nmId : null;
-  runWbPrices(nmId, true).then(() => reply({ ok: true }), () => reply({ ok: false }));
+  runWbPrices(nmId,true).then(() => reply({ok:true}), () => reply({ok:false}));
   return true;
 });

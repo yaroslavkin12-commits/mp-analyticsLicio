@@ -96,7 +96,7 @@ async function renderWbPrices() {
   const { wbPriceRun: state } = await chrome.storage.local.get('wbPriceRun');
   const el = document.getElementById('wbStatus');
   const running = state?.running && Date.now() - Date.parse(state.at) < 180000;
-  el.textContent = !state ? 'Разрешите сбор один раз. После этого карточки обновляются, пока браузер открыт.'
+  el.textContent = !state ? 'Разрешите сбор один раз. После этого WB проверяется в фоне, без открытия вкладок.'
     : running ? 'Собираем цены WB…'
     : [fmt(state.at), 'сохранено ' + state.saved + ' из ' + state.checked, state.error].filter(Boolean).join(' · ');
 }
