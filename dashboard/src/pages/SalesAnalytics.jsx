@@ -193,7 +193,7 @@ function stockDaysOf(ag, dates) {
 
 // ── График «по категориям»: столбцы с разбивкой по подкатегориям ─────────
 const STACK_METRICS = SALES_CHART_METRICS;
-export function StackChart({ buckets, groups, metric, tip, gran, normalize, labels }) {
+export function StackChart({ buckets, groups, metric, tip, gran, normalize, labels, showOrderBreakdown = false }) {
   const boxRef = useRef(null);
   const [w, setW] = useState(680);
   useEffect(() => {
@@ -205,10 +205,10 @@ export function StackChart({ buckets, groups, metric, tip, gran, normalize, labe
   const [hover, setHover] = useState(null);
   const h = 250, pl = 52, pr = 12, pt = labels ? 22 : 14, pb = 22;
   const iw = w - pl - pr, ih = h - pt - pb, n = buckets.length || 1, bw = iw / n;
-  const val = (g, b) => {
-    if (g.model) return g.model.byDate[b.key]?.[metric] ?? null;
+  const val = (g, b, key = metric) => {
+    if (g.model) return g.model.byDate[b.key]?.[key] ?? null;
     let v = 0;
-    for (const i of b.idx) v += metric === 'spend' ? g.ag.s.spendCpc[i] + g.ag.s.spendCpo[i] + (g.ag.s.spendOther?.[i] ?? 0) : g.ag.s[metric][i];
+    for (const i of b.idx) v += key === 'spend' ? g.ag.s.spendCpc[i] + g.ag.s.spendCpo[i] + (g.ag.s.spendOther?.[i] ?? 0) : g.ag.s[key][i];
     return v;
   };
   const raw = buckets.map(b => groups.map(g => val(g, b)));
@@ -272,14 +272,27 @@ export function StackChart({ buckets, groups, metric, tip, gran, normalize, labe
           <rect key={'h' + b.key} x={pl + i * bw} y={0} width={bw} height={h} fill="transparent"
             onMouseMove={e => {
               setHover(i);
-              const total = raw[i].reduce((s, v) => s + v, 0);
+              const breakdown = (key = metric, title, unit = '') => {
+                const values = key === metric ? raw[i] : groups.map(g => val(g, b, key));
+                const total = values.reduce((sum, value) => sum + (value || 0), 0);
+                return (
+                  <div key={key} style={key === 'orders' && title ? { marginTop: 6, paddingTop: 6, borderTop: '1px solid var(--a-line)' } : undefined}>
+                    {title && <div style={{ color: 'var(--a-ink3)', marginBottom: 2 }}>{title}</div>}
+                    {groups.map((g, gi) => values[gi] ? (
+                      <div key={g.key}><span style={{ color: g.color }}>■</span> {g.name}: <b>{fmtInt(values[gi])}{unit}</b> <span style={{ color: 'var(--a-ink3)' }}>{fmtPct(total ? values[gi] / total * 100 : 0)}</span></div>
+                    ) : null)}
+                    <div style={{ marginTop: 3 }}>Всего: <b>{fmtInt(total)}{unit}</b></div>
+                    {key === metric && <div style={{ fontSize: 11, maxWidth: 260 }}>{signals[i].text}</div>}
+                  </div>
+                );
+              };
               tip.show(e, (
                 <div>
                   <div style={{ color: 'var(--a-ink3)', marginBottom: 3 }}>{gran === 'day' ? dayjs(b.key).format('DD.MM.YYYY') : gran === 'week' ? `неделя с ${dayjs(b.key).format('DD.MM')}` : dayjs(b.key).format('MM.YYYY')}</div>
-                  {groups.map((g, gi) => cols[i][gi] ? (
-                    <div key={g.key}><span style={{ color: g.color }}>■</span> {g.name}: <b>{fmtInt(raw[i][gi])}</b> <span style={{ color: 'var(--a-ink3)' }}>{total ? (raw[i][gi] / total * 100).toFixed(1).replace('.', ',') : 0}%</span></div>
-                  ) : null)}
-                  <div style={{ marginTop: 3 }}>Всего: <b>{fmtInt(total)}</b></div><div style={{fontSize:11,maxWidth:260}}>{signals[i].text}</div>
+                  {showOrderBreakdown ? <>
+                    {breakdown('revenue', 'Сумма заказов', ' ₽')}
+                    {breakdown('orders', 'Количество заказов', ' шт.')}
+                  </> : breakdown()}
                 </div>
               ));
             }} />
@@ -387,7 +400,7 @@ function SharesCard({ node, kids, colorNode, brandRank, dates, buckets, gran, ti
         {showTrend && (
           <div>
             <div className="a-hint" style={{ marginBottom: 4 }}>Доля по {gran === 'day' ? 'дням' : gran === 'week' ? 'неделям' : 'месяцам'} (каждый столбец — 100%)</div>
-            <StackChart buckets={buckets} groups={groups} metric={metric} tip={tip} gran={gran} normalize />
+            <StackChart buckets={buckets} groups={groups} metric={metric} tip={tip} gran={gran} normalize showOrderBreakdown />
           </div>
         )}
       </div>
