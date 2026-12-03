@@ -25,7 +25,8 @@ test('правила не смешивают штраф, сбор и скидк�
   assert.equal(classify('Пересчёт стоимости услуг'),'unclassified');
   assert.equal(classify('Эквайринг'),null);
   assert.equal(classify('DefectFineShipmentDelayRate'),'unclassified');
-  assert.equal(classify('PenaltyFeeShipmentTimeExceeded'),'unclassified');
+  assert.equal(classify('PenaltyFeeShipmentTimeExceeded'),'extended');
+  assert.equal(classify('DefectFineErrors'),'other');
 });
 
 test('сборщик оставляет только подтверждённый дедлайн и факт и не выгружает данные покупателя', () => {

@@ -145,8 +145,10 @@ export function report(data, filters, now) {
     return shipmentView({...p,products},now);
   });
   filteredRegistry.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+  const liveAt = data?.states?.find(s=>s.stream==='live' && s.day==='current')?.at;
+  const live = liveAt ? all.filter(p=>Date.parse(p.liveObservedAt||p.observedAt)>=Date.parse(liveAt)) : [];
   return {all,selected,byId,registry:filteredRegistry,registryOps,cohort,ops,daily,events,
-    summary:summarize(cohort,ops),groups:liveGroups(all,now,data?.today)};
+    summary:summarize(cohort,ops),groups:liveGroups(live,now,data?.today)};
 }
 export const warehouse = p => p.warehouse || (p.warehouseId ? 'Склад '+p.warehouseId : 'Склад не указан');
 export const groupName = (item,key) => key === 'warehouse' ? (typeof item.warehouse === 'string' ? item.warehouse || 'Склад не указан' : warehouse(item))

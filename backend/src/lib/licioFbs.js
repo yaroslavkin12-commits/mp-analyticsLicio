@@ -9,9 +9,12 @@ function classify(name) {
   if (/просроч/.test(text) && /отгруз/.test(text) && /плат|штраф|обработ|наруш/.test(text)) return 'lateFee';
   if (/отмен/.test(text) && /продавц/.test(text) && /плат|штраф|обработ|наруш/.test(text)) return 'cancelFee';
   if (/операционн.{0,12}ошиб|нарушени.{0,12}FBS/i.test(text)) return 'other';
-  // Эти коды есть в Finance LICIO. Связь со статьями отчёта Ozon
-  // нужно подтвердить по исходным начислениям перед включением в расходы.
-  if (/^(?:defectfine(?:complaint|errors|shipmentdelayrate)|penaltyfeeshipmenttimeexceeded)$/.test(text)) return 'unclassified';
+  // Итог кода 139 за 1–3 декабря совпал с отдельной строкой сборов
+  // в кабинете LICIO. В коде 93 есть и отгрузки, и отмены, поэтому без
+  // детализации Ozon он остаётся в расходах без деления по подвидам.
+  if (text==='penaltyfeeshipmenttimeexceeded') return 'extended';
+  if (text==='defectfineerrors') return 'other';
+  if (/^defectfine(?:complaint|shipmentdelayrate)$/.test(text)) return 'unclassified';
   if (/отгруз|штраф|просроч|отмен|сторно|пересчет/.test(text)) return 'unclassified';
   return null;
 }

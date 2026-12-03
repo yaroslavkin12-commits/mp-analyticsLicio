@@ -86,7 +86,7 @@ function licioFbsAccruals_(cab, day, types) {
       const postingId = String(parent.posting_number || rec.posting_number ||
         (/^\d+-\d+-\d+$/.test(unit) ? unit : ''));
       const scheme = String(parent.delivery_schema || '').toUpperCase();
-      if ((scheme && scheme !== 'FBS') || (!scheme && !postingId)) return;
+      if (scheme && scheme !== 'FBS') return;
       const walk = function (node, path, sku) {
         if (!node || typeof node !== 'object') return false;
         if (Array.isArray(node)) {
@@ -98,7 +98,7 @@ function licioFbsAccruals_(cab, day, types) {
         const sub = Object.keys(node).filter(function(k) { return k !== 'total_amount'; })
           .map(function (k) { return walk(node[k],path+'.'+k,itemSku); }).some(Boolean);
         const amount = finAmount_(node);
-        if (!sub && amount !== null && licioFbsCostCandidate_(name)) {
+        if (!sub && amount !== null && licioFbsCostCandidate_(name) && (scheme || postingId || typeId==='139')) {
           if (!originalId) throw new Error('У операции FBS нет accrual_id');
           const id = originalId + path;
           out[id] = {id:id, originalId:originalId, postingId:postingId, scheme:scheme, sku:itemSku,
@@ -183,8 +183,14 @@ function syncLicioFbsLive() {
     const today = mskDate_(0);
     const archive = props.getProperty('LICIO_FBS_POSTINGS_DAY') || LICIO_FBS_START_;
     const latest = licioFbsSafe_('live','current',function () {
-      const since = new Date(mskDate_(3)+'T00:00:00+03:00');
-      const rows = licioFbsNormalizeRows_(cab,licioFbsPostings_(cab,since.toISOString(),new Date().toISOString()),28);
+      const since = new Date(mskDate_(45)+'T00:00:00+03:00');
+      const recentFrom = new Date(mskDate_(3)+'T00:00:00+03:00').getTime();
+      const raw = licioFbsPostings_(cab,since.toISOString(),new Date().toISOString());
+      const relevant = raw.filter(function(p) {
+        return /^(awaiting_packaging|awaiting_deliver|awaiting_approve|not_accepted)$/.test(p.status) ||
+          Date.parse(p.created_at||p.in_process_at)>=recentFrom || Date.parse(p.delivering_date)>=recentFrom;
+      });
+      const rows = licioFbsNormalizeRows_(cab,relevant,28);
       const report = licioFbsSend_('live','current',rows);
       const days = [0,1,2,3].map(mskDate_);
       days.filter(function(day) { return day >= LICIO_FBS_START_; }).forEach(function(day) {
@@ -194,14 +200,20 @@ function syncLicioFbsLive() {
       });
       return report;
     });
-    if (archive < mskDate_(3)) {
-      const loaded = licioFbsSafe_('postings',archive,function () {
-        return licioFbsSend_('postings',archive,licioFbsRange_(cab,archive));
+    let archiveDay = archive;
+    const backfillStarted = Date.now();
+    for (let i=0; i<5 && archiveDay<mskDate_(3) && Date.now()-backfillStarted<85000; i++) {
+      const loaded = licioFbsSafe_('postings',archiveDay,function () {
+        return licioFbsSend_('postings',archiveDay,licioFbsRange_(cab,archiveDay));
       });
-      if (loaded) props.setProperty('LICIO_FBS_POSTINGS_DAY',licioFbsNextDay_(archive,today));
+      if (!loaded) break;
+      archiveDay = licioFbsNextDay_(archiveDay,today);
+      props.setProperty('LICIO_FBS_POSTINGS_DAY',archiveDay);
     }
     const last = Number(props.getProperty('LICIO_FBS_FINANCE_AT') || 0);
-    if (Date.now() - last >= 60*60000 || latest && latest.refreshRequestedAt) {
+    const financeHistory = props.getProperty('LICIO_FBS_FINANCE_DAY') || LICIO_FBS_START_;
+    const financeInterval = financeHistory < mskDate_(2) ? 9*60000 : 60*60000;
+    if (Date.now() - last >= financeInterval || latest && latest.refreshRequestedAt) {
       props.setProperty('LICIO_FBS_FINANCE_AT',String(Date.now()));
       licioFbsFinance_(cab,props,today);
     }
@@ -217,7 +229,7 @@ function licioFbsFinance_(cab,props,today) {
   const review = props.getProperty('LICIO_FBS_REVIEW_DAY') || LICIO_FBS_START_;
   const types = accrualTypes_(cab);
   const recent = [0,1,2].map(mskDate_);
-  const backlog = Array.from({length:4},function(_,i){ return new Date(Date.parse(history)+i*86400000).toISOString().slice(0,10); });
+  const backlog = Array.from({length:8},function(_,i){ return new Date(Date.parse(history)+i*86400000).toISOString().slice(0,10); });
   const days = Array.from(new Set(backlog.concat([review]))).filter(function(d){return recent.indexOf(d)===-1;});
   const completed = [];
   recent.concat(days).filter(function (day) { return day >= LICIO_FBS_START_ && day <= today; }).forEach(function (day) {
@@ -240,7 +252,7 @@ function licioFbsFinance_(cab,props,today) {
     const result = licioFbsApi_(cab,'/v1/rating/index/fbs/info',{});
     const data = result.result || result;
     licioFbsSend_('rating','current',[],{
-      index:typeof data.index==='number'?data.index:null,
+      index:typeof data.index==='number'?data.index*100:null,
       indexFrom:String(data.period_from||'').slice(0,10),indexTo:String(data.period_to||'').slice(0,10)
     });
   });

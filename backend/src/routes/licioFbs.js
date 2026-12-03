@@ -100,7 +100,7 @@ async function ingest(client, { stream, day, at, rows, error, index, indexFrom, 
       ON CONFLICT DO NOTHING`,params);
     await client.query(`INSERT INTO licio_fbs_postings(id,created_at,observed_at,info)
       SELECT n->>'id',(n->>'createdAt')::timestamptz,$1,
-        n || jsonb_build_object('lateObservedAt',CASE WHEN n->>'status' IN ('awaiting_packaging','awaiting_deliver','awaiting_approve','not_accepted')
+        n || jsonb_build_object('liveObservedAt',CASE WHEN $3='live' THEN $1 ELSE NULL END,'lateObservedAt',CASE WHEN n->>'status' IN ('awaiting_packaging','awaiting_deliver','awaiting_approve','not_accepted')
           AND (n->>'deadline')::timestamptz < $1 AND n->>'handedAt' IS NULL THEN $1 ELSE NULL END)
       FROM jsonb_array_elements($2::jsonb) n
       ON CONFLICT (id) DO UPDATE SET created_at=excluded.created_at, observed_at=excluded.observed_at,
@@ -109,6 +109,7 @@ async function ingest(client, { stream, day, at, rows, error, index, indexFrom, 
         'handedAt',coalesce(excluded.info->>'handedAt',licio_fbs_postings.info->>'handedAt'),
         'cancelAt',coalesce(excluded.info->>'cancelAt',licio_fbs_postings.info->>'cancelAt'),
         'lateObservedAt',coalesce(licio_fbs_postings.info->>'lateObservedAt',excluded.info->>'lateObservedAt'),
+        'liveObservedAt',coalesce(excluded.info->>'liveObservedAt',licio_fbs_postings.info->>'liveObservedAt'),
         'cancelObservedAt',coalesce(licio_fbs_postings.info->>'cancelObservedAt',CASE
           WHEN $3='live' AND licio_fbs_postings.info->>'status' <> 'cancelled'
             AND excluded.info->>'status'='cancelled' THEN excluded.observed_at::text ELSE NULL END)))
@@ -210,7 +211,7 @@ router.get('/data', async (req,res,next) => {
       products:info.products.map(p=>({...p,category:paths.get(p.offer)||autoPath('licio',p.name,p.offer).join(' / ')})),
     }));
     const byId = new Map(allPostings.map(p=>[p.id,p]));
-    const charges = operations.map(r=>r.info).filter(op=>op.kind && (op.scheme === 'FBS' || (!op.scheme && byId.has(op.postingId))))
+    const charges = operations.map(r=>r.info).filter(op=>op.kind && (op.scheme === 'FBS' || (!op.scheme && (byId.has(op.postingId) || op.typeId==='139' && op.kind==='extended'))))
       .map(op=>{
         const allocations = fbs.allocate(op,byId.get(op.postingId)?.products || []);
         return {...op,allocations:allocations.length ? allocations : [{index:null,share:op.cents,estimated:false}]};
