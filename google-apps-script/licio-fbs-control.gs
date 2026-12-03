@@ -63,10 +63,14 @@ function licioFbsNormalizePosting_(p,zones) {
     })
   };
 }
+function licioFbsCostCandidate_(name) {
+  if (typeof name !== 'string') return false;
+  return /отгруз|штраф|просроч|отмен|операционн.{0,12}ошиб|сторно|пересч[её]т/i.test(name) ||
+    /^(?:DefectFine(?:Complaint|Errors|ShipmentDelayRate)|PenaltyFeeShipmentTimeExceeded)$/i.test(name);
+}
 function licioFbsAccruals_(cab, day, types) {
   let cursor = '';
   const out = {};
-  const candidate = /отгруз|штраф|просроч|отмен|операционн.{0,12}ошиб|сторно|пересч[её]т/i;
   for (let page = 0; page < 100; page++) {
     const data = licioFbsApi_(cab,'/v1/finance/accrual/by-day',{date:day,last_id:cursor});
     const envelope = data.result || data;
@@ -89,13 +93,13 @@ function licioFbsAccruals_(cab, day, types) {
         const sub = Object.keys(node).filter(function(k) { return k !== 'total_amount'; })
           .map(function (k) { return walk(node[k],path+'.'+k,itemSku); }).some(Boolean);
         const amount = finAmount_(node);
-        if (!sub && amount !== null && typeof name === 'string' && candidate.test(name)) {
+        if (!sub && amount !== null && licioFbsCostCandidate_(name)) {
           if (!originalId) throw new Error('У операции FBS нет accrual_id');
           const id = originalId + path;
           out[id] = {id:id, originalId:originalId, postingId:postingId, scheme:scheme, sku:itemSku,
             typeId:typeId, name:name, cents:Math.round(amount*100)};
         }
-        return sub || (amount !== null && (typeId !== '' || typeof name === 'string' && candidate.test(name)));
+        return sub || (amount !== null && (typeId !== '' || licioFbsCostCandidate_(name)));
       };
       walk(rec,'','');
     });
@@ -225,7 +229,7 @@ function probeLicioFbs() {
     catch (error) { return {error:String(error.message).split(/\{|\r?\n/)[0].slice(0,200)}; }
   };
   const names = Object.keys(types).filter(function (id) {
-    return /отгруз|штраф|просроч|отмен|ошиб/i.test(types[id]);
+    return licioFbsCostCandidate_(types[id]);
   }).map(function(id) { return [id,types[id]]; });
   const result = {
     postings:probe(function () {
