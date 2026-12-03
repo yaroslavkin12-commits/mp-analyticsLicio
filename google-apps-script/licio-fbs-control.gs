@@ -79,7 +79,11 @@ function licioFbsAccruals_(cab, day, types) {
     records.forEach(function (rec) {
       const parent = rec.posting || {};
       const originalId = String(rec.accrual_id || '');
-      const postingId = String(parent.posting_number || rec.posting_number || '');
+      // Проверено по живому журналу LICIO: номер отправления приходит
+      // в unit_number, а в posting есть схема и товары.
+      const unit = String(rec.unit_number || '');
+      const postingId = String(parent.posting_number || rec.posting_number ||
+        (/^\d+-\d+-\d+$/.test(unit) ? unit : ''));
       const scheme = String(parent.delivery_schema || '').toUpperCase();
       if ((scheme && scheme !== 'FBS') || (!scheme && !postingId)) return;
       const walk = function (node, path, sku) {

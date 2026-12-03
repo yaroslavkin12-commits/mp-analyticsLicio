@@ -44,6 +44,26 @@ test('сборщик оставляет только подтверждённы�
   assert.ok(!JSON.stringify(object).includes('Покупатель'));
 });
 
+test('сборщик привязывает операцию к unit_number и передаёт исходный код и сумму', () => {
+  const code = fs.readFileSync(path.resolve(__dirname,'../../google-apps-script/licio-fbs-control.gs'),'utf8');
+  const context = vm.createContext({
+    licioFbsApi_:()=>null,
+    finAmount_:o=>typeof o.amount?.amount==='number'?o.amount.amount:null,
+  });
+  vm.runInContext(code,context);
+  context.licioFbsApi_=()=>({accruals:[{
+    accrual_id:3001,unit_number:'133000-0001-1',accrued_category:'POSTING',
+    posting:{delivery_schema:'Fbs',products:[{sku:22}]},
+    non_item_fee:{type_id:88,amount:{amount:-148.12,currency:'RUB'}},
+  }],last_id:''});
+  const rows=context.licioFbsAccruals_({},'2026-12-03',{88:'PenaltyFeeShipmentTimeExceeded'});
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].postingId,'133000-0001-1');
+  assert.equal(rows[0].originalId,'3001');
+  assert.equal(rows[0].typeId,'88');
+  assert.equal(rows[0].cents,-14812);
+});
+
 test('один реестр считает отправление с двумя SKU один раз, срез сохраняет свою долю расходов', async () => {
   const { report, grouped } = await import('../../dashboard/src/lib/licioFbsReport.js');
   const p = {
