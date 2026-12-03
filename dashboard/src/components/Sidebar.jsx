@@ -6,10 +6,10 @@ import { useAccess } from '../lib/AccessContext';
 export { navLabel };
 import { getAdsCabinets } from '../api';
 import { Store, TrendingUp, Activity, ShoppingCart, Target, Receipt, ChartColumn, CalendarRange, Map as MapIcon, Megaphone, Search, BadgePercent,
-  Warehouse, Scissors, PackageCheck, Layers, Tag, NotebookPen, Wallet, ScanSearch, Bell, Calculator, Boxes, Sun, Moon, ChevronsLeft, ChevronsRight, KeyRound } from 'lucide-react';
+  Warehouse, Scissors, PackageCheck, Layers, Tag, NotebookPen, Wallet, ScanSearch, Bell, Calculator, Boxes, Sun, Moon, ChevronsLeft, ChevronsRight, KeyRound, Truck } from 'lucide-react';
 
 // Значки разделов меню в одном стиле для всех кабинетов.
-const ICONS = { access: KeyRound, summary: Store, sales: TrendingUp, rnp: Activity, orders: ShoppingCart, plan: Target, check: Receipt, abc: ChartColumn,
+const ICONS = { access: KeyRound, summary: Store, sales: TrendingUp, rnp: Activity, orders: ShoppingCart, fbsControl: Truck, plan: Target, check: Receipt, abc: ChartColumn,
   season: CalendarRange, geo: MapIcon, ads: Megaphone, search: Search, discounts: BadgePercent, inventory: Warehouse, production: Scissors,
   buyout: PackageCheck, unit: Layers, margin: Tag, pricelog: NotebookPen, pnl: Wallet, recon: ScanSearch, notifications: Bell, calculator: Calculator, costs: Boxes };
 
@@ -39,7 +39,7 @@ export default function Sidebar({ page, setPage, theme, setTheme, cabinet, setCa
   const cabinetLabel = shop?.label || cabinet;
   const user=useAccess(),scope=user?.accessScope;
   const shopAllowed = id => !scope || scope.cabinets.includes(id);
-  const menu = navOf(cabinet).filter(([id]) => (id === '__h' || !scope || scope.pages.includes(id))&&(id!=='access'||canManageAccess(user)));
+  const menu = navOf(cabinet).filter(([id]) => (id === '__h' || !scope || scope.pages.includes(id))&&(!['access','fbsControl'].includes(id)||canManageAccess(user)));
   const nav = menu.filter(([id],i) => id !== '__h' || (menu[i+1] && menu[i+1][0] !== '__h'));
   const lucide = true;
   // Какие магазины уже подключены (есть своя Google-таблица на сервере).

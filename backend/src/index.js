@@ -12,7 +12,7 @@ app.set('trust proxy', 1);
 // Без входа CORS не нужен: страницы и API на одном адресе. Расширение ходит со своим ключом.
 app.use(cors());
 app.use(require('compression')());
-app.use(express.json({ limit: '10mb', verify: (req, res, buffer) => { const p = req.originalUrl.split('?')[0]; if (p === '/api/wb/import' || p === '/api/queries/ingest') req.wbRawBody = buffer; } }));
+app.use(express.json({ limit: '10mb', verify: (req, res, buffer) => { const p = req.originalUrl.split('?')[0]; if (p === '/api/wb/import' || p === '/api/queries/ingest' || p === '/api/licio-fbs/ingest') req.wbRawBody = buffer; } }));
 // Вход по логину и паролю (включается AUTH_ENABLED=1) и служебные страницы.
 const auth = require('./lib/auth');
 app.get('/login', (req, res) => { res.setHeader('Cache-Control', 'no-store'); res.type('html').send(require('./loginPage')()); });
@@ -38,7 +38,7 @@ const cacheFresh = h => h && h.ver === dataVersion.get() && Date.now() - h.at < 
 const CACHED = ['/api/wb/views/finance/pnl','/api/wb/views/finance/coefs','/api/wb/views/finance/calc-base','/api/wb/views/finance/buyout','/api/wb/views/sales/data', '/api/wb/views/promo/stats', '/api/wb/views/stocks/data','/api/ads/stats', '/api/promo/stats', '/api/sales/data', '/api/sales/costs', '/api/sales/geo', '/api/finance/coefs', '/api/finance/pnl', '/api/finance/buyout', '/api/finance/calc-base', '/api/stocks/data', '/api/queries/data', '/api/queries/season'];
 app.use((req, res, next) => {
   if (req.restricted) return next(); // закрытые профили получают только проверенную проекцию, без общего кэша
-  if (req.path === '/api/wb/import') return next(); // кэши обновляются после приёма целого набора
+  if (req.path === '/api/wb/import' || req.path.startsWith('/api/licio-fbs/')) return next(); // кэши обновляются после приёма целого набора
   // Шаблоны конструктора и «отшивается» отчёты не меняют — кэш не трогаем.
   if (req.method !== 'GET' && (req.path === '/api/sales/builder-templates' || req.path === '/api/sales/sewing' || req.path.startsWith('/api/production') || req.path.startsWith('/api/pricelog') || req.path.startsWith('/api/ad-hypotheses'))) return next();
   if (req.method !== 'GET' && (req.path.startsWith('/api/auth') || req.path.startsWith('/api/competitors/agent') || req.path.startsWith('/api/queries/ingest'))) return next(); // вход и приём от расширения отчёты не меняют
@@ -136,6 +136,7 @@ app.use('/api/production', require('./routes/production'));
 app.use('/api/pricelog', require('./routes/pricelog'));
 app.use('/api/clusters', require('./routes/clusters'));
 app.use('/api/orders', require('./routes/orders'));
+app.use('/api/licio-fbs', require('./routes/licioFbs'));
 app.use('/api/discounts', require('./routes/discounts'));
 app.use('/api/finance', require('./routes/finance'));
 app.use('/api/stocks', require('./routes/stocks'));

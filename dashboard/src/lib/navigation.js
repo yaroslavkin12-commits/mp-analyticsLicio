@@ -6,7 +6,8 @@ const DEFLY_NAV = [
     ['__h','Деньги'],['unit','🧩','Юнит-экономика'],['margin','🏷️','Цены и маржа'],['pricelog','📝','Журнал цен'],['pnl','💰','P&L'],['recon','🔎','Сверка отчётов'],
     ['__h','Инструменты'],['notifications','🔔','Уведомления'],['calculator','🧮','Калькулятор'],['costs','🧾','Товары'],['access','🔐','Доступ'],
   ];
-const LICIO_NAV = [...DEFLY_NAV.filter(([id]) => id !== 'production'), ['settings', '⚙️', 'Настройки']];
+const LICIO_NAV = [...DEFLY_NAV.filter(([id]) => id !== 'production').flatMap(entry =>
+  entry[0] === 'orders' ? [entry,['fbsControl','📦','Контроль FBS']] : [entry]), ['settings', '⚙️', 'Настройки']];
 // Меню одинаковое; недоступные источники остаются на своих местах с подсказкой.
 const WB_NAV = DEFLY_NAV;
 export const unavailablePage = (cabinet, page) => isWbCabinet(cabinet) && ['search','notifications'].includes(page)

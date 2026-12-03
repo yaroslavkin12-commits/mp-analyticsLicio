@@ -160,7 +160,7 @@ async function logout(req, res) {
 
 // Пути, которые пускаем без входа: проверка жизни, страница входа и
 // приём данных со своей подписью (Google-скрипт, мост WB).
-const OPEN = [/^\/health$/, /^\/login$/, /^\/api\/auth\/(login|logout)$/, /^\/api\/queries\/ingest$/, /^\/api\/wb\/import$/, /^\/api\/ops\/status$/, /^\/api\/auth\/feature-status$/];
+const OPEN = [/^\/health$/, /^\/login$/, /^\/api\/auth\/(login|logout)$/, /^\/api\/queries\/ingest$/, /^\/api\/licio-fbs\/ingest$/, /^\/api\/wb\/import$/, /^\/api\/ops\/status$/, /^\/api\/auth\/feature-status$/];
 
 function middleware() {
   return async (req, res, next) => {

@@ -3,6 +3,8 @@ import axios from 'axios';
 import { accessMode, canWriteScoped } from './lib/accessClient';
 const api = axios.create({ baseURL: '/api', timeout: 30000 });
 export const getWbData = (cabinet, params) => api.get('/wb/data', { params: { cabinet, ...params }, timeout: 120000 });
+export const getLicioFbs = ({from,to}) => api.get('/licio-fbs/data', { params: {cabinet:'licio',from,to} });
+export const refreshLicioFbs = () => api.post('/licio-fbs/refresh',null,{ params:{cabinet:'licio'} });
 export const getTaxSettings = cabinet => api.get('/settings/tax', { params: { cabinet } });
 export const saveTaxSettings = (cabinet, settings) => api.post('/settings/tax', { cabinet, ...settings });
 // Счётчик запросов в полёте: фоновая подгрузка разделов ждёт, пока сеть

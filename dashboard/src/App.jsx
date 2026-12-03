@@ -30,6 +30,7 @@ import Production from './pages/Production';
 import PriceLog from './pages/PriceLog';
 import Products from './pages/Products';
 import OrdersFeed from './pages/OrdersFeed';
+import LicioFbs from './pages/LicioFbs';
 import ShopsSummary from './pages/ShopsSummary';
 const RnpPage = props => <SalesAnalytics {...props} view="rnp" />;
 import AvgCheck from './pages/AvgCheck';
@@ -59,7 +60,7 @@ class PageBoundary extends React.Component {
   }
 }
 
-const PAGES = { summary: ShopsSummary, sales: SalesAnalytics, rnp: RnpPage, orders: OrdersFeed, geo: Geography, unit: UnitEconomics, pnl: PnL, buyout: Buyout, inventory: Inventory, production: Production, pricelog: PriceLog, check: AvgCheck, abc: Abc, recon: Recon, margin: Margin, plan: PlanFact, search: SearchPositions, season: Season, costs: Products, dashboard: Dashboard, stocks: Stocks, ads: AdsStats, discounts: Discounts, notifications: TrackedArticles, calculator: Calculator, settings: Settings, access: Access };
+const PAGES = { summary: ShopsSummary, sales: SalesAnalytics, rnp: RnpPage, orders: OrdersFeed, fbsControl: LicioFbs, geo: Geography, unit: UnitEconomics, pnl: PnL, buyout: Buyout, inventory: Inventory, production: Production, pricelog: PriceLog, check: AvgCheck, abc: Abc, recon: Recon, margin: Margin, plan: PlanFact, search: SearchPositions, season: Season, costs: Products, dashboard: Dashboard, stocks: Stocks, ads: AdsStats, discounts: Discounts, notifications: TrackedArticles, calculator: Calculator, settings: Settings, access: Access };
 
 // Держим в синхроне с NAV_BY_CABINET в components/Sidebar.jsx — какие
 // страницы доступны в каждом кабинете. Аналитика, P&L и юнит-экономика
@@ -101,7 +102,7 @@ export default function App() {
 function Workspace() {
   const access=useAccess(), scope=access?.accessScope;
   const startCabinet=!scope || scope.cabinets.includes('defly') ? 'defly' : (scope.cabinets[0] || 'defly');
-  const pagesFor=c=>(PAGES_BY_CABINET[c] || PAGES_BY_CABINET.defly).filter(id=>(!scope || scope.pages.includes(id))&&(id!=='access'||canManageAccess(access)));
+  const pagesFor=c=>(PAGES_BY_CABINET[c] || PAGES_BY_CABINET.defly).filter(id=>(!scope || scope.pages.includes(id))&&(!['access','fbsControl'].includes(id)||canManageAccess(access)));
   const [page, setPage]     = useState(() => {
     return pagesFor(startCabinet)[0] || 'access';
   });
@@ -159,7 +160,7 @@ function Workspace() {
   useEffect(() => { document.title = isDeflyLike(cabinet) ? `${shopOf(cabinet)?.label || cabinet} — аналитика ${shopOf(cabinet)?.platform === 'wb' ? 'WB' : 'Ozon'}` : 'Licio — WB + Ozon'; }, [cabinet]);
 
   // Переключатель WB/Ozon нужен только старым разделам Licio.
-  const showPlatform = cabinet === 'licio' && !['ads', 'sales', 'rnp', 'orders', 'costs', 'unit', 'pnl', 'buyout', 'geo', 'inventory', 'production', 'pricelog', 'check', 'abc', 'recon', 'margin', 'plan', 'search', 'season', 'calculator', 'notifications'].includes(page);
+  const showPlatform = cabinet === 'licio' && !['ads', 'sales', 'rnp', 'orders', 'fbsControl', 'costs', 'unit', 'pnl', 'buyout', 'geo', 'inventory', 'production', 'pricelog', 'check', 'abc', 'recon', 'margin', 'plan', 'search', 'season', 'calculator', 'notifications'].includes(page);
 
   return (
     <div className={`app-root ${isMobile ? 'is-mobile' : ''}`} style={{ display:'flex', height:'100vh', overflow:'hidden' }}>
