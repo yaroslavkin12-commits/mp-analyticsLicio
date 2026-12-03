@@ -99,9 +99,9 @@ async function ingest(client, { stream, day, at, rows, error, index, indexFrom, 
         (n->>'status',n->>'substatus',n->>'deadline')
       ON CONFLICT DO NOTHING`,params);
     await client.query(`INSERT INTO licio_fbs_postings(id,created_at,observed_at,info)
-      SELECT n->>'id',(n->>'createdAt')::timestamptz,$1,
-        n || jsonb_build_object('liveObservedAt',CASE WHEN $3='live' THEN $1 ELSE NULL END,'lateObservedAt',CASE WHEN n->>'status' IN ('awaiting_packaging','awaiting_deliver','awaiting_approve','not_accepted')
-          AND (n->>'deadline')::timestamptz < $1 AND n->>'handedAt' IS NULL THEN $1 ELSE NULL END)
+      SELECT n->>'id',(n->>'createdAt')::timestamptz,$1::timestamptz,
+        n || jsonb_build_object('liveObservedAt',CASE WHEN $3='live' THEN $1::timestamptz ELSE NULL END,'lateObservedAt',CASE WHEN n->>'status' IN ('awaiting_packaging','awaiting_deliver','awaiting_approve','not_accepted')
+          AND (n->>'deadline')::timestamptz < $1::timestamptz AND n->>'handedAt' IS NULL THEN $1::timestamptz ELSE NULL END)
       FROM jsonb_array_elements($2::jsonb) n
       ON CONFLICT (id) DO UPDATE SET created_at=excluded.created_at, observed_at=excluded.observed_at,
       info=excluded.info || jsonb_strip_nulls(jsonb_build_object(
