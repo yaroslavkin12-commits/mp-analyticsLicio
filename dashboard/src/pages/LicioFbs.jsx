@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { getLicioFbs, refreshLicioFbs } from '../api';
+import { connectLicioFbs, getLicioFbs, refreshLicioFbs } from '../api';
 import {
   amounts, categories, costs, dayOf, firstDay, dateRange, grouped, operationalLabels, partyLabels, quickLabels,
   report, shiftDay, statusLabels, warehouse,
 } from '../lib/licioFbsReport';
+import { useAccess } from '../lib/AccessContext';
 import './licio-fbs.css';
 
 const number = new Intl.NumberFormat('ru-RU');
@@ -169,6 +170,10 @@ function DynamicsChart({rows,keys,labels}) {
 }
 
 export default function LicioFbs({active}) {
+  const user = useAccess();
+  const [connectionKey,setConnectionKey] = useState('');
+  const [connecting,setConnecting] = useState(false);
+  const [copied,setCopied] = useState(false);
   const [now,setNow] = useState(Date.now);
   const today = dayOf(now);
   const [period,setPeriod] = useState(()=>({from:today<firstDay?firstDay:[firstDay,shiftDay(today,-6)].sort().at(-1),to:today}));
@@ -249,6 +254,19 @@ export default function LicioFbs({active}) {
     }
     setPeriod(draft);setDatesError('');
   }
+  async function createConnection() {
+    setConnecting(true);setActionError('');
+    try {
+      const result = await connectLicioFbs();
+      setConnectionKey(result.data.data.credential);
+      setCopied(false);
+    } catch (error) {setActionError(errorText(error,'Не удалось выпустить ключ сборщика'));}
+    finally {setConnecting(false);}
+  }
+  async function copyConnection() {
+    try {await navigator.clipboard.writeText(connectionKey);setCopied(true);}
+    catch {setActionError('Не удалось скопировать ключ. Его можно выделить в поле.');}
+  }
   async function manualRefresh() {
     setQueued(true);setActionError('');
     try {await refreshLicioFbs();}
@@ -307,7 +325,16 @@ export default function LicioFbs({active}) {
     {(actionError||fetchError||errors.length>0) && <div className="fbs-error" role="status">{[actionError,fetchError,...errors.slice(0,3)].filter(Boolean).join(' · ')}</div>}
     {!data && loading && <p className="fbs-muted">Загружаем данные…</p>}
     {live?.at && now-Date.parse(live.at)>30*60000 && <div className="fbs-error" role="status">Отправления не обновлялись больше 30 минут. Показан последний снимок.</div>}
-    {data && !live?.at && !financeDays && <div className="fbs-error" role="status">Первый снимок LICIO ещё не получен. Показатели появятся после подключения сборщика.</div>}
+    {data && !live?.at && !financeDays && <section className="fbs-card">
+      <div className="fbs-section-title"><h2>Подключение сборщика</h2>
+        {user?.role==='owner' && !connectionKey && <button className="a-btn" disabled={connecting} onClick={createConnection}>
+          {connecting?'Выпускаем…':sources.get('connector:current')?'Выпустить новый ключ':'Выпустить ключ сборщика'}</button>}</div>
+      <p className="fbs-muted">Первый снимок LICIO ещё не получен.</p>
+      {connectionKey && <div className="fbs-filters">
+        <input readOnly type="password" className="fbs-input" value={connectionKey} aria-label="Ключ сборщика LICIO"/>
+        <button className="a-btn" onClick={copyConnection}>{copied?'Ключ скопирован':'Скопировать ключ'}</button>
+      </div>}
+    </section>}
 
     <section className="fbs-card">
       <div className="fbs-section-title"><h2>Оперативный контроль</h2><span className="fbs-muted">Без фильтра по периоду</span></div>
@@ -353,7 +380,7 @@ export default function LicioFbs({active}) {
           ['cancelled','Отменено продавцом',count],['cancelPct','Доля отменённых',percent],['problems','Проблемных отправлений',count],
           ...costs.map(k=>[k,categories[k],money]),
         ].map(([key,label,format])=><div key={key}><span>{label}</span><b>{summaryMetric(key,summary[key],format)}</b></div>)}
-          <div><span>Индекс ошибок Ozon</span><b>{Number.isFinite(rating?.data?.index)?number.format(rating.data.index)+'%':noData}</b></div>
+          <div><span title={rating?.data?.indexFrom ? rating.data.indexFrom+' — '+rating.data.indexTo : undefined}>Индекс ошибок Ozon · текущее окно</span><b>{Number.isFinite(rating?.data?.index)?number.format(rating.data.index)+'%':noData}</b></div>
           {r.ops.some(o=>o.kind==='discount') && <div><span>{categories.discount}</span><b>{money(summary.discount)}</b></div>}
           {r.ops.some(o=>o.kind==='unclassified') && <div><button className="fbs-number" onClick={()=>showDetail('Начисления для сверки',[],r.ops.filter(o=>o.kind==='unclassified'))}>
             Требует сверки</button><b>{money(summary.unclassified)}</b></div>}

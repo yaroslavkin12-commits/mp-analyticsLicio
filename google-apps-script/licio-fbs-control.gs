@@ -1,7 +1,7 @@
 /*
  * Добавляется отдельным файлом в действующий проект LICIO Ozon.
  * Использует его Seller API и не меняет триггеры других кабинетов.
- * LICIO_FBS_SYNC_SECRET — отдельный секрет отправки в Defly, минимум 32 символа.
+ * LICIO_FBS_SYNC_SECRET — отдельный ключ сборщика из «Контроля FBS» в Defly.
  */
 const LICIO_FBS_START_ = '2026-11-01';
 const LICIO_FBS_URL_ = 'https://defly-analytics.ru/api/licio-fbs/ingest';
@@ -26,7 +26,8 @@ function licioFbsPostings_(cab, since, to) {
     const envelope = data.result || data;
     if (!Array.isArray(envelope.postings)) throw new Error('В ответе Ozon нет списка отправлений');
     envelope.postings.forEach(function (p) {
-      if (!p.posting_number || p.tpl_integration_type && p.tpl_integration_type !== 'ozon') return;
+      const scheme = String(p.delivery_schema || '').toUpperCase();
+      if (!p.posting_number || (scheme ? scheme !== 'FBS' : p.tpl_integration_type && p.tpl_integration_type !== 'ozon')) return;
       result[String(p.posting_number)] = p;
     });
     if (envelope.has_next === false || (!envelope.cursor && envelope.postings.length < 100 && envelope.has_next !== true)) return Object.values(result);
@@ -120,10 +121,11 @@ function licioFbsSend_(stream, day, rows, extra) {
   if (!secret || secret.length < 32) throw new Error('Не настроен LICIO_FBS_SYNC_SECRET');
   const ts = String(Date.now());
   const body = JSON.stringify(Object.assign({cabinet:'licio',stream:stream,day:day,at:new Date().toISOString(),rows:rows},extra || {}));
-  const signature = hex_(Utilities.computeHmacSha256Signature(ts+'.'+body,secret,Utilities.Charset.UTF_8));
+  const headers = /^fbs_[a-f0-9]{64}$/.test(secret) ? {'X-Licio-Fbs-Key':secret} :
+    {'X-Sync-Timestamp':ts,'X-Sync-Signature':hex_(Utilities.computeHmacSha256Signature(ts+'.'+body,secret,Utilities.Charset.UTF_8))};
   const response = UrlFetchApp.fetch(LICIO_FBS_URL_,{
     method:'post',contentType:'application/json; charset=utf-8',payload:body,muteHttpExceptions:true,
-    headers:{'X-Sync-Timestamp':ts,'X-Sync-Signature':signature}
+    headers:headers
   });
   if (response.getResponseCode() !== 200) throw new Error('Defly не принял снимок LICIO FBS: HTTP '+response.getResponseCode());
   return JSON.parse(response.getContentText()).data;
@@ -138,15 +140,39 @@ function licioFbsSafe_(stream, day, work) {
     return null;
   }
 }
-function licioFbsNormalizeRows_(rows) {
+function licioFbsFact_(cab, row, budget) {
+  const sent = /^(acceptance_in_progress|driver_pickup|delivered|delivering)$/.test(row.status) ||
+    row.status==='cancelled' && row.cancellation?.cancelled_after_ship;
+  if (row.fact_delivery_date || !sent || !row.posting_number) return row;
+  const cache = CacheService.getScriptCache();
+  const key = 'licio-fbs-fact:'+row.posting_number;
+  const cached = cache.get(key);
+  if (cached) return Object.assign({},row,{fact_delivery_date:cached==='unknown'?null:cached});
+  if (!budget.left) return row;
+  budget.left--;
+  try {
+    const response = licioFbsApi_(cab,'/v3/posting/fbs/get',{posting_number:row.posting_number});
+    const result = response.result || response;
+    const fact = result.fact_delivery_date;
+    cache.put(key,fact || 'unknown',fact?21600:900);
+    Utilities.sleep(120);
+    return Object.assign({},row,{fact_delivery_date:fact});
+  } catch(error) {
+    if (/429/.test(String(error.message))) budget.left=0;
+    return row;
+  }
+}
+function licioFbsNormalizeRows_(cab,rows,limit) {
   const prop = PropertiesService.getScriptProperties().getProperty('LICIO_FBS_WAREHOUSE_ZONES');
   const zones = prop ? JSON.parse(prop) : {};
-  return rows.map(function(row) { return licioFbsNormalizePosting_(row,zones); });
+  const budget = {left:limit};
+  return rows.sort(function(a,b) { return String(b.in_process_at||b.created_at).localeCompare(String(a.in_process_at||a.created_at)); })
+    .map(function(row) { return licioFbsNormalizePosting_(licioFbsFact_(cab,row,budget),zones); });
 }
 function licioFbsRange_(cab, day) {
   const since = new Date(day+'T00:00:00+03:00');
   const to = new Date(Math.min(Date.now(),since.getTime()+86400000-1));
-  return licioFbsNormalizeRows_(licioFbsPostings_(cab,since.toISOString(),to.toISOString()));
+  return licioFbsNormalizeRows_(cab,licioFbsPostings_(cab,since.toISOString(),to.toISOString()),40);
 }
 function syncLicioFbsLive() {
   const lock = LockService.getScriptLock();
@@ -158,7 +184,7 @@ function syncLicioFbsLive() {
     const archive = props.getProperty('LICIO_FBS_POSTINGS_DAY') || LICIO_FBS_START_;
     const latest = licioFbsSafe_('live','current',function () {
       const since = new Date(mskDate_(3)+'T00:00:00+03:00');
-      const rows = licioFbsNormalizeRows_(licioFbsPostings_(cab,since.toISOString(),new Date().toISOString()));
+      const rows = licioFbsNormalizeRows_(cab,licioFbsPostings_(cab,since.toISOString(),new Date().toISOString()),28);
       const report = licioFbsSend_('live','current',rows);
       const days = [0,1,2,3].map(mskDate_);
       days.filter(function(day) { return day >= LICIO_FBS_START_; }).forEach(function(day) {
@@ -212,9 +238,11 @@ function licioFbsFinance_(cab,props,today) {
   }
   licioFbsSafe_('rating','current',function () {
     const result = licioFbsApi_(cab,'/v1/rating/index/fbs/info',{});
-    // Пока нет подтверждённого поля процента LICIO. В пробе оставляем только схему.
-    licioFbsSend_('rating','current',[],{index:null});
-    console.log('Ключи ответа Ozon по индексу: '+JSON.stringify(licioFbsShape_(result,3)));
+    const data = result.result || result;
+    licioFbsSend_('rating','current',[],{
+      index:typeof data.index==='number'?data.index:null,
+      indexFrom:String(data.period_from||'').slice(0,10),indexTo:String(data.period_to||'').slice(0,10)
+    });
   });
 }
 function licioFbsShape_(value, depth) {
@@ -239,17 +267,25 @@ function probeLicioFbs() {
     postings:probe(function () {
       const rows = licioFbsPostings_(cab,new Date(Date.now()-3*86400000).toISOString(),new Date().toISOString());
       return {count:rows.length, shapes:['awaiting_packaging','awaiting_deliver','delivered','cancelled'].map(function(status) {
-        return [status,licioFbsShape_(rows.find(function(p) { return p.status === status; }),4)];
+        const sample = rows.find(function(p) { return p.status === status; });
+        if (!sample) return [status,null];
+        const fields = Object.keys(sample).filter(function(k) { return /date|time|ship|cancel|schema|deliver/.test(k); });
+        return [status,{fields:fields,hasDeadline:Boolean(sample.shipment_date_without_delay),hasFact:Boolean(sample.fact_delivery_date),
+          cancellation:Object.keys(sample.cancellation||{})}];
       })};
     }),
     finance:['2026-11-30',mskDate_(1)].map(function(day) {
       return [day,probe(function() {
         const input = licioFbsApi_(cab,'/v1/finance/accrual/by-day',{date:day,last_id:''});
         const data = input.result || input;
-        return licioFbsShape_(data.accruals || data.items || data.operations,6);
+        return licioFbsShape_(data.accruals || data.items || data.operations,3);
       })];
     }),
-    rating:probe(function() { return licioFbsShape_(licioFbsApi_(cab,'/v1/rating/index/fbs/info',{}),4); }),
+    rating:probe(function() {
+      const result = licioFbsApi_(cab,'/v1/rating/index/fbs/info',{});
+      const data = result.result || result;
+      return {index:data.index,from:data.period_from,to:data.period_to};
+    }),
     types:names
   };
   // Только схема ответа и названия типов. Номера, товары и получатели в журнал не попадают.

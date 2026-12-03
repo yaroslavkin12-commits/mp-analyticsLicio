@@ -4,6 +4,7 @@ import { accessMode, canWriteScoped } from './lib/accessClient';
 const api = axios.create({ baseURL: '/api', timeout: 30000 });
 export const getWbData = (cabinet, params) => api.get('/wb/data', { params: { cabinet, ...params }, timeout: 120000 });
 export const getLicioFbs = ({from,to}) => api.get('/licio-fbs/data', { params: {cabinet:'licio',from,to} });
+export const connectLicioFbs = () => api.post('/licio-fbs/connect',null,{ params:{cabinet:'licio'} });
 export const refreshLicioFbs = () => api.post('/licio-fbs/refresh',null,{ params:{cabinet:'licio'} });
 export const getTaxSettings = cabinet => api.get('/settings/tax', { params: { cabinet } });
 export const saveTaxSettings = (cabinet, settings) => api.post('/settings/tax', { cabinet, ...settings });

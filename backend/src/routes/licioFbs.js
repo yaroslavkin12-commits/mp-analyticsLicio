@@ -1,7 +1,7 @@
 const express = require('express');
 const crypto = require('node:crypto');
 const { getPool, query } = require('../db');
-const { isAdmin } = require('../lib/accessPolicy');
+const { isAdmin, isOwner } = require('../lib/accessPolicy');
 const { autoPath, OV_SQL, overrideArgs } = require('../lib/categories');
 const fbs = require('../lib/licioFbs');
 const router = express.Router();
@@ -32,7 +32,16 @@ function ensure() {
 }
 
 const safeError = (res, status, error) => res.status(status).json({success:false,error});
-function verify(req) {
+const hashKey = key => crypto.createHash('sha256').update(key).digest();
+async function verify(req) {
+  const credential = req.get('X-Licio-Fbs-Key');
+  if (credential) {
+    if (!/^fbs_[a-f0-9]{64}$/.test(credential)) return 401;
+    await ensure();
+    const [keeper] = await query("SELECT data->>'hash' AS hash FROM licio_fbs_sync WHERE stream='connector' AND day='current'");
+    if (!keeper?.hash) return 401;
+    return crypto.timingSafeEqual(hashKey(credential),Buffer.from(keeper.hash,'hex')) ? 0 : 401;
+  }
   const secret = process.env.LICIO_FBS_SYNC_SECRET;
   const ts = req.get('X-Sync-Timestamp') || '';
   const signature = req.get('X-Sync-Signature') || '';
@@ -63,7 +72,7 @@ function charge(row, date) {
   return {id, originalId, name, cents, date, kind:fbs.classify(name), postingId:text(row.postingId,100),
     sku:text(row.sku,64), typeId:text(row.typeId,64), scheme:text(row.scheme,24).toUpperCase()};
 }
-async function ingest(client, { stream, day, at, rows, error, index }) {
+async function ingest(client, { stream, day, at, rows, error, index, indexFrom, indexTo }) {
   // Один подписанный снимок за конкретный день. При повторной отправке
   // или опоздавшем запросе выигрывает более свежий снимок.
   await client.query('SELECT pg_advisory_xact_lock(736047)');
@@ -105,15 +114,16 @@ async function ingest(client, { stream, day, at, rows, error, index }) {
             AND excluded.info->>'status'='cancelled' THEN excluded.observed_at::text ELSE NULL END)))
       WHERE licio_fbs_postings.observed_at <= excluded.observed_at`,[...params,stream]);
   }
-  const data = stream === 'rating' ? {index} : null;
+  const data = stream === 'rating' ? {index,indexFrom,indexTo} : null;
   await client.query(`INSERT INTO licio_fbs_sync(stream,day,at,error,data) VALUES ($1,$2,$3,NULL,$4)
     ON CONFLICT(stream,day) DO UPDATE SET at=excluded.at,error=NULL,data=excluded.data`,[stream,day,at,data]);
   if (stream === 'financeRun') await client.query(`DELETE FROM licio_fbs_sync WHERE stream='refresh' AND at<=$1`,[at]);
 }
 router.post('/ingest', async (req,res,next) => {
-  const denied = verify(req);
+  let denied;
+  try { denied = await verify(req); } catch(error) { return next(error); }
   if (denied) return safeError(res,denied,'Подключение сборщика LICIO не подтверждено');
-  const { cabinet, stream, day, at, error, index, rows } = req.body || {};
+  const { cabinet, stream, day, at, error, index, indexFrom, indexTo, rows } = req.body || {};
   if (cabinet !== 'licio' || !syncedFields.includes(stream) || !stamp(at) || (!error && !Array.isArray(rows))
     || rows?.length > maxRows || (['postings','finance'].includes(stream) ? !fbs.validDay(day) || day < fbs.START : day !== 'current')) {
     return safeError(res,400,'Неверный снимок LICIO FBS');
@@ -128,7 +138,8 @@ router.post('/ingest', async (req,res,next) => {
     const client = await getPool().connect();
     try {
       await client.query('BEGIN');
-      await ingest(client,{stream,day,at:stamp(at),rows:items,error:text(error,300),index:Number.isFinite(index)?index:null});
+      await ingest(client,{stream,day,at:stamp(at),rows:items,error:text(error,300),index:Number.isFinite(index)?index:null,
+        indexFrom:fbs.validDay(indexFrom)?indexFrom:null,indexTo:fbs.validDay(indexTo)?indexTo:null});
       await client.query('COMMIT');
     } catch (e) { await client.query('ROLLBACK'); throw e; }
     finally { client.release(); }
@@ -144,10 +155,23 @@ router.use((req,res,next) => {
   res.set('Cache-Control','no-store');
   next();
 });
+router.post('/connect', async (req,res,next) => {
+  if (!isOwner(req)) return safeError(res,403,'Ключ выпускает владелец сервиса');
+  const origin = req.get('origin');
+  if (origin && origin !== req.protocol+'://'+req.get('host')) return safeError(res,403,'Откройте настройки из Defly');
+  try {
+    await ensure();
+    const credential = 'fbs_'+crypto.randomBytes(32).toString('hex');
+    await query(`INSERT INTO licio_fbs_sync(stream,day,at,data) VALUES ('connector','current',now(),$1)
+      ON CONFLICT(stream,day) DO UPDATE SET at=excluded.at,data=excluded.data`,[{hash:hashKey(credential).toString('hex')}]);
+    res.json({success:true,data:{credential}});
+  } catch(error) { next(error); }
+});
 router.post('/refresh', async (_req,res,next) => {
   try {
-    if (!process.env.LICIO_FBS_SYNC_SECRET) return safeError(res,503,'Сборщик LICIO FBS ещё не подключён');
     await ensure();
+    const [connector] = await query("SELECT at FROM licio_fbs_sync WHERE stream='connector' AND day='current'");
+    if (!connector?.at && !process.env.LICIO_FBS_SYNC_SECRET) return safeError(res,503,'Сборщик LICIO FBS ещё не подключён');
     await query(`INSERT INTO licio_fbs_sync(stream,day,at) VALUES ('refresh','current',now())
       ON CONFLICT (stream,day) DO NOTHING`);
     res.status(202).json({success:true});
@@ -176,7 +200,8 @@ router.get('/data', async (req,res,next) => {
         LEFT JOIN licio_fbs_postings p ON p.id=c.posting_id
         WHERE charge_day BETWEEN $1 AND $2 OR
         p.created_at >= ($1::date - 60)::timestamp AT TIME ZONE 'Europe/Moscow' AND p.created_at < ($2::date + 1)::timestamp AT TIME ZONE 'Europe/Moscow'`,[from,to]),
-      query(`SELECT stream,day,at,error,data FROM licio_fbs_sync WHERE day='current' OR day BETWEEN $1 AND $2`,[from,to]),
+      query(`SELECT stream,day,at,error,CASE WHEN stream='connector' THEN NULL ELSE data END AS data
+        FROM licio_fbs_sync WHERE day='current' OR day BETWEEN $1 AND $2`,[from,to]),
       query(OV_SQL,overrideArgs('licio')).catch(e => { if (e.code==='42P01') return []; throw e; }),
     ]);
     const paths = new Map(overrides.map(r=>[r.offer_id,r.path]));
