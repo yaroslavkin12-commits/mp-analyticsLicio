@@ -64,7 +64,9 @@ function posting(row) {
     warehouse:text(row.warehouse), warehouseId:text(row.warehouseId), zone:text(row.zone),
     delivery:text(row.delivery), deliveryId:text(row.deliveryId), cancelAt:stamp(row.cancelAt),
     cancelReason:text(row.cancelReason), cancelParty:text(row.cancelParty), handedAt:stamp(row.handedAt),
-    deadline:stamp(row.deadline), products };
+    deadline:stamp(row.deadline),
+    onTimeTariffRate:Number.isFinite(row.onTimeTariffRate) && row.onTimeTariffRate>=0 && row.onTimeTariffRate<=100 ? row.onTimeTariffRate : null,
+    products };
 }
 function charge(row, date) {
   const id = text(row.id,240), originalId = text(row.originalId), name = text(row.name,300), cents = int(row.cents);

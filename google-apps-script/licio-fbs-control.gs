@@ -44,11 +44,17 @@ function licioFbsNormalizePosting_(p,zones) {
   const party = String(c.cancellation_initiator || '').toLowerCase();
   const parties = {seller:'seller',client:'buyer',customer:'buyer',buyer:'buyer',ozon:'ozon'};
   const warehouseId = String(d.warehouse_id || a.warehouse_id || '');
+  const deadline = p.shipment_date_without_delay || null;
+  const step = deadline && Array.isArray(p.tariffication_steps) && p.tariffication_steps.find(function (item) {
+    return Date.parse(item.tariff_deadline_at) === Date.parse(deadline);
+  });
+  const rate = step && step.tariff_rate != null && step.tariff_rate !== '' ? Number(step.tariff_rate) : null;
   return {
     id:String(p.posting_number), order:String(p.order_number || ''),
     createdAt:p.created_at || p.in_process_at,
     status:p.status, substatus:p.substatus,
-    deadline:p.shipment_date_without_delay || null,
+    deadline:deadline,
+    onTimeTariffRate:Number.isFinite(rate) && rate >= 0 && (rate === 0 || step.tariff_type === 'extra_charge') ? rate : null,
     handedAt:p.fact_delivery_date || null,
     cancelReason:String(c.cancel_reason || ''),
     cancelParty:p.status === 'cancelled' ? parties[party] || 'unknown' : '',

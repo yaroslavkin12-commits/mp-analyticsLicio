@@ -39,10 +39,19 @@ test('сборщик оставляет только подтверждённы�
     products:[{sku:22,quantity:3,price:200}],
   });
   assert.equal(object.deadline,null);
+  assert.equal(object.onTimeTariffRate,null);
   assert.equal(object.handedAt,'2026-11-30T13:00:00Z');
   assert.equal(object.cancelParty,'buyer');
   assert.equal(object.products[0].valueCents,60000);
   assert.ok(!JSON.stringify(object).includes('Покупатель'));
+  const deadline = '2026-11-30T12:00:00Z';
+  const steps = [
+    {tariff_deadline_at:deadline, tariff_rate:0.75, tariff_type:'extra_charge'},
+    {tariff_deadline_at:'2026-11-30T15:00:00Z', tariff_rate:2, tariff_type:'extra_charge'},
+  ];
+  assert.equal(context.licioFbsNormalizePosting_({
+    posting_number:'10-2', shipment_date_without_delay:deadline, tariffication_steps:steps,
+  }).onTimeTariffRate,0.75);
 });
 
 test('сборщик привязывает операцию к unit_number и передаёт исходный код и сумму', () => {
@@ -69,7 +78,7 @@ test('один реестр считает отправление с двумя 
   const { report, grouped } = await import('../../dashboard/src/lib/licioFbsReport.js');
   const p = {
     id:'10-1',order:'10',createdAt:'2026-12-01T10:00:00Z',status:'cancelled',warehouse:'Москва',
-    deadline:'2026-12-01T13:00:00Z',handedAt:'2026-12-01T14:00:00Z',cancelAt:'2026-12-02T15:00:00Z',cancelParty:'seller',
+    deadline:'2026-12-01T13:00:00Z',handedAt:'2026-12-01T14:00:00Z',cancelObservedAt:'2026-12-02T15:00:00Z',cancelParty:'unknown',
     products:[{offer:'AA',sku:'1',category:'Худи',valueCents:20000},{offer:'BB',sku:'2',category:'Лонгсливы',valueCents:10000}],
   };
   const op = {id:'1',postingId:p.id,kind:'lateFee',cents:-1001,date:'2026-12-02'};
@@ -81,6 +90,9 @@ test('один реестр считает отправление с двумя 
   assert.equal(state.summary.problems,1);
   assert.equal(state.summary.overdue,1);
   assert.equal(state.summary.cancelled,1);
+  assert.equal(state.summary.shippedLate,1);
+  assert.equal(state.summary.ontime,0);
+  assert.equal(state.events.get('2026-12-02').cancelled,1);
   assert.equal(state.summary.total,901);
   assert.equal(state.daily[0].total,0);
   assert.equal(state.daily[1].total,1001);

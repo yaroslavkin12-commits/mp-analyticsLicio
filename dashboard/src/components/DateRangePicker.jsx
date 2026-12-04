@@ -6,7 +6,7 @@ dayjs.locale('ru');
 const MONTHS = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
 const DAYS   = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 
-function CalendarMonth({ year, month, start, end, hovered, onDay, onHover }) {
+function CalendarMonth({ year, month, start, end, hovered, onDay, onHover, minDate, maxDate }) {
   const firstDay = dayjs(`${year}-${String(month+1).padStart(2,'0')}-01`);
   const daysInMonth = firstDay.daysInMonth();
   const startDow = (firstDay.day() + 6) % 7; // 0=Пн
@@ -30,6 +30,8 @@ function CalendarMonth({ year, month, start, end, hovered, onDay, onHover }) {
         {cells.map((d, i) => {
           const date = toDate(d);
           if (!d) return <div key={i} />;
+          const key = date.format('YYYY-MM-DD');
+          const disabled = (minDate && key < minDate) || (maxDate && key > maxDate);
 
           const isStart     = start && date.isSame(start, 'day');
           const isEnd       = rangeEnd && date.isSame(rangeEnd, 'day');
@@ -37,18 +39,18 @@ function CalendarMonth({ year, month, start, end, hovered, onDay, onHover }) {
           const isEdge      = isStart || isEnd;
 
           return (
-            <div key={i}
-              onMouseEnter={() => onHover(date)}
+            <button type="button" key={i} disabled={disabled} aria-label={date.format('DD.MM.YYYY')}
+              onMouseEnter={() => !disabled && onHover(date)}
               onClick={() => onDay(date)}
               style={{
-                padding:'5px 0', textAlign:'center', cursor:'pointer', borderRadius: isEdge ? 6 : 0,
+                padding:'5px 0', textAlign:'center', cursor:disabled ? 'default' : 'pointer', border:0, opacity:disabled ? 0.4 : 1, borderRadius: isEdge ? 6 : 0,
                 fontSize: 12, fontWeight: isEdge ? 700 : 400,
                 background: isEdge ? 'var(--accent-oz)' : inRange ? 'rgba(0,91,255,0.12)' : 'transparent',
                 color: isEdge ? '#fff' : 'var(--text)',
                 transition: 'background .1s',
               }}>
               {d}
-            </div>
+            </button>
           );
         })}
       </div>
@@ -56,7 +58,7 @@ function CalendarMonth({ year, month, start, end, hovered, onDay, onHover }) {
   );
 }
 
-export default function DateRangePicker({ from, to, onChange }) {
+export default function DateRangePicker({ from, to, onChange, today, minDate }) {
   const [open, setOpen]       = useState(false);
   const [picking, setPicking] = useState(null); // null | 'start' started
   const [tempStart, setTempStart] = useState(null);
@@ -116,20 +118,29 @@ export default function DateRangePicker({ from, to, onChange }) {
   const fmtDisplay = d => d ? dayjs(d).format('DD.MM.YYYY') : '—';
 
   // Быстрые периоды
+  const anchor = today ? dayjs(today) : dayjs();
   const QUICK = [
-    { label:'Сегодня',    f:() => [dayjs(),                               dayjs()]                              },
-    { label:'Вчера',      f:() => [dayjs().subtract(1,'day'),              dayjs().subtract(1,'day')]            },
-    { label:'Эта неделя', featured:true, f:() => [dayjs().subtract((dayjs().day() + 6) % 7, 'day'), dayjs()] },
-    { label:'7 дней',     f:() => [dayjs().subtract(6,'day'),              dayjs()]                              },
-    { label:'30 дней',    f:() => [dayjs().subtract(29,'day'),             dayjs()]                              },
-    { label:'Этот месяц', f:() => [dayjs().startOf('month'),               dayjs()]                              },
-    { label:'Прошл. мес', f:() => [dayjs().subtract(1,'month').startOf('month'), dayjs().subtract(1,'month').endOf('month')] },
+    { label:'Сегодня',    start:anchor, end:anchor },
+    { label:'Вчера',      start:anchor.subtract(1,'day'), end:anchor.subtract(1,'day') },
+    { label:'Эта неделя', featured:true, start:anchor.subtract((anchor.day() + 6) % 7, 'day'), end:anchor },
+    { label:'7 дней',     start:anchor.subtract(6,'day'), end:anchor },
+    { label:'30 дней',    start:anchor.subtract(29,'day'), end:anchor },
+    { label:'Этот месяц', start:anchor.startOf('month'), end:anchor },
+    { label:'Прошл. мес', start:anchor.subtract(1,'month').startOf('month'), end:anchor.subtract(1,'month').endOf('month') },
   ];
 
   return (
     <div ref={ref} style={{ position:'relative' }}>
       {/* Trigger */}
-      <button onClick={() => setOpen(o => !o)} style={{
+      <button type="button" aria-expanded={open} onClick={() => {
+        if (!open) {
+          setViewYear(dayjs(from || undefined).year());
+          setViewMonth(dayjs(from || undefined).month());
+          setTempStart(null);
+          setHovered(null);
+        }
+        setOpen(!open);
+      }} style={{
         display:'flex', alignItems:'center', gap:8,
         padding:'7px 14px', border:'1px solid var(--border)', borderRadius:8,
         background: open ? 'var(--surface2)' : 'var(--surface)',
@@ -151,10 +162,10 @@ export default function DateRangePicker({ from, to, onChange }) {
         }}>
           {/* Быстрые периоды */}
           <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
-            {QUICK.map(q => (
+            {QUICK.filter(q=>!minDate || q.end.format('YYYY-MM-DD')>=minDate).map(q => (
               <button key={q.label} aria-label={q.label === 'Эта неделя' ? 'Эта неделя — с понедельника по сегодня' : q.label} onClick={() => {
-                const [s,e] = q.f();
-                onChange(s.format('YYYY-MM-DD'), e.format('YYYY-MM-DD'));
+                const startDate = q.start.format('YYYY-MM-DD');
+                onChange(minDate && minDate>startDate ? minDate : startDate, q.end.format('YYYY-MM-DD'));
                 setTempStart(null); setOpen(false);
               }} style={{
                 padding:'4px 10px', border:'1px solid var(--border)', borderRadius:6,
@@ -180,10 +191,10 @@ export default function DateRangePicker({ from, to, onChange }) {
                 <button onClick={nextMonth} style={{ border:'none', background:'transparent', cursor:'pointer', color:'var(--text2)', fontSize:16, padding:'2px 6px' }}>›</button>
               </div>
               <CalendarMonth year={viewYear} month={viewMonth} start={start} end={end} hovered={hovered}
-                onDay={handleDay} onHover={d => tempStart && setHovered(d)} />
+                onDay={handleDay} onHover={d => tempStart && setHovered(d)} minDate={minDate} maxDate={today} />
             </div>
             <CalendarMonth year={year2} month={month2} start={start} end={end} hovered={hovered}
-              onDay={handleDay} onHover={d => tempStart && setHovered(d)} />
+              onDay={handleDay} onHover={d => tempStart && setHovered(d)} minDate={minDate} maxDate={today} />
           </div>
         </div>
       )}

@@ -8,11 +8,11 @@ export const costs = ['extended','lateFee','cancelFee','other'];
 const OPEN = ['awaiting_packaging','awaiting_deliver','awaiting_approve','posting_created','not_accepted'];
 export const operationalLabels = {
   packaging:'Ожидают сборки', awaiting:'Ожидают отгрузки', urgent:'Менее 2 часов', overdue:'Просрочено, не отгружено',
-  ontime:'Сегодня вовремя', late:'Сегодня с опозданием', cancelled:'Сегодня отменил продавец',
+  ontime:'Сегодня вовремя', late:'Сегодня с опозданием', cancelled:'Сегодня отменено',
 };
 export const quickLabels = {
   all:'Все отправления', awaiting:'Ожидают отгрузки', urgent:'Под угрозой просрочки', overdue:'Просроченные',
-  cancelled:'Отменённые продавцом', penalties:'Со штрафами', extended:'С дополнительным сбором', clear:'Без нарушений',
+  cancelled:'Отменённые', penalties:'Со штрафами', extended:'С дополнительным сбором', clear:'Без нарушений',
 };
 export const statusLabels = {
   awaiting_packaging:'Ожидает сборки', awaiting_deliver:'Ожидает отгрузки', cancelled:'Отменено',
@@ -46,7 +46,7 @@ export function liveGroups(rows, now, today) {
     if (shippedToday && p.overdue === 0) groups.ontime.push(p);
     if (shippedToday && p.overdue > 0) groups.late.push(p);
     const cancelledAt = p.cancelAt || p.cancelObservedAt;
-    if (p.sellerCancel && (p.zone ? zonedDay(cancelledAt,p.zone) : dayOf(cancelledAt)) === localToday) groups.cancelled.push(p);
+    if (p.status === 'cancelled' && (p.zone ? zonedDay(cancelledAt,p.zone) : dayOf(cancelledAt)) === localToday) groups.cancelled.push(p);
   }
   return groups;
 }
@@ -65,15 +65,18 @@ export function summarize(rows, ops) {
   const valid = rows.filter(r=>r.status !== 'cancelled_from_split_pending');
   const unique = [...new Map(valid.map(r=>[r.id,r])).values()];
   const turnover = rows.some(r=>r.valueCents == null) ? null : rows.reduce((s,r)=>s+r.valueCents,0);
+  const ontime = unique.filter(r=>r.handedAt && r.overdue===0).length;
+  const shippedLate = unique.filter(r=>r.handedAt && r.overdue>0).length;
   const overdue = unique.filter(r=>r.overdue>0).length;
-  const cancelled = unique.filter(r=>r.sellerCancel).length;
-  const unknownLate = unique.filter(r=>r.overdue==null && r.status !== 'cancelled').length;
+  const cancelled = unique.filter(r=>r.status === 'cancelled').length;
+  const unknownLate = unique.filter(r=>r.handedAt && r.overdue==null).length;
   const unknownCancel = unique.filter(r=>r.status === 'cancelled' && (!r.cancelParty || r.cancelParty === 'unknown')).length;
   const money = amounts(ops);
-  return {...money, turnover, count:unique.length, overdue, cancelled,
-    problems:unique.filter(r=>r.overdue>0 || r.sellerCancel).length,
-    latePct:unique.length && !unknownLate ? overdue/unique.length : null,
-    cancelPct:unique.length && !unknownCancel ? cancelled/unique.length : null,
+  const orders = new Set(unique.map(r=>r.order || r.id)).size;
+  return {...money, turnover, count:unique.length, orders, overdue, ontime, shippedLate, cancelled,
+    problems:unique.filter(r=>r.overdue>0 || r.status === 'cancelled').length,
+    latePct:ontime+shippedLate>0 ? shippedLate/(ontime+shippedLate) : null,
+    cancelPct:unique.length ? cancelled/unique.length : null,
     lossPct:turnover>0 ? money.total/turnover : null,
     unknownLate, unknownCancel};
 }
@@ -129,7 +132,7 @@ export function report(data, filters, now) {
   // Число событий по дате нарушения хранится отдельно от доли по дате заказа.
   const events = new Map();
   for (const p of selected) {
-    for (const [key,date] of [['overdue',p.overdue>0?dayOf(p.deadline):''],['cancelled',p.sellerCancel?dayOf(p.cancelAt||p.cancelObservedAt):'']]) {
+    for (const [key,date] of [['overdue',p.overdue>0?dayOf(p.deadline):''],['cancelled',p.status==='cancelled'?dayOf(p.cancelAt||p.cancelObservedAt):'']]) {
       if (!date) continue;
       const value = events.get(date)||{overdue:0,cancelled:0};
       value[key]++;
@@ -147,7 +150,7 @@ export function report(data, filters, now) {
   filteredRegistry.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
   const liveAt = data?.states?.find(s=>s.stream==='live' && s.day==='current')?.at;
   const live = liveAt ? all.filter(p=>Date.parse(p.liveObservedAt||p.observedAt)>=Date.parse(liveAt)) : [];
-  return {all,selected,byId,registry:filteredRegistry,registryOps,cohort,ops,daily,events,
+  return {all,selected,byId,registry:filteredRegistry,registryOps,cohort,ops,daily,events,live,
     summary:summarize(cohort,ops),groups:liveGroups(live,now,data?.today)};
 }
 export const warehouse = p => p.warehouse || (p.warehouseId ? 'Склад '+p.warehouseId : 'Склад не указан');
