@@ -16,12 +16,12 @@ function licioFbsApi_(cab, path, body) {
     method:'post', contentType:'application/json', headers:sellerHeaders_(cab), payload:JSON.stringify(body)
   }, 'Контроль FBS: ' + path);
 }
-function licioFbsPostings_(cab, since, to) {
+function licioFbsPostings_(cab, since, to, filter) {
   const result = {};
   let cursor = '';
   for (let page = 0; page < 150; page++) {
     const data = licioFbsApi_(cab,'/v4/posting/fbs/list',{
-      filter:{since:since,to:to}, cursor:cursor, limit:100, with:{analytics_data:true,financial_data:true}
+      filter:Object.assign({since:since,to:to},filter || {}), cursor:cursor, limit:100, with:{analytics_data:true,financial_data:true}
     });
     const envelope = data.result || data;
     if (!Array.isArray(envelope.postings)) throw new Error('В ответе Ozon нет списка отправлений');
@@ -182,6 +182,21 @@ function licioFbsRange_(cab, day) {
   const to = new Date(Math.min(Date.now(),since.getTime()+86400000-1));
   return licioFbsNormalizeRows_(cab,licioFbsPostings_(cab,since.toISOString(),to.toISOString()),40);
 }
+function licioFbsCancelledDay_(cab, day) {
+  const start = new Date(day+'T00:00:00+03:00');
+  const now = new Date();
+  const end = new Date(Math.min(now.getTime(),start.getTime()+86400000-1));
+  const since = new Date(start.getTime()-89*86400000);
+  const rows = licioFbsPostings_(cab,since.toISOString(),end.toISOString(),{
+    status:'cancelled',last_changed_status_date:{from:start.toISOString(),to:end.toISOString()}
+  });
+  // Фильтр Ozon по времени смены статуса также возвращает активные и
+  // доставленные отправления, поэтому статус проверяем для каждой строки.
+  return rows.filter(p=>p.status==='cancelled').map(p=>{
+    const row = licioFbsNormalizePosting_(p);
+    return {id:row.id,at:start.toISOString(),party:row.cancelParty,reason:row.cancelReason,warehouse:row.warehouse};
+  });
+}
 function syncLicioFbsLive() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(750)) return;
@@ -189,6 +204,12 @@ function syncLicioFbsLive() {
     const cab = licioFbsCabinet_();
     const props = PropertiesService.getScriptProperties();
     const today = mskDate_(0);
+    const lastCancelSync = Number(props.getProperty('LICIO_FBS_CANCELLATIONS_AT') || 0);
+    if (Date.now()-lastCancelSync>=20*60000) {
+      const reports = [0,1,2].map(mskDate_).filter(day=>day>=LICIO_FBS_START_).map(day=>
+        licioFbsSafe_('cancellations',day,()=>licioFbsSend_('cancellations',day,licioFbsCancelledDay_(cab,day))));
+      if (reports.every(Boolean)) props.setProperty('LICIO_FBS_CANCELLATIONS_AT',String(Date.now()));
+    }
     const archive = props.getProperty('LICIO_FBS_POSTINGS_DAY') || LICIO_FBS_START_;
     const latest = licioFbsSafe_('live','current',function () {
       const since = new Date(mskDate_(45)+'T00:00:00+03:00');

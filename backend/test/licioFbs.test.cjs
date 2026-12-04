@@ -77,6 +77,24 @@ test('сборщик привязывает операцию к unit_number и �
   assert.equal(rows[0].cents,-14812);
 });
 
+test('выборка по смене статуса оставляет только отменённые отправления', () => {
+  const code = fs.readFileSync(path.resolve(__dirname,'../../google-apps-script/licio-fbs-control.gs'),'utf8');
+  const context = vm.createContext({});
+  vm.runInContext(code,context);
+  context.licioFbsPostings_ = (cab, since, to, filter) => {
+    assert.equal(filter.last_changed_status_date.from,'2026-12-03T21:00:00.000Z');
+    return [
+      {posting_number:'01',status:'awaiting_packaging'},
+      {posting_number:'02',status:'cancelled',cancellation:{cancellation_type:'seller'}},
+    ];
+  };
+  const rows = context.licioFbsCancelledDay_({},'2026-12-04');
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].id,'02');
+  assert.equal(rows[0].party,'seller');
+  assert.equal(rows[0].at,'2026-12-03T21:00:00.000Z');
+});
+
 test('один реестр считает отправление с двумя SKU один раз, срез сохраняет свою долю расходов', async () => {
   const { report, grouped } = await import('../../dashboard/src/lib/licioFbsReport.js');
   const p = {
