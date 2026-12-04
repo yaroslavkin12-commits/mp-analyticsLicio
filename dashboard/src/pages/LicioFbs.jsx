@@ -27,14 +27,14 @@ const activityMetrics = [
   ['orders','Заказы'], ['ontime','Вовремя'], ['shippedLate','С опозданием'], ['cancelled','Отменено'],
 ];
 const feeMetrics = [
-  ['extended','По тарифу'], ['lateFee','За просрочки'], ['cancelFee','За отмены'], ['other','Прочие нарушения'], ['total','Всего'],
+  ['extended','По тарифу'], ['lateFee','За просрочки'], ['cancelFee','За отмены'], ['other','Штрафы без разбивки'], ['total','Всего'],
 ];
 const tariffPercent = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
 // Сверено в настройках методов отгрузки Ozon Seller. Тарифы за прошлые периоды
 // и фактические списания из этих настроек не восстанавливаем.
 const verifiedTariffs = new Map([
   ['Licio - Основной Новосибирск',{hours:9,rate:0.75}],
-  ['Licio Казань',{hours:21,rate:3}],
+  ['Licio Казань',{hours:6,rate:0}],
   ['Licio БКНПАК Видное',{hours:20,rate:3}],
 ]);
 function tariffLabel(name, rates) {
@@ -44,6 +44,7 @@ function tariffLabel(name, rates) {
   }
   return verified ? verified.hours+' ч · '+tariffPercent.format(verified.rate)+'%' : noData;
 }
+const warehouseZone = p => p.zone || (/новосибирск/i.test(warehouse(p)) ? 'Asia/Novosibirsk' : 'Europe/Moscow');
 
 const financeKey = key => [...costs,'total','lossPct'].includes(key);
 const dateTime = (value, zone) => {
@@ -52,6 +53,13 @@ const dateTime = (value, zone) => {
   try { return new Intl.DateTimeFormat('ru-RU',opts).format(new Date(value)); }
   catch { return new Intl.DateTimeFormat('ru-RU',{...opts,timeZone:'Europe/Moscow'}).format(new Date(value)); }
 };
+function warehouseTime(value,p) {
+  if (!value) return noData;
+  const zone = warehouseZone(p);
+  const opts = {day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',timeZoneName:'shortOffset',timeZone:zone};
+  try { return new Intl.DateTimeFormat('ru-RU',opts).format(new Date(value)); }
+  catch { return dateTime(value); }
+}
 const duration = value => {
   if (value == null) return noData;
   if (!value) return '—';
@@ -105,9 +113,9 @@ const postingColumns = [
   ['Стоимость',(p,op,x)=>money(x?.valueCents ?? p.valueCents)],
   ['Статус',p=>statusLabels[p.status]||p.status],
   ['Подстатус',p=>p.substatus||'—'],
-  ['Срок отгрузки',p=>dateTime(p.deadline,p.zone)], ['Передано Ozon',p=>dateTime(p.handedAt,p.zone)],
+  ['Срок отгрузки',p=>warehouseTime(p.deadline,p)], ['Передано Ozon',p=>warehouseTime(p.handedAt,p)],
   ['До дедлайна',p=>p.active?duration(p.remaining==null?null:Math.max(0,p.remaining)):'—'], ['Просрочка',p=>duration(p.overdue)],
-  ['Время отмены',p=>p.cancelAt?dateTime(p.cancelAt,p.zone):p.cancelObservedAt?dateTime(p.cancelObservedAt,p.zone)+' · замечено':p.status==='cancelled'?noData:'—'],
+  ['Время отмены',p=>p.cancelAt?warehouseTime(p.cancelAt,p):p.status==='cancelled'?'Дата не подтверждена':'—'],
   ['Причина отмены',p=>p.cancelReason||(p.status==='cancelled'?noData:'—')],
   ['Ответственная сторона',p=>partyLabels[p.cancelParty]||(p.status==='cancelled'?noData:'—')],
   ...[...costs,'total'].map(key=>[categories[key]||'Расходы всего',(_,op)=>money(op?.[key])]),
@@ -210,6 +218,7 @@ export default function LicioFbs({active}) {
   const live = sources.get('live:current');
   const rating = sources.get('rating:current');
   const financeRun = sources.get('financeRun:current');
+  const cancellationsThrough = sources.get('cancellations:current')?.at;
   const requestPending = Boolean(sources.get('refresh:current'));
   const allWarehouses = useMemo(()=>report(data,{...period,warehouses:[],cats,offers,measure:'charge'},now),[data,period,cats,offers,now]);
   const r = useMemo(()=>warehouseName
@@ -296,14 +305,15 @@ export default function LicioFbs({active}) {
   const openWithoutDeadline = r.live.some(p=>selectedIds.has(p.id) && p.active && !p.deadline);
   const knownOrders = postingDays>0 || r.cohort.length>0;
   const cancelledInPeriod = r.selected.filter(p=>p.status==='cancelled' &&
-    dayOf(p.cancelAt||p.cancelObservedAt)>=period.from && dayOf(p.cancelAt||p.cancelObservedAt)<=period.to);
+    dayOf(p.cancelAt)>=period.from && dayOf(p.cancelAt)<=period.to);
+  const undatedCancels = r.registry.filter(p=>p.status==='cancelled' && !p.cancelAt);
   const dailyOpen = (day,key) => {
     if (financeKey(key)) {
       showDetail('Начисления · '+shortDay(day),[],r.ops.filter(o=>o.dateKey===day&&(key==='total'||o.kind===key)));
       return;
     }
     const items = (key==='cancelled' ? cancelledInPeriod : r.selected).filter(p=>
-      key==='cancelled' ? dayOf(p.cancelAt||p.cancelObservedAt)===day
+      key==='cancelled' ? dayOf(p.cancelAt)===day
         : dayOf(p.createdAt)===day && p.status!=='cancelled_from_split_pending' &&
           (key==='ontime' ? p.handedAt && p.overdue===0 : key==='shippedLate' ? p.handedAt && p.overdue>0 : true));
     showDetail('Отправления · '+shortDay(day),items,null);
@@ -373,9 +383,14 @@ export default function LicioFbs({active}) {
         {activityMetrics.map(([key,label])=><div className="fbs-tile" key={key}>
           <div>{label}</div><strong>{key==='cancelled' && cancelledInPeriod.length>0
             ? <button className="fbs-number" onClick={()=>showDetail('Отменённые отправления',cancelledInPeriod,null)}>{count(cancelledInPeriod.length)}</button>
-            : knownOrders ? count(key==='cancelled' ? 0 : summary[key]) : noData}</strong>
+            : key==='cancelled' ? (period.to < dayOf(cancellationsThrough) ? '0' : '—')
+            : knownOrders ? count(summary[key]) : noData}</strong>
+          {key==='cancelled' && cancelledInPeriod.length>0 && <small className="fbs-muted">Продавец · {count(cancelledInPeriod.filter(p=>p.sellerCancel).length)}</small>}
         </div>)}
       </div>
+      {undatedCancels.length>0 && <button className="fbs-number fbs-muted" onClick={()=>showDetail('Отмены без подтверждённой даты',undatedCancels,null)}>
+        Отмены без подтверждённой даты · {count(undatedCancels.length)}
+      </button>}
       <div className="fbs-filters">
         <span className="fbs-urgent">Риск просрочки сейчас</span>
         {live?.at && atRisk.length>0
@@ -399,7 +414,7 @@ export default function LicioFbs({active}) {
       <div className="fbs-section-title"><h2>По дням</h2>
         <span className="fbs-muted">Данные за {postingDays}/{fdays.length} дн. по отправлениям · {financeDays}/{fdays.length} дн. по начислениям</span>
       </div>
-      <p className="fbs-muted">Заказы и сроки отгрузки по дате заказа. Отмены по дате отмены или первого обнаружения. Сроки и отмены в отправлениях. Сборы по дате начисления. Даты по Москве.</p>
+      <p className="fbs-muted">Заказы и сроки отгрузки по дате заказа. Отмены по подтверждённой дате отмены. Списания по дате начисления. Дни по Москве, время отгрузки в реестре по часовому поясу склада.</p>
       <div className="fbs-scroll"><table className="a-t no-sh fbs-detail-table"><thead><tr>
         <th>Дата</th>{activityMetrics.map(([key,label])=><th key={key}>{label}</th>)}
         {feeMetrics.map(([key,label])=><th key={key}>{label}, ₽</th>)}
@@ -410,7 +425,7 @@ export default function LicioFbs({active}) {
         return <tr key={d.day}><th scope="row"><button className="fbs-number" onClick={()=>dailyOpen(d.day,'count')}>{shortDay(d.day)}</button></th>
           {activityMetrics.map(([key])=>{
             const value = key==='cancelled' ? cancelled : d[key];
-            return <td key={key}>{ordersAvailable || value>0
+            return <td key={key}>{(key==='cancelled' ? d.day < dayOf(cancellationsThrough) : ordersAvailable) || value>0
               ? <button className="fbs-number" onClick={()=>dailyOpen(d.day,key)}>{count(value)}</button> : '—'}</td>;
           })}
           {feeMetrics.map(([key])=><td key={key}>{moneyAvailable || d[key]!==0
@@ -422,21 +437,25 @@ export default function LicioFbs({active}) {
     <section className="fbs-card">
       <div className="fbs-section-title"><h2>Сравнение складов</h2></div>
       <p className="fbs-muted">Условия методов сверены 04.12.2026. Ставки по отправлениям обновляются, когда их передаёт Ozon.
-        Доля просрочек среди отправлений с известным сроком и фактом отгрузки. Доля отмен среди отправлений, оформленных за период.</p>
+        Доля просрочек среди отправлений с известным сроком и фактом отгрузки. Доля отмен среди отправлений, оформленных за период.
+        Отдельные штрафы показываем после начисления. Общие списания за нарушения Ozon показывает без разбивки.</p>
       <div className="fbs-scroll"><table className="a-t no-sh fbs-detail-table">
-        <thead><tr>{['Склад','Тариф вовремя','Заказы','Просрочки','Отмены','По тарифу','За просрочки','За отмены'].map(label=><th key={label}>{label}</th>)}</tr></thead>
+        <thead><tr>{['Склад','Тариф вовремя','Заказы','Просрочки','Отмены',...feeMetrics.map(([,label])=>label)].map(label=><th key={label}>{label}</th>)}</tr></thead>
         <tbody>{warehouseRows.map(row=><tr key={row.name}>
           <th scope="row"><button className="fbs-number" onClick={()=>setWarehouseName(row.name)}>{row.name}</button></th>
           <td>{tariffLabel(row.name,tariffRates.get(row.name))}</td><td>{count(row.orders)}</td>
           <td>{count(row.shippedLate)} · {percent(row.latePct)}</td><td>{count(row.cancelled)} · {percent(row.cancelPct)}</td>
-          {feeMetrics.slice(0,3).map(([key])=><td key={key}>{financeReady || row.ops.length ? money(row[key]) : '—'}</td>)}
+          {feeMetrics.map(([key])=><td key={key}>
+            {row[key]!==0 ? <button className="fbs-number" onClick={()=>showDetail(row.name+' · начисления',[],row.ops.filter(o=>key==='total'||o.kind===key))}>{money(row[key])}</button>
+              : financeReady && !(['cancelFee','lateFee'].includes(key) && row.other) ? money(0) : '—'}
+          </td>)}
         </tr>)}</tbody>
       </table></div>
       {!warehouseRows.length && <p className="fbs-muted">За выбранный период данных для сравнения пока нет.</p>}
     </section>
 
-    <details className="fbs-card fbs-extra">
-      <summary>Детализация расходов</summary>
+    <section className="fbs-card">
+      <h2>Детализация расходов</h2>
       <div className="fbs-section-title">
         <Segment label="Группировка" value={group} onChange={key=>{setGroup(key);setOpen({});}} options={names}/></div>
       <div className="fbs-scroll"><table className="a-t no-sh fbs-detail-table"><thead><tr>
@@ -448,15 +467,14 @@ export default function LicioFbs({active}) {
         {metrics.map(([k,,format])=><td key={k}>{summaryMetric(k,summary[k],format)}</td>)}
       </tr></tbody></table></div>
       <p className="fbs-muted">Расчётные доли начислений распределены по стоимости товаров. Отправление с несколькими артикулами учитывается в каждой подходящей строке, в итоге — один раз.</p>
-    </details>
+    </section>
 
-    <details className="fbs-card fbs-extra">
-      <summary>Реестр отправлений</summary>
-      <div className="fbs-section-title"><button className="a-btn" disabled={!rows.length} onClick={exportRows}>Скачать Excel</button></div>
+    <section className="fbs-card">
+      <div className="fbs-section-title"><h2>Реестр отправлений</h2><button className="a-btn" disabled={!rows.length} onClick={exportRows}>Скачать Excel</button></div>
       <div className="fbs-filters"><Segment label="Быстрый фильтр реестра" value={quick} onChange={setQuick} options={quickLabels}/>
         <input className="fbs-input" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Номер заказа, отправления или артикул" aria-label="Поиск по отправлениям"/></div>
       <Registry rows={rows} operations={r.registryOps} complete={postingsReady} financeVisible={financeReady}/>
-    </details>
+    </section>
 
     <dialog className="fbs-dialog" ref={dialog} onClose={()=>setDrill(null)}>
       {drill&&<><div className="fbs-section-title"><h2>{drill.title}</h2><form method="dialog"><button className="a-btn">Закрыть</button></form></div>

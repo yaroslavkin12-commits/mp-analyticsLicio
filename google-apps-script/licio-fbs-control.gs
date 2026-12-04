@@ -41,8 +41,10 @@ function licioFbsNormalizePosting_(p,zones) {
   const a = p.analytics_data || {};
   const d = p.delivery_method || {};
   const c = p.cancellation || {};
-  const party = String(c.cancellation_initiator || '').toLowerCase();
-  const parties = {seller:'seller',client:'buyer',customer:'buyer',buyer:'buyer',ozon:'ozon'};
+  const parties = {seller:'seller','продавец':'seller',client:'buyer',customer:'buyer',buyer:'buyer','клиент':'buyer','покупатель':'buyer',ozon:'ozon','озон':'ozon'};
+  const party = [c.cancellation_type,c.cancellation_initiator].map(function(value) {
+    return parties[String(value || '').trim().toLowerCase()];
+  }).find(Boolean);
   const warehouseId = String(d.warehouse_id || a.warehouse_id || '');
   const deadline = p.shipment_date_without_delay || null;
   const step = deadline && Array.isArray(p.tariffication_steps) && p.tariffication_steps.find(function (item) {
@@ -57,7 +59,7 @@ function licioFbsNormalizePosting_(p,zones) {
     onTimeTariffRate:Number.isFinite(rate) && rate >= 0 && (rate === 0 || step.tariff_type === 'extra_charge') ? rate : null,
     handedAt:p.fact_delivery_date || null,
     cancelReason:String(c.cancel_reason || ''),
-    cancelParty:p.status === 'cancelled' ? parties[party] || 'unknown' : '',
+    cancelParty:p.status === 'cancelled' ? party || 'unknown' : '',
     warehouse:d.warehouse || a.warehouse || a.warehouse_name || '',
     warehouseId:warehouseId, zone:(zones || {})[warehouseId] || '',
     delivery:d.name || '', deliveryId:String(d.id || ''),
@@ -193,7 +195,7 @@ function syncLicioFbsLive() {
       const recentFrom = new Date(mskDate_(3)+'T00:00:00+03:00').getTime();
       const raw = licioFbsPostings_(cab,since.toISOString(),new Date().toISOString());
       const relevant = raw.filter(function(p) {
-        return /^(awaiting_packaging|awaiting_deliver|awaiting_approve|not_accepted)$/.test(p.status) ||
+        return /^(awaiting_packaging|awaiting_deliver|awaiting_approve|not_accepted|cancelled)$/.test(p.status) ||
           Date.parse(p.created_at||p.in_process_at)>=recentFrom || Date.parse(p.delivering_date)>=recentFrom;
       });
       const rows = licioFbsNormalizeRows_(cab,relevant,28);

@@ -5,7 +5,7 @@ const { isAdmin, isOwner } = require('../lib/accessPolicy');
 const { autoPath, OV_SQL, overrideArgs } = require('../lib/categories');
 const fbs = require('../lib/licioFbs');
 const router = express.Router();
-const syncedFields = ['live','postings','finance','rating','financeRun'];
+const syncedFields = ['live','postings','finance','rating','financeRun','cancellations'];
 const maxRows = 35000;
 
 let schema;
@@ -23,6 +23,11 @@ function ensure() {
       charge_day date NOT NULL, id text NOT NULL, posting_id text, info jsonb NOT NULL, PRIMARY KEY (charge_day,id)
     );
     CREATE INDEX IF NOT EXISTS licio_fbs_charges_posting ON licio_fbs_charges(posting_id);
+    CREATE TABLE IF NOT EXISTS licio_fbs_cancellations (
+      posting_id text PRIMARY KEY, cancelled_at timestamptz NOT NULL, party text NOT NULL, reason text NOT NULL,
+      warehouse text NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS licio_fbs_cancellations_date ON licio_fbs_cancellations(cancelled_at);
     CREATE TABLE IF NOT EXISTS licio_fbs_sync (
       stream text NOT NULL, day text NOT NULL, at timestamptz, error text, data jsonb,
       PRIMARY KEY(stream,day)
@@ -74,6 +79,12 @@ function charge(row, date) {
   return {id, originalId, name, cents, date, kind:fbs.classify(name), postingId:text(row.postingId,100),
     sku:text(row.sku,64), typeId:text(row.typeId,64), scheme:text(row.scheme,24).toUpperCase()};
 }
+function cancellation(row) {
+  const id = text(row.id,100), at = stamp(row.at);
+  if (!id || !at || fbs.moscowDay(at)<fbs.START || Date.parse(at)>Date.now()) throw Error('Неверная дата или номер отмены');
+  const party = ['seller','buyer','ozon'].includes(row.party) ? row.party : 'unknown';
+  return {id,at,party,reason:text(row.reason,400),warehouse:text(row.warehouse)};
+}
 async function ingest(client, { stream, day, at, rows, error, index, indexFrom, indexTo }) {
   // Один подписанный снимок за конкретный день. При повторной отправке
   // или опоздавшем запросе выигрывает более свежий снимок.
@@ -89,6 +100,12 @@ async function ingest(client, { stream, day, at, rows, error, index, indexFrom, 
     await client.query('DELETE FROM licio_fbs_charges WHERE charge_day=$1',[day]);
     await client.query(`INSERT INTO licio_fbs_charges(charge_day,id,posting_id,info)
       SELECT $1, rec->>'id', nullif(rec->>'postingId',''), rec FROM jsonb_array_elements($2::jsonb) rec`,[day,JSON.stringify(rows)]);
+  }
+  if (stream === 'cancellations') {
+    await client.query(`INSERT INTO licio_fbs_cancellations(posting_id,cancelled_at,party,reason,warehouse)
+      SELECT n->>'id',(n->>'at')::timestamptz,n->>'party',n->>'reason',n->>'warehouse' FROM jsonb_array_elements($1::jsonb) n
+      ON CONFLICT(posting_id) DO UPDATE SET cancelled_at=excluded.cancelled_at,party=excluded.party,
+        reason=excluded.reason,warehouse=excluded.warehouse`,[JSON.stringify(rows)]);
   }
   if (stream === 'postings' || stream === 'live') {
     const params = [at,JSON.stringify(rows)];
@@ -110,6 +127,8 @@ async function ingest(client, { stream, day, at, rows, error, index, indexFrom, 
         'deadline',coalesce(excluded.info->>'deadline',licio_fbs_postings.info->>'deadline'),
         'handedAt',coalesce(excluded.info->>'handedAt',licio_fbs_postings.info->>'handedAt'),
         'cancelAt',coalesce(excluded.info->>'cancelAt',licio_fbs_postings.info->>'cancelAt'),
+        'cancelParty',coalesce(nullif(nullif(excluded.info->>'cancelParty','unknown'),''),licio_fbs_postings.info->>'cancelParty'),
+        'cancelReason',coalesce(nullif(excluded.info->>'cancelReason',''),licio_fbs_postings.info->>'cancelReason'),
         'lateObservedAt',coalesce(licio_fbs_postings.info->>'lateObservedAt',excluded.info->>'lateObservedAt'),
         'liveObservedAt',coalesce(excluded.info->>'liveObservedAt',licio_fbs_postings.info->>'liveObservedAt'),
         'cancelObservedAt',coalesce(licio_fbs_postings.info->>'cancelObservedAt',CASE
@@ -133,7 +152,7 @@ router.post('/ingest', async (req,res,next) => {
   }
   let items;
   try {
-    items = (error ? [] : rows).map(r => stream === 'finance' ? charge(r,day) : posting(r));
+    items = (error ? [] : rows).map(r => stream === 'finance' ? charge(r,day) : stream === 'cancellations' ? cancellation(r) : posting(r));
     if (new Set(items.map(x => x.id)).size !== items.length) throw Error('Повтор идентификатора в снимке');
   } catch (e) { return safeError(res,400,e.message); }
   try {
@@ -189,14 +208,17 @@ router.get('/data', async (req,res,next) => {
   }
   try {
     await ensure();
-    const [postings, operations, states, overrides] = await Promise.all([
-      query(`SELECT info,observed_at FROM licio_fbs_postings p WHERE
+    const [postings, operations, states, overrides, unmatched] = await Promise.all([
+      query(`SELECT p.info,p.observed_at,x.cancelled_at,x.party,x.reason,x.warehouse
+        FROM licio_fbs_postings p LEFT JOIN licio_fbs_cancellations x ON x.posting_id=p.id WHERE
         created_at >= ($1::date - 60)::timestamp AT TIME ZONE 'Europe/Moscow' AND created_at < ($2::date + 1)::timestamp AT TIME ZONE 'Europe/Moscow'
         OR info->>'status' IN ('awaiting_packaging','awaiting_deliver','awaiting_approve','not_accepted')
         OR (info->>'handedAt')::timestamptz >= $3
         OR coalesce(info->>'cancelAt',info->>'cancelObservedAt')::timestamptz >= $3
         OR ((info->>'deadline')::timestamptz AT TIME ZONE 'Europe/Moscow')::date BETWEEN $1 AND $2
         OR (coalesce(info->>'cancelAt',info->>'cancelObservedAt')::timestamptz AT TIME ZONE 'Europe/Moscow')::date BETWEEN $1 AND $2
+        OR x.cancelled_at >= ($1::date - 1)::timestamp AT TIME ZONE 'Europe/Moscow'
+           AND x.cancelled_at < ($2::date + 2)::timestamp AT TIME ZONE 'Europe/Moscow'
         OR EXISTS(SELECT 1 FROM licio_fbs_charges a WHERE a.posting_id=p.id AND a.charge_day BETWEEN $1 AND $2)`,
       [from,to,today+'T00:00:00+03:00']),
       query(`SELECT c.info FROM licio_fbs_charges c
@@ -206,12 +228,19 @@ router.get('/data', async (req,res,next) => {
       query(`SELECT stream,day,at,error,CASE WHEN stream='connector' THEN NULL ELSE data END AS data
         FROM licio_fbs_sync WHERE day='current' OR day BETWEEN $1 AND $2`,[from,to]),
       query(OV_SQL,overrideArgs('licio')).catch(e => { if (e.code==='42P01') return []; throw e; }),
+      query(`SELECT x.posting_id,x.cancelled_at,x.party,x.reason,x.warehouse
+        FROM licio_fbs_cancellations x LEFT JOIN licio_fbs_postings p ON p.id=x.posting_id
+        WHERE p.id IS NULL AND (x.cancelled_at AT TIME ZONE 'Europe/Moscow')::date BETWEEN $1 AND $2`,[from,to]),
     ]);
     const paths = new Map(overrides.map(r=>[r.offer_id,r.path]));
-    const allPostings = postings.map(({info,observed_at}) => ({
+    const allPostings = postings.map(({info,observed_at,cancelled_at,party,reason,warehouse}) => ({
       ...info, observedAt:observed_at,
+      ...(cancelled_at ? {status:'cancelled',cancelAt:cancelled_at,cancelParty:party==='unknown'?info.cancelParty:party,
+        cancelReason:reason||info.cancelReason,warehouse:info.warehouse||warehouse} : {}),
       products:info.products.map(p=>({...p,category:paths.get(p.offer)||autoPath('licio',p.name,p.offer).join(' / ')})),
     }));
+    for (const row of unmatched) allPostings.push({id:row.posting_id,status:'cancelled',cancelAt:row.cancelled_at,
+      cancelParty:row.party,cancelReason:row.reason,warehouse:row.warehouse,createdAt:'',order:'',products:[],eventOnly:true});
     const byId = new Map(allPostings.map(p=>[p.id,p]));
     const charges = operations.map(r=>r.info).filter(op=>op.kind && (op.scheme === 'FBS' || (!op.scheme && (byId.has(op.postingId) || op.typeId==='139' && op.kind==='extended'))))
       .map(op=>{

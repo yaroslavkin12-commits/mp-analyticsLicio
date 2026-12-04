@@ -35,7 +35,7 @@ test('сборщик оставляет только подтверждённы�
   vm.runInContext(code,context);
   const object = context.licioFbsNormalizePosting_({
     posting_number:'10-1', shipment_date:'2026-11-30T12:00:00Z', fact_delivery_date:'2026-11-30T13:00:00Z',
-    status:'cancelled', cancellation:{cancellation_initiator:'client'}, customer:{name:'Покупатель'},
+    status:'cancelled', cancellation:{cancellation_initiator:'Клиент'}, customer:{name:'Покупатель'},
     products:[{sku:22,quantity:3,price:200}],
   });
   assert.equal(object.deadline,null);
@@ -52,6 +52,9 @@ test('сборщик оставляет только подтверждённы�
   assert.equal(context.licioFbsNormalizePosting_({
     posting_number:'10-2', shipment_date_without_delay:deadline, tariffication_steps:steps,
   }).onTimeTariffRate,0.75);
+  assert.equal(context.licioFbsNormalizePosting_({
+    posting_number:'10-3',status:'cancelled',cancellation:{cancellation_type:'seller'},
+  }).cancelParty,'seller');
 });
 
 test('сборщик привязывает операцию к unit_number и передаёт исходный код и сумму', () => {
@@ -92,7 +95,9 @@ test('один реестр считает отправление с двумя 
   assert.equal(state.summary.cancelled,1);
   assert.equal(state.summary.shippedLate,1);
   assert.equal(state.summary.ontime,0);
-  assert.equal(state.events.get('2026-12-02').cancelled,1);
+  assert.equal(state.events.get('2026-12-02')?.cancelled,undefined);
+  const dated = report({...data,postings:[{...p,cancelAt:'2026-12-02T14:50:00Z'}]},filters,Date.parse('2026-12-03T11:00:00Z'));
+  assert.equal(dated.events.get('2026-12-02').cancelled,1);
   assert.equal(state.summary.total,901);
   assert.equal(state.daily[0].total,0);
   assert.equal(state.daily[1].total,1001);

@@ -3,7 +3,7 @@ const dayMs = 864e5;
 export const dayOf = value => value ? new Date(new Date(value).getTime() + 3*3600000).toISOString().slice(0,10) : '';
 export const shiftDay = (day,n) => new Date(Date.parse(day)+n*dayMs).toISOString().slice(0,10);
 export const dateRange = (from,to) => Array.from({length:Math.max(0,Math.round((Date.parse(to)-Date.parse(from))/dayMs)+1)}, (_,i)=>shiftDay(from,i));
-export const categories = {extended:'Доп. сбор',lateFee:'Штраф за просрочку',cancelFee:'Штраф за отмену',other:'Прочие нарушения',discount:'Скидки за отгрузку',unclassified:'Требует сверки'};
+export const categories = {extended:'Доп. сбор',lateFee:'Штраф за просрочку',cancelFee:'Штраф за отмену',other:'Штрафы без разбивки',discount:'Скидки за отгрузку',unclassified:'Требует сверки'};
 export const costs = ['extended','lateFee','cancelFee','other'];
 const OPEN = ['awaiting_packaging','awaiting_deliver','awaiting_approve','posting_created','not_accepted'];
 export const operationalLabels = {
@@ -45,7 +45,7 @@ export function liveGroups(rows, now, today) {
     if (p.active && p.overdue > 0) groups.overdue.push(p);
     if (shippedToday && p.overdue === 0) groups.ontime.push(p);
     if (shippedToday && p.overdue > 0) groups.late.push(p);
-    const cancelledAt = p.cancelAt || p.cancelObservedAt;
+    const cancelledAt = p.cancelAt;
     if (p.status === 'cancelled' && (p.zone ? zonedDay(cancelledAt,p.zone) : dayOf(cancelledAt)) === localToday) groups.cancelled.push(p);
   }
   return groups;
@@ -93,6 +93,7 @@ export function report(data, filters, now) {
   const orderRows = selected.filter(p=>within(dayOf(p.createdAt)));
   const salesLines = [];
   for (const p of selected) {
+    if (p.eventOnly) continue;
     if (!p.products.length && !cats.length && !offers.length) salesLines.push({...p,index:null,product:null});
     p.products.forEach((product,index)=>{
       if (productMatch(product)) salesLines.push({...p,product,index,valueCents:product.valueCents});
@@ -132,7 +133,7 @@ export function report(data, filters, now) {
   // Число событий по дате нарушения хранится отдельно от доли по дате заказа.
   const events = new Map();
   for (const p of selected) {
-    for (const [key,date] of [['overdue',p.overdue>0?dayOf(p.deadline):''],['cancelled',p.status==='cancelled'?dayOf(p.cancelAt||p.cancelObservedAt):'']]) {
+    for (const [key,date] of [['overdue',p.overdue>0?dayOf(p.deadline):''],['cancelled',p.status==='cancelled'?dayOf(p.cancelAt):'']]) {
       if (!date) continue;
       const value = events.get(date)||{overdue:0,cancelled:0};
       value[key]++;
@@ -141,6 +142,9 @@ export function report(data, filters, now) {
   }
   const cohort = salesLines.filter(p=>within(dayOf(p.createdAt)));
   const registry = new Map(orderRows.map(p=>[p.id,p]));
+  for (const p of selected) {
+    if (p.status==='cancelled' && within(dayOf(p.cancelAt))) registry.set(p.id,p);
+  }
   for (const op of ops) if (byId.has(op.postingId)) registry.set(op.postingId,byId.get(op.postingId));
   const filteredRegistry = [...registry.values()].map(p=>{
     if (!cats.length && !offers.length) return p;
