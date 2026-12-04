@@ -38,7 +38,7 @@ const verifiedTariffs = new Map([
   ['Licio БКНПАК Видное',{hours:20,rate:3}],
 ]);
 function tariffLabel(name, rates) {
-  const verified = verifiedTariffs.get(name);
+  const verified = verifiedTariffs.get(name.trim().replace(/\s+/g,' '));
   if (rates?.size && (!verified || rates.size!==1 || !rates.has(verified.rate))) {
     return [...rates].sort((a,b)=>a-b).map(n=>tariffPercent.format(n)+'%').join(' / ');
   }
