@@ -21,7 +21,7 @@ const ACC = [
   { id: '4.1', parent: '4', name: 'ДО PSA' },
   { id: '4.2', parent: '4', name: 'Брызговики PSA' },
   { id: '4.3', parent: '4', name: 'Рамки' },
-  { id: '4.4', parent: '4', name: 'Брызговики модельные (CHN)' },
+  { id: '4.4', parent: '4', name: 'Брызговики Китай' },
   { id: '5', name: 'Прочая унив.шв.цех' },
   { id: '5.1', parent: '5', name: 'Подлокотники чехлы' },
   { id: '5.2', parent: '5', name: 'Утеплители радиатора' },
@@ -35,9 +35,8 @@ const LICIO = ['Футболки', 'Лонгсливы', 'Худи', 'Свитш
 const COLOR = { 1: 'var(--s-c4)', 2: 'var(--s-c2)', 3: 'var(--s-c1)', 4: 'var(--s-c6)', 5: 'var(--s-c5)', 6: 'var(--s-c3)', 7: 'var(--a-ink3)', 0: 'var(--a-ink3)' };
 
 // Категория вкладки «Аналитика продаж» → учётная категория.
-function accOf(cat, name) {
+function accOf(cat) {
   const p = String(cat || '').split(' / ');
-  const n = String(name || '');
   if (p[0] === 'Утеплители') return p[1] === 'Утеплитель радиатора' ? '5.2' : '1';
   if (p[0] === 'Дефлекторы') {
     if (p[1] === 'Капот') return '2';
@@ -48,7 +47,7 @@ function accOf(cat, name) {
   if (p[0] === 'Чехлы') return p[1] === 'Чехлы на подлокотник' ? '5.1' : '6';
   if (p[0] === 'Аксессуары') {
     if (p[1] === 'Рамки') return '4.3';
-    if (p[1] === 'Брызговики') return /psa/i.test(n) ? '4.2' : '4.4';
+    if (p[1] === 'Брызговики') return { PSA: '4.2', Китай: '4.4' }[p[2]] || '4';
     if (p[1] === 'Крепёж') return '7';
     return '4';
   }
@@ -101,7 +100,7 @@ export default function AdSpendCats({ data, cabinet, tip }) {
     for (const it of items.values()) {
       it.tCpc = it.cpc.reduce((s, v) => s + v, 0); it.tCpo = it.cpo.reduce((s, v) => s + v, 0); it.total = it.tCpc + it.tCpo;
       if (!(it.total > 0)) continue;
-      const id = !it.o ? '0' : isDefly ? accOf(it.cat, it.name) : (String(it.cat || '').split(' / ')[0] || '0');
+      const id = !it.o ? '0' : isDefly ? accOf(it.cat) : (String(it.cat || '').split(' / ')[0] || '0');
       const r = rowOf(id, isDefly ? null : (id === '0' ? 'Без категории / без привязки к товару' : id));
       r.items.push(it);
       // В подкатегорию и в её родителя (родитель — итог «в т.ч.»).

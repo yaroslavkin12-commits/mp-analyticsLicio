@@ -149,9 +149,10 @@ export default function AvgCheck({ cabinet }) {
       for (const [ai,day,value,qty] of pnl.buyoutPrices) {
         const row = S.buyoutPrice[di.get(pnl.dates[day])];
         if (!row || !offers.has(pnl.articles[ai]?.o)) continue;
-        row.qty += qty;
-        if (Number.isFinite(value)) row.value += value;
-        else row.missing += Math.abs(qty);
+        if (Number.isFinite(value)) {
+          row.value += value;
+          row.qty += qty;
+        } else row.missing += Math.abs(qty);
       }
     }
     // Без артикула — по дням пропорционально выручке дня; в день без выручки — по доле за период.
@@ -168,7 +169,7 @@ export default function AvgCheck({ cabinet }) {
     if(pnl?._operational && idx.some(i=>!pnl.available?.mn||dates[i]<pnl.available.mn||dates[i]>pnl.available.mx)){sRub=NaN;sQty=NaN;}
     if(sales?._wb && !sales.availability?.orders && !per.some(Boolean)){oRub=NaN;oQty=NaN;}
     const pRub = sRub + oz;
-    const check = S.buyoutPrice ? buyoutCheckOf(idx.map(i => S.buyoutPrice[i])) : null;
+    const check = S.buyoutPrice ? buyoutCheckOf(idx.map(i => S.buyoutPrice[i]), { allowPartial: true }) : null;
     return { oRub, oQty, sRub, sQty, pRub, buyoutPriceMissing:check?.missing, orders: oQty > 0 ? oRub / oQty : null, sales: check ? check.check : sQty > 0 ? sRub / sQty : null, payout: sQty > 0 ? pRub / sQty : null, share: sRub > 0 ? pRub / sRub * 100 : null };
   };
 
@@ -195,7 +196,7 @@ export default function AvgCheck({ cabinet }) {
   // Последние 7 полных дней против 7 до них.
   const last7 = all.filter(i => dates[i] < today).slice(-7), prev7 = all.filter(i => dates[i] < today).slice(-14, -7);
   const T = metricsOf(S, all), L = metricsOf(S, last7), P7 = metricsOf(S, prev7);
-  const ch = k => (L[k] && P7[k] ? (L[k] - P7[k]) / P7[k] * 100 : null);
+  const ch = k => (L[k] && P7[k] && (k !== 'sales' || (!L.buyoutPriceMissing && !P7.buyoutPriceMissing)) ? (L[k] - P7[k]) / P7[k] * 100 : null);
 
   const aggOf = useCallback(items => {
     const s = sumOf(items), t = metricsOf(s, all), l = metricsOf(s, last7), p = metricsOf(s, prev7);
@@ -250,7 +251,7 @@ export default function AvgCheck({ cabinet }) {
 
       <div className={`a-kpis s-kpis ${loading ? 'a-loading' : ''}`}>
         <Kpi label="Средний чек заказа" value={T.orders ? `${fmtInt(T.orders)} ₽` : '—'} sub={<span><Delta value={ch('orders')} /> последние 7 дн к 7 до них</span>} />
-        <Kpi label="Средний чек выкупа" value={T.sales ? `${fmtInt(T.sales)} ₽` : '—'} sub={<span><Delta value={ch('sales')} /> · {pnl?._operational ? 'цена продавца WB' : pnl?.financeSource === 'wb' ? 'цена реализации WB' : T.buyoutPriceMissing ? 'предельная цена ещё не загружена' : 'предельная цена Ozon на момент заказа'}</span>} />
+        <Kpi label="Средний чек выкупа" value={T.sales ? `${fmtInt(T.sales)} ₽` : '—'} sub={<span><Delta value={ch('sales')} /> · {pnl?._operational ? 'цена продавца WB' : pnl?.financeSource === 'wb' ? 'цена реализации WB' : T.buyoutPriceMissing ? (T.sales == null ? 'предельная цена ещё не загружена' : 'по доступным предельным ценам') : 'предельная цена Ozon на момент заказа'}</span>} />
         <Kpi label="Поступление на счёт за 1 выкуп" value={T.payout ? `${fmtInt(T.payout)} ₽` : '—'} sub={<span><Delta value={ch('payout')} /> · {pnl?._operational ? 'финансы пока не подключены' : pnl?.financeSource === 'wb' ? 'за вычетом удержаний WB' : 'за вычетом удержаний Ozon'}</span>} />
         <Kpi label="Доходит до счёта" value={pct1(T.share)} sub={`${fmtInt(T.pRub)} ₽ из ${fmtInt(T.sRub)} ₽ выручки`} />
       </div>

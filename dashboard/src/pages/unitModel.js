@@ -3,8 +3,7 @@
 // прибыли от заказов. Одна и та же для «Юнит-экономики», «Рекламы», «Аналитики
 // продаж», ABC, «План / факт», «Цен и маржи» и калькулятора:
 //   выкуп — за 90 дней без последней недели; логистика — прямая на отправку и
-//   обратная на возврат (с учётом невыкупов); комиссия — FBO из карточки / FBS
-//   по факту в доле отгрузок; эквайринг и прочее — % от продаж; налог — от цены
+//   обратная на возврат (с учётом невыкупов); комиссия — по схеме отгрузки; эквайринг и прочее — % от продаж; налог — от цены
 //   клиента (СПП с сайта; нет — по отчёту «Начисления»).
 const SEP = ' / ';
 export const C = { sale: 1, saleQty: 2, comm: 3, logi: 4, acq: 5, storage: 6, promo: 7, other: 8, ord: 9, del: 10, canc: 11, pctFbo: 12, acqItem: 13, price: 14, cost: 15, pctFbs: 16, ordFbs: 17, ads: 18, commFbs: 19, saleFbs: 20, commFbo: 21, saleFbo: 22, dSum: 23, dTrips: 24, rSum: 25, rTrips: 26, spp: 27 };
@@ -33,10 +32,13 @@ export function unitCoefs(coefs, arts, shareOf) {
       // FBS берётся по заказам дня (ниже), без них — по 30 дням.
       const factComm = pick(L, g => g[C.sale] > 0 && g[C.saleQty] >= 3 && g[C.comm] < 0, g => -g[C.comm] / g[C.sale]);
       const pFbo = own && own[C.pctFbo] ? own[C.pctFbo] / 100 : null, pFbs = own && own[C.pctFbs] ? own[C.pctFbs] / 100 : null;
-      // FBS: ставка зависит от скорости отгрузки (44 / 45 / 47%) — берём
-      // фактическую среднюю FBS из финансов (товар → категория → кабинет).
+      // После смены расчётов Ozon историческая комиссия и выручка могут
+      // относиться к разным базам. Для прогноза приоритет у тарифа карточки.
       const factFbs = pick(L, g => g[C.saleFbs] > 0 && g[C.commFbs] < 0, g => -g[C.commFbs] / g[C.saleFbs]);
-      const commFbo = pFbo ?? pFbs ?? factComm ?? 0.2, commFbs = factFbs ?? pFbs ?? pFbo ?? factComm ?? 0.2;
+      const commFbo = pFbo ?? pFbs ?? factComm ?? 0.2;
+      const commFbs = coefs.preferCardCommission
+        ? pFbs ?? pFbo ?? factFbs ?? factComm ?? 0.2
+        : factFbs ?? pFbs ?? pFbo ?? factComm ?? 0.2;
       const fbs30 = pick(L, g => g[C.ord] >= 5, g => g[C.ordFbs] / g[C.ord]) ?? 0;
       const commCard = pFbo !== null || pFbs !== null;
       // Логистика: прямая на одну отправку и обратная на один возврат (факт списаний).

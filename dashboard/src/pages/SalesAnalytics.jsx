@@ -795,7 +795,7 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
     const pay = finPer?.pnl._operational ? null : useBuyoutPayout ? buyoutFact?.payout ?? null : sRub + oz;
     const payQty = useBuyoutPayout ? buyoutFact?.qty : sQty;
     const prices = buyoutCheckDays(finPer?.pnl, new Set(arts.map(a => a.o)));
-    const check = prices ? buyoutCheckOf(prices) : { check:sQty > 0 ? sRub / sQty : null, missing:0 };
+    const check = prices ? buyoutCheckOf(prices, { allowPartial: true }) : { check:sQty > 0 ? sRub / sQty : null, missing:0 };
     const profit = finPer && pay != null ? pay - cost - taxBase * tax / 100 : null;
     return {
       marginForecast: fAny && fRev > 0 ? fp / fRev * 100 : null,
@@ -1197,7 +1197,7 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
         <div className="a-kpi" title={fin?.pnl?.buyoutPrices ? BUYOUT_CHECK_HINT : "Выкупы, ₽ / выкупы, шт"}>
           <span className="lbl">Ср. чек выкупа, ₽</span>
           <span className="val n">{finK?.has ? fmtInt(finK.checkSale) : (isWbCabinet(cabinet) ? '—' : '…')}</span>
-          <span className="sub"><Delta value={finKP?.has && finK?.has ? dP(finK.checkSale, finKP.checkSale) : null} /> {finK?.checkMissing ? 'Предельная цена ещё не загружена' : fin?.pnl?.buyoutPrices ? 'По предельной цене' : 'По выкупленным товарам'}</span>
+          <span className="sub"><Delta value={finKP?.has && finK?.has && !finK.checkMissing && !finKP.checkMissing ? dP(finK.checkSale, finKP.checkSale) : null} /> {finK?.checkMissing ? (finK.checkSale == null ? 'Предельная цена ещё не загружена' : 'По доступным предельным ценам') : fin?.pnl?.buyoutPrices ? 'По предельной цене' : 'По выкупленным товарам'}</span>
         </div>
         <div className="a-kpi" title="Прогноз по заказам периода: ожидаемая выручка (заказы × % выкупа) минус комиссия, логистика, эквайринг, хранение и реклама, делённая на ожидаемое число выкупов. Сравнима с фактическим поступлением с выкупа справа.">
           <span className="lbl">Ср. поступление с выкупа (прогноз), ₽</span>

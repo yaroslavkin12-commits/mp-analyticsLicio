@@ -135,7 +135,7 @@ async function loadCoefsUncached(params = {}) {
     const totalSale = coefs.reduce((s, c) => s + (c[1] > 0 ? c[1] : 0), 0);
     return {
       articles: m.articles, coefs, noSku: Object.fromEntries(Object.entries(noSku).map(([k, v]) => [k, r2(v)])), totalSale: r2(totalSale),
-      names: names.map(r => [r.name, bucketOf(r.name), r2(num(r.a))]), since, order: ORDER[cabinet] || [], fbsDays,
+      names: names.map(r => [r.name, bucketOf(r.name), r2(num(r.a))]), since, preferCardCommission: cabinet !== 'licio', order: ORDER[cabinet] || [], fbsDays,
     };
 }
 // Вкладки и независимая история используют одни текущие коэффициенты.

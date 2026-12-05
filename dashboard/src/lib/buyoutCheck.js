@@ -6,14 +6,15 @@ export function buyoutCheckDays(pnl, offers) {
   for (const [ai,di,value,qty] of pnl.buyoutPrices) {
     if (!offers.has(pnl.articles[ai]?.o)) continue;
     const day = rows[di];
-    if (Number.isFinite(value)) day.value += value;
-    else day.missing += Math.abs(qty);
-    day.qty += qty;
+    if (Number.isFinite(value)) {
+      day.value += value;
+      day.qty += qty;
+    } else day.missing += Math.abs(qty);
   }
   return rows;
 }
 
-export function buyoutCheckOf(rows) {
+export function buyoutCheckOf(rows, { allowPartial = false } = {}) {
   let value = 0, qty = 0, missing = 0;
   for (const row of rows) {
     if (!row) continue;
@@ -21,5 +22,5 @@ export function buyoutCheckOf(rows) {
     qty += row.qty;
     missing += row.missing;
   }
-  return { check:!missing && qty > 0 ? value / qty : null, missing };
+  return { check:(allowPartial || !missing) && qty > 0 ? value / qty : null, missing };
 }
