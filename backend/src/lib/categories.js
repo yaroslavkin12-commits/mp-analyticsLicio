@@ -127,9 +127,8 @@ function autoPath(cabinet, name, offerId) {
   if (require('../config/cabinets').familyOf(cabinet) === 'defly') {
     const path = deflyTablePath(name, offerId);
     if (path[0] !== 'Аксессуары' || path[1] !== 'Брызговики') return path;
-    // Латинская B и кириллическая В — разные префиксы.
     const prefix = String(offerId || '').trim().charAt(0).toUpperCase();
-    const group = prefix === 'B' ? 'Китай' : prefix === 'В' ? 'PSA' : 'Без подкатегории';
+    const group = prefix === 'B' ? 'Китай' : prefix === 'D' ? 'PSA' : 'Без подкатегории';
     return [...path, group];
   }
   if (cabinet === 'licio') return licioPath(name);
