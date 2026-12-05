@@ -160,7 +160,7 @@ function projection(path, data, ctx) {
   if(path==='/sales/summary')return { ...pick(data,['from','to','pFrom','pTo']),shops:data.shops.filter(s=>ctx.contexts[s.id])};
   if (path === '/plan/monthly') {
     if (!data._categoryFiltered) throw Error('Нужен ограниченный факт');
-    return pick(data, ['shops','categories','dates','to','goals']);
+    return pick(data, ['shops','categories','dates','to','goals','goalsByPath','bundles']);
   }
   if(path==='/plan/ozon')return require('./scopedReports').planState(data,ctx.contexts);
   if(path==='/plan/ozon/execution'){if(!data._categoryFiltered)throw Error('Нужен ограниченный факт');return pick(data,['snapshot','revision','from','to','requestedTo','shops','asOf','future','provisional','elapsedDays','evaluatedAtMoscow']);} // Факт рассчитывается только из разрешённых артикулов в ozonPlanData.

@@ -294,32 +294,50 @@ async function planFacts(shops, dates, path, contexts) {
   const [from, to] = [dates[0], dates.at(-1)];
   const [{ buyoutPnlTotals }] = await financeModels;
   const categories = new Set();
-  const views = await Promise.all(shops.map(async shop => {
+  const read = async shop => {
     const source = await ignoreUnavailable(cachedCabinet(shop, from, to, 'plan'));
     const base = { id: shop.id, label: shop.label, platform: shop.platform };
-    if (!source) return { ...base, daily: dates.map(date => ({ date, orders: null, buyouts: null, payout: null })) };
+    if (!source) return { ...base, daily: dates.map(date => ({ date, orders: null, buyouts: null, payout: null })), byPath: {} };
     const ctx = contexts?.[shop.id];
     const visible = visibleArticles(source, ctx);
     for (const a of visible) for (const p of groupNames(a.category).filter(Boolean)) categories.add(p);
-    const matches = new Set(visible.filter(a => !path || a.category === path || a.category.startsWith(path + SEP)).map(a => a.o));
-    const orders = summarize(source, dates, matches);
+    const matches = new Map(visible.filter(a => !path || a.category === path || a.category.startsWith(path + SEP)).map(a => [a.o, a.category]));
     const pnl = ctx && source.pnl ? require('./categoryAccess').projection('/finance/pnl', source.pnl, ctx) : source.pnl;
     const ranges = financeRanges(pnl);
-    let financeDays = new Map();
-    if (ranges.length && matches.size) {
-      const match = a => matches.has(String(a.o));
-      const whole = !path && pnl.articles.every(match);
-      const opts = { tax: 0, withDays: true };
-      const totals = buyoutPnlTotals(pnl, whole ? opts : { ...opts, groupOf: a => match(a) ? 'selected' : 'other' });
-      financeDays = new Map(((whole ? totals.total : totals.byGroup.selected)?.days || []).map(d => [d.date, d]));
+    const opts = { tax: 0, withDays: true };
+    const build = (offers, finance) => {
+      const orders = summarize({ ...source, pnl: null }, dates, offers);
+      const financeDays = new Map((finance?.days || []).map(d => [d.date, d]));
+      return dates.map((date, i) => {
+        const f = financeDays.get(date), covered = known(ranges, date);
+        return { date, orders: orders[i][0], buyouts: covered ? (f ? f.qty : 0) : null, payout: covered ? (f ? f.payout : 0) : null };
+      });
+    };
+    const whole = pnl?.articles.every(a => matches.has(a.o));
+    const report = ranges.length && matches.size ? buyoutPnlTotals(pnl,
+      whole ? opts : { ...opts, groupOf: a => matches.has(a.o) ? 'selected' : 'other' }) : null;
+    const daily = build(new Set(matches.keys()), whole ? report?.total : report?.byGroup.selected);
+    const byPath = Object.create(null);
+    const depth = path ? path.split(SEP).length : 0;
+    for (const level of [depth + 1, depth + 2]) {
+      const branch = o => {
+        const parts = matches.get(o)?.split(SEP);
+        return parts?.length >= level ? parts.slice(0,level).join(SEP) : '';
+      };
+      const groups = new Map();
+      for (const offer of matches.keys()) {
+        const name = branch(offer);
+        if (!name) continue;
+        if (!groups.has(name)) groups.set(name, new Set());
+        groups.get(name).add(offer);
+      }
+      const totals = ranges.length && groups.size ? buyoutPnlTotals(pnl, { ...opts, groupOf: a => branch(a.o) }) : null;
+      for (const [name, offers] of groups) byPath[name] = build(offers, totals?.byGroup[name]);
     }
-    const daily = dates.map((date, i) => {
-      const covered = known(ranges, date);
-      const f = financeDays.get(date);
-      return { date, orders: orders[i][0], buyouts: covered ? (f ? f.qty : 0) : null, payout: covered ? (f ? f.payout : 0) : null };
-    });
-    return { ...base, daily };
-  }));
+    return { ...base, daily, byPath };
+  };
+  const views = [];
+  for (let i = 0; i < shops.length; i += 2) views.push(...await Promise.all(shops.slice(i,i+2).map(read)));
   return { shops: views, categories: [...categories].sort((a,b) => a.localeCompare(b,'ru')) };
 }
 module.exports = { load, planFacts };

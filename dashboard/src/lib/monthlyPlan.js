@@ -7,14 +7,14 @@ function sumKnown(values) {
   return values.length && values.every(Number.isFinite) ? values.reduce((total, value) => total + value, 0) : null;
 }
 
-export function planDays(dates, shops, goal) {
+export function planDays(dates, shops, goal, volume = 'orders') {
   const sources = shops.map(shop => new Map(shop.daily.map(day => [day.date, day])));
   return dates.map((date, index) => {
     const values = sources.map(source => source.get(date));
     const orders = sumKnown(values.map(day => day?.orders));
     const buyouts = sumKnown(values.map(day => day?.buyouts));
     const payout = sumKnown(values.map(day => day?.payout));
-    return { date, orders, buyouts, payout, mean: buyouts > 0 && payout !== null ? payout / buyouts : null, orderGoal: dailyOrderGoal(goal?.orders, index, dates.length), payoutGoal: goal?.payout ?? null };
+    return { date, orders: volume === 'buyouts' ? buyouts : orders, buyouts, payout, mean: buyouts > 0 && payout !== null ? payout / buyouts : null, orderGoal: dailyOrderGoal(goal?.orders, index, dates.length), payoutGoal: goal?.payout ?? null };
   });
 }
 
