@@ -7,6 +7,7 @@ import { SHOPS } from '../lib/cabinets';
 import { planTotal as total } from '../lib/planEvaluation';
 import PlanExecution from './PlanExecution';
 import PlanDashboard from './PlanDashboard';
+import MonthlyPlan from './MonthlyPlan';
 import './ads2.css';
 import './plan.css';
 
@@ -36,7 +37,15 @@ function AllocationTable({row:r}) {
   const markets=r.markets||[...new Set(r.shops.map(s=>s.platform||'ozon'))].map(id=>{const shops=r.shops.filter(s=>(s.platform||'ozon')===id),qty=shops.reduce((n,s)=>n+s.qty,0),amount=shops.reduce((n,s)=>n+s.amount,0);return {id,label:id==='wb'?'Wildberries':'Ozon',shops,qty,amount,share:r.qty?qty/r.qty:0,mean:qty?amount/qty:null};});
   return <div className="op-scroll"><table className="op-table"><thead><tr><th>Площадка / кабинет</th><th>Доля</th><th>План, шт.</th><th>База, ₽/выкуп</th><th>Цель, ₽/выкуп</th><th>Всего к поступлению</th></tr></thead><tbody>{markets.map(m=><React.Fragment key={m.id}><tr className="op-parent"><td>{m.label}</td><td>{pct(m.share*100)}</td><td>{fmt(m.qty)}</td><td/><td>{rub(m.mean)}</td><td>{rub(m.amount)}</td></tr>{m.shops.map(s=><tr key={s.id}><td style={{paddingLeft:28}}>{s.label}{(s.manualWeight||s.manualMean)&&<small>Ручная настройка</small>}</td><td>{pct(r.qty?s.qty/r.qty*100:0)}</td><td>{fmt(s.qty)}</td><td>{rub(s.baseMean)}</td><td>{rub(s.mean)}</td><td>{rub(s.amount)}</td></tr>)}</React.Fragment>)}<tr className="op-parent"><td>Общий итог</td><td>{r.qty?'100%':'—'}</td><td>{fmt(r.qty)}</td><td/><td>{rub(r.mean)}</td><td>{rub(r.amount)}</td></tr></tbody></table></div>;
 }
-export default function PlanFact({ active = true, cabinet }) {
+export default function PlanFact(props) {
+  const [history, setHistory] = useState(false);
+  if (props.cabinet === 'licio') return <LegacyPlan {...props} />;
+  return history
+    ? <LegacyPlan {...props} onMonthly={() => setHistory(false)} />
+    : <MonthlyPlan key={props.cabinet} {...props} onHistory={() => setHistory(true)} />;
+}
+
+function LegacyPlan({ active = true, cabinet, onMonthly }) {
   const readOnly=useReadOnly(),access=useAccess()?.accessScope;
   const scope = cabinet === 'licio' ? 'licio' : 'marketplaces';
   const groupLabel = scope==='licio' ? 'Licio' : 'Ozon + Wildberries';
@@ -150,7 +159,7 @@ export default function PlanFact({ active = true, cabinet }) {
     } catch (e) { setActionError(errorText(e)); }
     finally { setSaving(false); }
   };
-  if (!state || state.month !== month) return <div className="mpui op-page"><h1>План / факт · Ozon и Wildberries</h1><div className={loadError ? 'op-alert bad' : 'a-empty'}>{loadError || 'Загружаем общий план…'}</div>{loadError && <button className="a-btn" onClick={() => window.location.reload()}>Обновить страницу</button>}</div>;
+  if (!state || state.month !== month) return <div className="mpui op-page"><h1>План / факт · Ozon и Wildberries</h1>{onMonthly && <button className="a-btn" onClick={onMonthly}>К месячному плану</button>}<div className={loadError ? 'op-alert bad' : 'a-empty'}>{loadError || 'Загружаем общий план…'}</div>{loadError && <button className="a-btn" onClick={() => window.location.reload()}>Обновить страницу</button>}</div>;
   const rows = viewed?.rows || [];
   const displayRows = [];
   for (const top of tops) {
@@ -159,7 +168,7 @@ export default function PlanFact({ active = true, cabinet }) {
     for (const p of paths.filter(p => p === top || p.startsWith(top + SEP))) displayRows.push({ path: p, parent: false });
   }
   return <div className="mpui op-page">
-    <div className="page-sticky op-sticky"><div className="op-heading"><div><h1>План / факт <span>{scope==='licio'?'Licio':'Ozon + WB'}</span></h1></div><label className="op-month">Месяц<input type="month" value={month} onChange={e => { if (e.target.value) setMonth(e.target.value); }} /></label><div className="op-market-filter" role="group" aria-label="Маркетплейс">{[{id:'',label:'Все'},...([...new Set(SH.map(s=>s.platform))].map(p=>({id:'market:'+p,label:p==='wb'?'Wildberries':'Ozon'})))].map(m=><button key={m.id} className={(!shop&& !m.id)||shop===m.id?'active':''} aria-pressed={shop===m.id} onClick={()=>setShop(m.id)}>{m.label}</button>)}</div><div className="op-controls"><label>Магазины<select value={shop} onChange={e => setShop(e.target.value)}><option value="">{groupLabel}</option>{[...new Set(SH.map(s=>s.platform))].map(p=><optgroup key={p} label={p==='wb'?'Wildberries':'Ozon'}><option value={'market:'+p}>{p==='wb'?'Весь Wildberries':'Весь Ozon'}</option>{SH.filter(s=>s.platform===p).map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</optgroup>)}</select></label><label>Версия<select value={version || state.activeId || ''} onChange={e => setVersion(e.target.value)}>{!state.versions.length && <option value="">План не задан</option>}{state.versions.map((v, i) => <option key={v.id} value={v.id}>{i + 1} · {stamp(v.createdAt)}{v.id === state.activeId ? ' · действующая' : ''}</option>)}</select></label></div>{!readOnly&&<button className="a-btn primary" onClick={()=>setMode('plan')}>Настроить план</button>}</div><CategoryNav tops={[...new Set(rows.map(r=>r.path.split(SEP)[0]))]} value={path} onChange={setPath} childrenOf={p=>[...new Set(rows.filter(r=>r.path.startsWith(p+SEP)).map(r=>r.path.split(SEP)[p.split(SEP).length]).filter(Boolean))]} /></div>
+    <div className="page-sticky op-sticky"><div className="op-heading"><div><h1>{onMonthly ? 'Прежние планы' : 'План / факт'} <span>{scope==='licio'?'Licio':'Ozon + WB'}</span></h1></div><label className="op-month">Месяц<input type="month" value={month} onChange={e => { if (e.target.value) setMonth(e.target.value); }} /></label><div className="op-market-filter" role="group" aria-label="Маркетплейс">{[{id:'',label:'Все'},...([...new Set(SH.map(s=>s.platform))].map(p=>({id:'market:'+p,label:p==='wb'?'Wildberries':'Ozon'})))].map(m=><button key={m.id} className={(!shop&& !m.id)||shop===m.id?'active':''} aria-pressed={shop===m.id} onClick={()=>setShop(m.id)}>{m.label}</button>)}</div><div className="op-controls"><label>Магазины<select value={shop} onChange={e => setShop(e.target.value)}><option value="">{groupLabel}</option>{[...new Set(SH.map(s=>s.platform))].map(p=><optgroup key={p} label={p==='wb'?'Wildberries':'Ozon'}><option value={'market:'+p}>{p==='wb'?'Весь Wildberries':'Весь Ozon'}</option>{SH.filter(s=>s.platform===p).map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</optgroup>)}</select></label><label>Версия<select value={version || state.activeId || ''} onChange={e => setVersion(e.target.value)}>{!state.versions.length && <option value="">План не задан</option>}{state.versions.map((v, i) => <option key={v.id} value={v.id}>{i + 1} · {stamp(v.createdAt)}{v.id === state.activeId ? ' · действующая' : ''}</option>)}</select></label></div>{onMonthly && <button className="a-btn" onClick={onMonthly}>К месячному плану</button>}{!readOnly&&<button className="a-btn primary" onClick={()=>setMode('plan')}>Настроить план</button>}</div><CategoryNav tops={[...new Set(rows.map(r=>r.path.split(SEP)[0]))]} value={path} onChange={setPath} childrenOf={p=>[...new Set(rows.filter(r=>r.path.startsWith(p+SEP)).map(r=>r.path.split(SEP)[p.split(SEP).length]).filter(Boolean))]} /></div>
     {notice && <div className="op-alert" role="status">{notice}<button className="op-close" aria-label="Скрыть сообщение" onClick={() => setNotice('')}>×</button></div>}
     {actionError && <div className="op-alert bad" role="alert">{actionError}</div>}
     {!readOnly&&mode === 'plan' ? <PlanEditor onClose={()=>setMode('actual')}>

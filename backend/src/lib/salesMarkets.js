@@ -30,7 +30,9 @@ const bounds = row => rangesOf(row);
 const expense = (row, wb) => [row[7], row[8], wb ? row[14] : 0].every(Number.isFinite)
   ? row[7] + row[8] + (wb ? row[14] : 0) : null;
 
-async function readCabinet(shop, dateFrom, dateTo, full) {
+async function readCabinet(shop, dateFrom, dateTo, mode) {
+  const full = mode === true;
+  const withExpenses = full || mode === 'plan';
   const params = { cabinet: shop.id, dateFrom, dateTo };
   const costsRead = () => query("SELECT article,cost_price FROM product_costs WHERE cabinet='defly' OR cabinet IS NULL ORDER BY updated_at DESC");
   if (shop.platform === 'wb') {
@@ -40,7 +42,7 @@ async function readCabinet(shop, dateFrom, dateTo, full) {
       bridge.read({kinds:full ? ['catalog','orders','sales','prices','funnel'] : ['catalog','orders','sales'],projection:'metrics'}),
       V.preferences(shop.id),
       ignoreUnavailable(bridge.readFinance({dateFrom,dateTo})),
-      full ? bridge.read({kinds:['ads','campaigns'],from:dateFrom,to:dateTo}) : [],
+      withExpenses ? bridge.read({kinds:['ads','campaigns'],from:dateFrom,to:dateTo}) : [],
       full ? costsRead() : [],
       full ? ignoreUnavailable(bridge.readFinance({latest:true})) : null,
       full ? bridge.read({kinds:['stocks']}) : [],
@@ -53,6 +55,7 @@ async function readCabinet(shop, dateFrom, dateTo, full) {
     if (finance || full) {
       try {
         pnl = model.pnl(costs);
+        if (mode === 'plan') pnl = require('./wbActivityPnl').activityPnl(pnl);
       } catch (error) { console.warn('[Аналитика площадок] Финансы', shop.id, error.message); }
     }
     const coefs = latest ? V.build([...ds, latest], prefs, params).coefs(costs) : null;
@@ -62,7 +65,7 @@ async function readCabinet(shop, dateFrom, dateTo, full) {
   const finance = require('../routes/finance');
   const [sales,pnl,coverage,adsCoverage,coefs,buyerShare] = await Promise.all([
     require('../routes/sales').loadSales(params, undefined, {ordersOnly:!full,skipAdvertising:!full}),
-    ignoreUnavailable(finance.loadPnl(params,{buyoutsOnly:!full})),
+    ignoreUnavailable(finance.loadPnl(params,{buyoutsOnly:!withExpenses})),
     query(`SELECT MIN(date)::text AS "from", MAX(date)::text AS "to"
       FROM product_analytics_daily WHERE cabinet=$1 AND platform='ozon'`, [shop.id]),
     full ? query(`SELECT MIN(date)::text AS "from", MAX(date)::text AS "to"
@@ -285,4 +288,38 @@ async function load(params, contexts) {
   }));
   return {dates,options,categories,matched:selected.some(set => set.size > 0),_categoryFiltered:!!contexts,shops:views};
 }
-module.exports = { load };
+// Поступление на счёт рассчитывается так же, как в аналитике продаж.
+async function planFacts(shops, dates, path, contexts) {
+  if (!dates.length) return { shops: [], categories: [] };
+  const [from, to] = [dates[0], dates.at(-1)];
+  const [{ buyoutPnlTotals }] = await financeModels;
+  const categories = new Set();
+  const views = await Promise.all(shops.map(async shop => {
+    const source = await ignoreUnavailable(cachedCabinet(shop, from, to, 'plan'));
+    const base = { id: shop.id, label: shop.label, platform: shop.platform };
+    if (!source) return { ...base, daily: dates.map(date => ({ date, orders: null, buyouts: null, payout: null })) };
+    const ctx = contexts?.[shop.id];
+    const visible = visibleArticles(source, ctx);
+    for (const a of visible) for (const p of groupNames(a.category).filter(Boolean)) categories.add(p);
+    const matches = new Set(visible.filter(a => !path || a.category === path || a.category.startsWith(path + SEP)).map(a => a.o));
+    const orders = summarize(source, dates, matches);
+    const pnl = ctx && source.pnl ? require('./categoryAccess').projection('/finance/pnl', source.pnl, ctx) : source.pnl;
+    const ranges = financeRanges(pnl);
+    let financeDays = new Map();
+    if (ranges.length && matches.size) {
+      const match = a => matches.has(String(a.o));
+      const whole = !path && pnl.articles.every(match);
+      const opts = { tax: 0, withDays: true };
+      const totals = buyoutPnlTotals(pnl, whole ? opts : { ...opts, groupOf: a => match(a) ? 'selected' : 'other' });
+      financeDays = new Map(((whole ? totals.total : totals.byGroup.selected)?.days || []).map(d => [d.date, d]));
+    }
+    const daily = dates.map((date, i) => {
+      const covered = known(ranges, date);
+      const f = financeDays.get(date);
+      return { date, orders: orders[i][0], buyouts: covered ? (f ? f.qty : 0) : null, payout: covered ? (f ? f.payout : 0) : null };
+    });
+    return { ...base, daily };
+  }));
+  return { shops: views, categories: [...categories].sort((a,b) => a.localeCompare(b,'ru')) };
+}
+module.exports = { load, planFacts };

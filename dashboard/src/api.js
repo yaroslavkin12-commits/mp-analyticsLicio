@@ -281,3 +281,6 @@ export const getUserPassword = id => api.get(`/auth/users/${id}/password`);
 export const getShopsHistory = (cabinet, params) => api.get('/sales/history', {params:{cabinet,...params},timeout:180000});
 
 export const replaceProductionOrder = (cabinet, replacement) => api.post('/production/orders/replace', { cabinet, ...replacement });
+
+export const getMonthlyPlan = (params, signal) => api.get('/plan/monthly', { params, signal, timeout: 120000 });
+export const saveMonthlyPlan = data => api.post('/plan/monthly', data);
