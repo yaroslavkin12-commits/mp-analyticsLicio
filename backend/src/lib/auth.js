@@ -162,11 +162,15 @@ async function logout(req, res) {
 // приём данных со своей подписью (Google-скрипт, мост WB).
 const OPEN = [/^\/health$/, /^\/login$/, /^\/api\/auth\/(login|logout)$/, /^\/api\/queries\/ingest$/, /^\/api\/licio-fbs\/ingest$/, /^\/api\/wb\/import$/, /^\/api\/ops\/status$/, /^\/api\/auth\/feature-status$/];
 
+async function checkReadiness() {
+  await ensure();
+  await refreshRequirement();
+}
+
 function middleware() {
   return async (req, res, next) => {
     try {
-      await ensure();
-      await refreshRequirement();
+      await checkReadiness();
       if (!enabled()) return next();
       if (OPEN.some(re => re.test(req.path))) return next();
       // Явно переданный ключ проверяем даже при наличии браузерной сессии.
@@ -187,4 +191,4 @@ function middleware() {
 }
 
 
-module.exports = { ensure, enabled, middleware, login, logout, hashPassword, checkPassword, sha, dropCaches, isAdmin, isOwner, requireAuthentication, refreshRequirement, startRequirementWatch, sessionHash: req => { const t = cookieOf(req); return t ? sha(t) : null; } };
+module.exports = { ensure, enabled, checkReadiness, middleware, login, logout, hashPassword, checkPassword, sha, dropCaches, isAdmin, isOwner, requireAuthentication, refreshRequirement, startRequirementWatch, sessionHash: req => { const t = cookieOf(req); return t ? sha(t) : null; } };

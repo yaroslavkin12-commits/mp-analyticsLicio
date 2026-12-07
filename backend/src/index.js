@@ -15,6 +15,12 @@ app.use(require('compression')());
 app.use(express.json({ limit: '10mb', verify: (req, res, buffer) => { const p = req.originalUrl.split('?')[0]; if (p === '/api/wb/import' || p === '/api/queries/ingest' || p === '/api/licio-fbs/ingest') req.wbRawBody = buffer; } }));
 // Вход по логину и паролю (включается AUTH_ENABLED=1) и служебные страницы.
 const auth = require('./lib/auth');
+const health = require('./lib/serviceHealth')({
+  checkDatabase: () => query('SELECT 1'),
+  checkAuth: auth.checkReadiness,
+});
+app.get('/health', health.route);
+app.use(health.requireStarted);
 app.get('/login', (req, res) => { res.setHeader('Cache-Control', 'no-store'); res.type('html').send(require('./loginPage')()); });
 app.use(auth.middleware());
 app.use(require('./lib/categoryAccess').middleware());
@@ -23,7 +29,6 @@ app.get('/api/ops/status', (req, res) => res.json(require('./lib/opsStatus')()))
 
 app.use((req, res, next) => { if (require('./config/cabinets').isWb(req.query.cabinet || req.body?.cabinet) && /^\/api\/(finance|sales|ads|promo|discounts|stocks|queries|orders)(\/|$)/.test(req.path)) return res.status(409).json({ success: false, error: 'Этот раздел Ozon не используется для WB.' }); next(); });
 
-app.get('/health', (req, res) => res.json({ status: 'ok', time: new Date().toISOString() }));
 // Короткий кэш тяжёлых отчётов (вкладки «Реклама» и «Аналитика продаж»):
 // повторное открытие раздела отдаётся сразу. Любое изменение (POST/PUT/
 // DELETE) в этих разделах кэш сбрасывает; данные с маркетплейса и так
@@ -185,15 +190,13 @@ async function start() {
   await require('./lib/adcarsAdsQuarantine').quarantineAdcarsAds();
   await require('./lib/auth').ensure().catch(e => console.warn('[Auth] ensure', e.message));
   await require('./lib/skuAlias').ensure().catch(e => console.warn('[SKU] ensure', e.message));
-  app.listen(PORT, () => {
-    console.log(`🚀 Сервер: http://localhost:${PORT}`);
-    auth.startRequirementWatch();
-    startScheduler();
-    startKeepAlive();
-    query(`INSERT INTO collection_log (platform,collector_type,status,records_collected,error_message,finished_at)
+  health.markStarted();
+  auth.startRequirementWatch();
+  startScheduler();
+  startKeepAlive();
+  query(`INSERT INTO collection_log (platform,collector_type,status,records_collected,error_message,finished_at)
            VALUES ('system','process_start','success',0,$1,NOW())`,
           [`mem ${Math.round(process.memoryUsage().rss / 1048576)}MB`]).catch(() => {});
-  });
 }
 
 // Render (бесплатный тариф) усыпляет сервис через ~15 минут без входящих
@@ -216,4 +219,15 @@ function startKeepAlive() {
 process.on('unhandledRejection', e => console.error('unhandledRejection:', e?.message || e));
 process.on('uncaughtException', e => console.error('uncaughtException:', e?.message || e));
 
-start().catch(e => { console.error('Ошибка:', e.message); process.exit(1); });
+function startWithRetry() {
+  start().catch(e => {
+    health.markStartupFailed(e);
+    console.error('Ошибка запуска:', e.message);
+    setTimeout(startWithRetry, 15000);
+  });
+}
+
+app.listen(PORT, () => {
+  console.log(`🚀 Сервер: http://localhost:${PORT}`);
+  startWithRetry();
+});
