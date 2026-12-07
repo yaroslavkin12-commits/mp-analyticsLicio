@@ -4,7 +4,7 @@ const dayjs = require('dayjs');
 const { query } = require('../db');
 const { listCabinets } = require('../config/cabinets');
 const { cutoff, validMonth } = require('../lib/ozonPlanData');
-const { planFacts } = require('../lib/salesMarkets');
+const { planFacts, planHistory } = require('../lib/salesMarkets');
 
 const router = express.Router();
 const MARKETS = ['all', 'ozon', 'wb'];
@@ -44,11 +44,15 @@ router.get('/', wrap(async req => {
   const visible = shops.filter(s => !ctx || ctx[s.id]);
   if (!visible.length) throw fail('Нет доступа к этому кабинету', 403);
   const detailed = req.query.layout === 'table';
-  const cabinetOptions = cabinetList().filter(s => !ctx || ctx[s.id]).map(({id,label,platform}) => ({id,label,platform}));
+  const eligible = cabinetList().filter(s => !ctx || ctx[s.id]);
+  const cabinetOptions = eligible.map(({id,label,platform}) => ({id,label,platform}));
   const bundles = [...new Map(cabinetOptions.map(s => [bundleOf(s), { id: bundleOf(s), label: s.label.replace(/ WB$/, '') }])).values()];
-  const prefixes = [...new Set([bundle, ...(detailed ? visible.map(bundleOf) : [])])].map(id => prefixOf(id, month));
+  if (detailed && req.query.projection === 'allocation') {
+    return { history:await planHistory(eligible,month,category,ctx), _categoryFiltered:!!ctx };
+  }
+  const prefixes = [...new Set([bundle, ...(detailed ? ['all',...eligible.map(bundleOf)] : [])])].map(id => prefixOf(id, month));
   const canSeeGoal = (id, path, market) => {
-    const targets = shops.filter(s => (id === 'all' || bundleOf(s) === id) && (market === 'all' || market === s.platform));
+    const targets = cabinetList().filter(s => (id === 'all' || bundleOf(s) === id) && (market === 'all' || market === s.platform));
     return targets.length && targets.every(s => !ctx || (ctx[s.id] && (
       ctx[s.id].scope.allCategories || (path && ctx[s.id].scope.paths.some(p => contains(path, p)))
     )));
@@ -82,8 +86,12 @@ router.get('/', wrap(async req => {
       ])),
     ])),
   ])) : undefined;
+  const aggregate = targets?.all?.[category];
+  const usesHistory = ['all','ozon','wb'].some(market => ['orders','orderRub','buyouts','buyoutRub'].some(metric =>
+    Number.isFinite(aggregate?.[market]?.[metric])));
+  const history = usesHistory ? await planHistory(eligible,month,category,ctx) : undefined;
   return { ...fact, dates, bundles, to: closed.at(-1) || null, goals: goalsByPath[category] || {}, goalsByPath,
-    ...(detailed ? { targets, cabinetOptions } : {}), _categoryFiltered: !!ctx };
+    ...(detailed ? { targets, cabinetOptions, history } : {}), _categoryFiltered: !!ctx };
 }));
 
 router.post('/', wrap(async req => {
@@ -110,6 +118,23 @@ router.post('/', wrap(async req => {
       throw fail('Введите целое число в штуках и положительное поступление за выкуп');
     }
     patch = { orders, payout };
+  }
+  if (req.body.allocation !== undefined && bundle === 'all' && volume === 'orders') {
+    const { months, weights } = req.body.allocation || {};
+    const groups = [
+      ...(market === 'all' ? [['ozon','wb']] : []),
+      ...MARKETS.filter(id => id !== 'all' && (market === 'all' || id === market))
+        .map(id => shops.filter(s => s.platform === id).map(s => s.id)),
+    ];
+    const ids = new Set(groups.flat());
+    if (![1,2,3].includes(months) || !weights || typeof weights !== 'object' || Array.isArray(weights)
+      || Object.entries(weights).some(([id,value]) => !ids.has(id) || !Number.isFinite(value) || value < 0 || value > 100)) {
+      throw fail('Проверьте период и доли распределения');
+    }
+    if (groups.some(group => group.reduce((sum,id) => sum + (weights[id] || 0),0) > 100.000001)) {
+      throw fail('Сумма ручных долей площадок или магазинов одной площадки превышает 100%');
+    }
+    patch.allocation = { months, weights };
   }
   if (!Object.keys(patch).length) throw fail('Укажите цели за месяц');
   const key = keyOf(bundle, month, category, market, volume);

@@ -727,3 +727,11 @@
 .mpui .rnp-plan-section .rnp-sech td{background:var(--a-accent-soft);color:var(--a-accent);padding:4px 10px}
 .mpui .rnp-plan-target td{color:var(--a-ink3)}
 .mpui .rnp-plan-result td{border-bottom-color:var(--a-line2)}
+.mpui .plan-compare-card{overflow:visible}
+.mpui table.rnp-t .rnp-plan-target td.n{font-weight:700;color:var(--a-ink)}
+.mpui table.rnp-t .rnp-plan-result td.rnp-plan-good{background:color-mix(in srgb,var(--a-good) 20%,var(--a-panel));color:var(--a-good)}
+.mpui table.rnp-t .rnp-plan-result td.rnp-plan-bad{background:color-mix(in srgb,var(--a-bad) 19%,var(--a-panel));color:var(--a-bad)}
+.mpui .plan-allocation label{display:flex;align-items:center;gap:8px}
+.mpui .plan-allocation td input{width:88px}
+.mpui .plan-allocation table.a-t{min-width:0}
+.mpui .rnp-plan-result sup{line-height:0}

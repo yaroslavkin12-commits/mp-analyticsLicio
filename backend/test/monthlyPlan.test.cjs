@@ -8,7 +8,7 @@ const mock = (path, exports) => { require.cache[require.resolve(path)] = {export
 const values = new Map();
 mock('../src/config/cabinets',{listCabinets:() => shops});
 mock('../src/lib/ozonPlanData',{validMonth:() => true,cutoff:() => '2026-12-07'});
-mock('../src/lib/salesMarkets',{planFacts:async shops => ({shops:shops.map(shop => ({...shop,daily:[],byPath:{}})),categories:[]})});
+mock('../src/lib/salesMarkets',{planHistory:async () => ({defly:{'2026-11':{orders:7}}}),planFacts:async shops => ({shops:shops.map(shop => ({...shop,daily:[],byPath:{}})),categories:[]})});
 mock('../src/db',{query:async (sql,args) => {
   if (sql.includes('unnest')) return [...values].filter(([key]) => args[0].some(p => key.startsWith(p))).map(([key,value]) => ({key,value:JSON.stringify(value)}));
   const [key,payload,expected = 0] = args;
@@ -57,4 +57,17 @@ test('Читает старый план и подставляет ранее с
   assert.deepEqual(trial.data.targets.defly['Чехлы'].ozon,{orders:96,buyouts:75,payout:7500,revision:0});
   assert.equal((await request('post',{...base,targets:{buyouts:77},revision:0})).data.buyouts,77);
   assert.equal((await request('get',{...base,volume:'buyouts'})).data.goals.ozon.orders,75);
+});
+
+
+test('Сохраняет доли отдельно от целей и возвращает общие настройки в карточке магазина', async () => {
+  const scope = {bundle:'all',month:'2026-10',market:'all',category:'Чехлы'};
+  const saved = await request('post',{...scope,targets:{orders:90},allocation:{months:1,weights:{ozon:65,wb:35}},revision:0});
+  assert.equal(saved.code,200);
+  assert.equal(saved.data.allocation.weights.ozon,65);
+  const shop = await request('get',{...scope,bundle:'defly',layout:'table'});
+  assert.equal(shop.data.targets.all['Чехлы'].all.orders,90);
+  assert.equal(shop.data.history.defly['2026-11'].orders,7);
+  const invalid = await request('post',{...scope,targets:{orders:100},allocation:{months:1,weights:{ozon:65,wb:60}},revision:1});
+  assert.equal(invalid.code,400);
 });

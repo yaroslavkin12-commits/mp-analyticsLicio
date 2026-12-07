@@ -379,4 +379,40 @@ async function planFacts(shops, dates, path, contexts, { detailed = false } = {}
   for (let i = 0; i < shops.length; i += 2) views.push(...await Promise.all(shops.slice(i,i+2).map(read)));
   return { shops: views, categories: [...categories].sort((a,b) => a.localeCompare(b,'ru')) };
 }
-module.exports = { load, planFacts };
+// Три завершённых месяца перед месяцем плана. Веса считаются по тому же ассортименту и заказам.
+async function planHistory(shops, month, category, contexts) {
+  const currentMonth = new Date().toLocaleDateString('sv-SE', { timeZone:'Europe/Moscow' }).slice(0,7);
+  const start = dayjs((month < currentMonth ? month : currentMonth) + '-01');
+  const from = start.subtract(3, 'month').format('YYYY-MM-DD');
+  const to = start.subtract(1, 'day').format('YYYY-MM-DD');
+  const result = {};
+  async function read(shop) {
+    const source = await ignoreUnavailable(cachedCabinet(shop,from,to,'weights'));
+    if (!source) return;
+    const matches = new Set(visibleArticles(source,contexts?.[shop.id]).filter(a =>
+      !category || a.category === category || a.category.startsWith(category + SEP)).map(a => a.o));
+    const buckets = Object.fromEntries([1,2,3].map(offset => [
+      start.subtract(offset,'month').format('YYYY-MM'), {orders:0,orderRub:0,buyouts:0,buyoutRub:0},
+    ]));
+    for (const [ai,di,qty,rub] of source.sales.rows) {
+      if (!matches.has(String(source.sales.articles[ai]?.o))) continue;
+      const bucket = buckets[source.sales.dates[di]?.slice(0,7)];
+      if (!bucket) continue;
+      if (Number.isFinite(qty)) bucket.orders += qty;
+      if (Number.isFinite(rub)) bucket.orderRub += rub;
+    }
+    const pnl = source.pnl;
+    for (const [ai,di,bi,rub,qty] of pnl?.rows || []) {
+      if (!matches.has(String(pnl.articles[ai]?.o))) continue;
+      const bucket = buckets[pnl.dates[di]?.slice(0,7)], type = pnl.buckets[bi];
+      if (!bucket || !['sale','return'].includes(type)) continue;
+      if (Number.isFinite(qty)) bucket.buyouts += Math.abs(qty) * (type === 'return' ? -1 : 1);
+      if (Number.isFinite(rub)) bucket.buyoutRub += rub;
+    }
+    result[shop.id] = buckets;
+  }
+  for (let i=0;i<shops.length;i+=3) await Promise.all(shops.slice(i,i+3).map(read));
+  return result;
+}
+
+module.exports = { load, planFacts, planHistory };

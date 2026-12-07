@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import dayjs from 'dayjs';
+import PlanMetricsPicker, { usePlanMetrics } from '../components/PlanMetricsPicker';
 import CategoryNav from '../components/CategoryNav';
 import DateRangePicker from '../components/DateRangePicker';
 import QuickPeriods from '../components/QuickPeriods';
 import { PlanFactValue, PlanGoalForm, usePlanReports } from '../components/PlanComparison';
 import { useReadOnly } from '../lib/AccessContext';
-import { formatPlanValue, moscowDate, PLAN_METRICS, planIdentity, preparePlanComparison } from '../lib/planComparison';
+import { formatPlanValue, moscowDate, planIdentity, preparePlanComparison } from '../lib/planComparison';
 import { bucketsOf } from './SalesAnalytics';
 import './ads2.css';
 import './sales.css';
@@ -23,6 +24,7 @@ const caption = (dates, gran) => {
 
 export default function MonthlyPlanTable({ cabinet, active = true, onDashboard, onHistory }) {
   const readOnly = useReadOnly();
+  const visibleMetrics = usePlanMetrics();
   const [range,setRange] = useState(() => {
     const now = dayjs(moscowDate());
     return [now.startOf('month').format('YYYY-MM-DD'),now.endOf('month').format('YYYY-MM-DD')];
@@ -83,6 +85,7 @@ export default function MonthlyPlanTable({ cabinet, active = true, onDashboard, 
       : !reports ? <div role="status" className="a-empty">Загружаем заказы и начисления…</div>
       : <section className="a-card plan-compare-card">
         <div className="a-bar plan-compare-toolbar">
+          <PlanMetricsPicker {...visibleMetrics} />
           <b>{category.split(SEP).join(' › ') || 'Все категории'}</b>
           <div className="a-seg" role="group" aria-label="Разбивка плана">{PERIODS.map(([id,label]) =>
             <button type="button" key={id} aria-pressed={gran === id} className={gran === id ? 'on' : ''} onClick={() => setGran(id)}>{label}</button>)}</div>
@@ -93,7 +96,7 @@ export default function MonthlyPlanTable({ cabinet, active = true, onDashboard, 
               <tr><th rowSpan={2}>Показатель</th>{columns.map(col => <th key={col.key} colSpan={2} scope="colgroup">{caption(col.dates,gran)}</th>)}</tr>
               <tr>{columns.map(col => <React.Fragment key={col.key}><th scope="col">План</th><th scope="col">Факт</th></React.Fragment>)}</tr>
             </thead>
-            <tbody>{PLAN_METRICS.map(metric => <tr key={metric.id}>
+            <tbody>{visibleMetrics.metrics.map(metric => <tr key={metric.id}>
               <th scope="row">{metric.label}</th>
               {columns.map(col => {
                 const value = compare(metric,col.dates);

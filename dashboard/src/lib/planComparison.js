@@ -43,19 +43,113 @@ function apportioned(goal, metric, day) {
   return (Math.round(total*d/numberOfDays) - Math.round(total*(d-1)/numberOfDays))/metric.spread;
 }
 
-function monthlyTarget(report, metric, category, scope, day) {
-  const shops = planShops(scope, report.shops);
-  const direct = savedGoal(report, category, planIdentity(scope, shops));
-  const explicit = apportioned(direct, metric, day);
-  if (Number.isFinite(explicit)) return {value:explicit, weight:goalNumber(direct, metric.weight)};
-  const goals = shops.map(shop => savedGoal(report, category, cabinetPlanIdentity(shop)));
-  const values = goals.map(goal => apportioned(goal,metric,day));
-  if (sum(values) === null) return {value:null,weight:null};
-  if (metric.spread) return {value:sum(values),weight:null};
-  if (values.length === 1) return {value:values[0],weight:goalNumber(goals[0],metric.weight)};
-  const weights = goals.map(goal => goalNumber(goal,metric.weight));
-  const weight = sum(weights);
-  return {value:weight > 0 ? sum(values.map((value,i) => value*weights[i]))/weight : null,weight};
+function historicalWeight(report, shops, metric, months) {
+  return shops.reduce((total, shop) => {
+    const rows = Object.entries(report.history?.[shop.id] || {}).sort(([a],[b]) => b.localeCompare(a)).slice(0,months);
+    const weighted = field => rows.reduce((n,[,row],i) => n + Math.max(0,row[field] || 0)*(months-i),0);
+    return total + (weighted(metric) || (metric.startsWith('buyout') ? weighted('orders') : 0));
+  },0);
+}
+
+function shares(weights, ids) {
+  const values = ids.map(id => Math.max(0,weights[id] || 0));
+  const sumWeights = values.reduce((n,v) => n+v,0);
+  return Object.fromEntries(ids.map((id,i) => [id,sumWeights ? values[i]/sumWeights : 1/ids.length]));
+}
+
+function withOverrides(ids, manual, history) {
+  const fixed = ids.filter(id => Number.isFinite(manual[id]));
+  const open = ids.filter(id => !fixed.includes(id));
+  const total = fixed.reduce((n,id) => n + manual[id],0);
+  if (!open.length || total >= 100) return shares(manual,ids);
+  const automatic = shares(history,open);
+  return Object.fromEntries(ids.map(id => [id,manual[id] != null ? manual[id]/100 : automatic[id]*(100-total)/100]));
+}
+
+function splitTarget(total, rows, precision) {
+  const out = Object.fromEntries(rows.map(row => [row.id, Number.isFinite(row.value) ? row.value : null]));
+  if (!Number.isFinite(total)) return {out, conflict:false};
+  const fixed = rows.reduce((n,row) => n + Math.round((row.value ?? row.minimum ?? 0)*precision),0);
+  const remaining = Math.round(total*precision) - fixed;
+  const open = rows.filter(row => row.value == null);
+  const fractions = shares(Object.fromEntries(open.map(row => [row.id,row.weight])),open.map(row => row.id));
+  const pieces = open.map(row => {
+    const ideal = Math.max(0,remaining)*fractions[row.id];
+    return {row,integer:Math.floor(ideal),rest:ideal-Math.floor(ideal)};
+  }).sort((a,b) => b.rest-a.rest);
+  const leftover = Math.max(0,remaining) - pieces.reduce((n,p) => n+p.integer,0);
+  pieces.forEach(({row,integer},i) => {out[row.id] = (Math.round((row.minimum || 0)*precision) + integer + Number(i < leftover))/precision;});
+  return {out, conflict:remaining < 0 || (!open.length && remaining !== 0)};
+}
+
+export function allocatePlan(report, category) {
+  const shops = report.cabinetOptions || report.shops;
+  const marketIds = ['ozon','wb'].filter(market => shops.some(shop => shop.platform === market));
+  const direct = (id, metric) => goalNumber(savedGoal(report,category,planIdentity(id,shops)),metric);
+  const root = savedGoal(report,category,{bundle:'all',market:'all'})?.allocation;
+  const result = {}, allocationShares = {};
+  let conflicts = 0;
+  for (const metric of PLAN_METRICS) {
+    const id = metric.id;
+    const checkOf = scope => id === 'check' && result.orders?.[scope] > 0 && Number.isFinite(result.orderRub?.[scope])
+      ? result.orderRub[scope] / result.orders[scope] : null;
+    const options = market => savedGoal(report,category,{bundle:'all',market})?.allocation;
+    const marketShares = withOverrides(marketIds,root?.weights || {},
+      Object.fromEntries(marketIds.map(m => [m,historicalWeight(report,planShops(m,shops),id,root?.months || 3)])));
+    const storeShares = Object.assign({},...marketIds.map(m => {
+      const members = planShops(m,shops);
+      return withOverrides(members.map(s => s.id),{...root?.weights,...options(m)?.weights},
+        Object.fromEntries(members.map(s => [s.id,historicalWeight(report,[s],id,options(m)?.months || root?.months || 3)])));
+    }));
+    allocationShares[id] = {...marketShares,...storeShares};
+    const fixedShops = m => planShops(m,shops).map(s => direct(s.id,id));
+    if (metric.spread) {
+      const explicitAll = direct('all',id);
+      const {out:markets,conflict} = splitTarget(explicitAll,marketIds.map(m => ({
+        id:m,value:direct(m,id) ?? (fixedShops(m).every(Number.isFinite) ? sum(fixedShops(m)) : null),
+        minimum:fixedShops(m).reduce((n,v) => n+(v ?? 0),0),weight:marketShares[m],
+      })),metric.spread);
+      conflicts += Number(conflict);
+      const values = {};
+      for (const m of marketIds) {
+        const rows = planShops(m,shops).map(s => ({id:s.id,value:direct(s.id,id),weight:storeShares[s.id]}));
+        const part = splitTarget(markets[m],rows,metric.spread);
+        conflicts += Number(part.conflict);
+        Object.assign(values,part.out);
+        values[m] = markets[m] ?? sum(rows.map(r => part.out[r.id]));
+      }
+      values.all = explicitAll ?? sum(marketIds.map(m => values[m]));
+      result[id] = values;
+    } else {
+      const all = direct('all',id) ?? checkOf('all');
+      const leaves = Object.fromEntries(shops.map(s => [s.id,direct(s.id,id) ?? direct(s.platform,id) ?? all ?? checkOf(s.id)]));
+      const weighted = members => {
+        if (members.length === 1) return leaves[members[0].id];
+        const values = members.map(s => leaves[s.id]);
+        if (values.every(v => Number.isFinite(v) && v === values[0])) return values[0];
+        const weights = members.map(s => result[metric.weight]?.[s.id]);
+        const total = sum(weights);
+        return total > 0 && values.every(Number.isFinite) ? sum(values.map((v,i) => v*weights[i]))/total : null;
+      };
+      result[id] = {...leaves,...Object.fromEntries(marketIds.map(m => [m,direct(m,id) ?? all ?? checkOf(m) ?? weighted(planShops(m,shops))])),
+        all:all ?? weighted(shops)};
+    }
+  }
+  return { result, shares:allocationShares, conflicts };
+}
+
+function monthlyTarget(report, metric, scope, day, allocation) {
+  const value = allocation.result[metric.id][scope];
+  const weight = allocation.result[metric.weight]?.[scope];
+  const shops = planShops(scope, report.cabinetOptions || report.shops);
+  if (metric.spread && ['all','ozon','wb'].includes(scope)) {
+    const children = shops.map(shop => allocation.result[metric.id][shop.id]);
+    // Сумма дневных целей совпадает с магазинами, если месячная цель полностью распределена.
+    if (Number.isFinite(value) && Math.abs((sum(children) ?? -1)-value)<0.001) {
+      return {value:sum(children.map(target => apportioned({[metric.id]:target},metric,day))),weight:null};
+    }
+  }
+  return {value:apportioned({[metric.id]:value},metric,day),weight};
 }
 
 function targetValue(entries, metric) {
@@ -71,6 +165,7 @@ function targetValue(entries, metric) {
 export function preparePlanComparison(reports, category, scope) {
   const today = moscowDate();
   const byMonth = new Map(reports.map(report => [report.dates[0].slice(0,7), report]));
+  const allocations = new Map(reports.map(report => [report,allocatePlan(report,category)]));
   const byDay = new Map();
   for (const report of reports) {
     for (const shop of planShops(scope,report.shops)) {
@@ -84,7 +179,7 @@ export function preparePlanComparison(reports, category, scope) {
   return (metric, dates) => {
     const targets = days => targetValue(days.map(day => {
       const report = byMonth.get(day.slice(0,7));
-      return report ? monthlyTarget(report,metric,category,scope,day) : { value:null };
+      return report ? monthlyTarget(report,metric,scope,day,allocations.get(report)) : { value:null };
     }), metric);
     const plan = targets(dates);
     const actual = days => {
