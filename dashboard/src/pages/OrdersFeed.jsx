@@ -10,6 +10,7 @@ import ArtSearch, { artFilter } from '../components/ArtSearch';
 import { fmtInt } from './AdsStats2';
 import { C, unitCoefs, unitProfit } from './unitModel';
 import { buildBuyoutsFeed } from '../lib/buyoutsFeed';
+import { OZON_ACCRUAL_CHANGE } from '../lib/ozonAccrualReport';
 import { useBuyerShare, useTax } from './finShared';
 import './ads2.css';
 import './sales.css';
@@ -175,7 +176,8 @@ export default function OrdersFeed({ cabinet }) {
     return rows.reduce((total, row) => {
       total.qty += row.qty;
       total.sold += row.sold;
-      total.saleRub += row.saleRub;
+      total.priceRub += row.priceRub;
+      total.priceQty += row.priceQty;
       total.revenue += row.revenue || 0;
       if (Number.isFinite(row.payout)) {
         total.payout += row.payout;
@@ -186,8 +188,16 @@ export default function OrdersFeed({ cabinet }) {
       total.hasProfit ||= Number.isFinite(row.profit);
       total.missingProfit ||= Number.isFinite(row.payout) && row.profit == null;
       return total;
-    }, { qty: 0, sold: 0, saleRub: 0, revenue: 0, payout: 0, payoutQty: 0, profit: 0, hasPayout: false, hasProfit: false, missingProfit: false });
+    }, { qty: 0, sold: 0, priceRub: 0, priceQty: 0, revenue: 0, payout: 0, payoutQty: 0, profit: 0, hasPayout: false, hasProfit: false, missingProfit: false });
   }, [rows, isBuyouts]);
+  const priceHint = d?.hasBuyoutPrices && to >= OZON_ACCRUAL_CHANGE
+    ? 'С 1 декабря — по предельной цене Ozon на момент заказа'
+    : undefined;
+  const priceCoverage = priceHint && actual?.sold > 0
+    ? actual.priceQty === actual.sold ? priceHint
+      : actual.priceQty ? `Цена подтверждена для ${fmtInt(actual.priceQty)} из ${fmtInt(actual.sold)} шт.`
+        : 'Предельные цены ещё не загружены'
+    : undefined;
   const opts = useMemo(() => { const m = new Map(); for (const x of d?.rows || []) if (x.o && !m.has(x.o)) m.set(x.o, { o: x.o, n: x.n }); return [...m.values()]; }, [d]);
 
   const mark = async (items, on) => {
@@ -247,12 +257,13 @@ export default function OrdersFeed({ cabinet }) {
             {[
               ['Выкупы за вычетом возвратов, шт', actual.qty],
               ['Выкупы, ₽', actual.revenue],
-              ['Средняя цена выкупа, ₽', actual.sold > 0 ? actual.saleRub / actual.sold : null],
+              ['Средняя цена выкупа, ₽', actual.priceQty > 0 ? actual.priceRub / actual.priceQty : null, priceCoverage],
               [`${ACTUAL_PAYOUT_LABEL}, ₽`, actual.hasPayout && actual.payoutQty > 0 ? actual.payout / actual.payoutQty : null],
               ['Фактическая прибыль, ₽', actual.hasProfit && !actual.missingProfit ? actual.profit : null],
-            ].map(([label, value]) => <div key={label} className="a-kpi" title={label.startsWith(ACTUAL_PAYOUT_LABEL) ? ACTUAL_PAYOUT_HINT : undefined}>
+            ].map(([label, value, note]) => <div key={label} className="a-kpi" title={label.startsWith(ACTUAL_PAYOUT_LABEL) ? ACTUAL_PAYOUT_HINT : undefined}>
               <span className="lbl">{label}</span>
               <span className={`val ${value < 0 ? 's-down' : ''}`}>{fmtInt(value)}</span>
+              {note && <span className="sub">{note}</span>}
               {label === 'Фактическая прибыль, ₽' && actual.missingProfit && <span className="sub">Не заполнена себестоимость</span>}
             </div>)}
           </div>}
@@ -286,7 +297,7 @@ export default function OrdersFeed({ cabinet }) {
                   <th className="l">{isBuyouts ? 'Дата' : 'Время'}</th>
                   <th className="l">Артикул</th>
                   <th className="r" title={isBuyouts ? 'За вычетом возвратов' : undefined}>Кол-во</th>
-                  <th className="r">{isBuyouts ? 'Цена выкупа за шт.' : 'Цена'}</th>
+                  <th className="r" title={priceHint}>{isBuyouts ? 'Цена выкупа за шт.' : 'Цена'}</th>
                   <th className="r of-profit" title={isBuyouts ? ACTUAL_PAYOUT_HINT : PAYOUT_HINT}>{isBuyouts ? ACTUAL_PAYOUT_LABEL : PAYOUT_LABEL}, ₽</th>
                   <th className="r of-profit" title={isBuyouts ? 'Начисления после рекламы минус себестоимость и налог' : PROFIT_HINT}>{isBuyouts ? 'Фактическая прибыль' : PROFIT_LABEL}, ₽</th>
                   <th className="l">Схема · склад</th>
@@ -303,6 +314,9 @@ export default function OrdersFeed({ cabinet }) {
                     const payoutDetail = isBuyouts && payout != null
                       ? `Выручка после возвратов ${fmtInt(x.revenue)} ₽ · удержания площадки ${fmtInt(x.fees)} ₽ · реклама ${fmtInt(x.ads)} ₽ · выкупов ${fmtInt(x.qty)} шт.`
                       : undefined;
+                    const rowPriceHint = isBuyouts && d.hasBuyoutPrices && x.sold > x.priceQty
+                      ? x.priceQty ? `Предельная цена подтверждена для ${x.priceQty} из ${x.sold} шт.` : 'Предельная цена ещё не загружена'
+                      : x.est ? 'Ozon не передал цену в заказе — показана цена продавца на день заказа из истории цен' : undefined;
                     const sep = day !== lastDay ? (lastDay = day, true) : false;
                     return (
                       <React.Fragment key={key(x)}>
@@ -312,7 +326,7 @@ export default function OrdersFeed({ cabinet }) {
                           <td className="l n">{isBuyouts ? dateLabel?.format('DD.MM') : t ? t.format('HH:mm') : '—'}<small className="of-sub">{x.p}</small></td>
                           <td className="l"><div className="a-art"><div style={{ minWidth: 0 }}><div className="id">{isWbCabinet(cabinet) ? <WbArticle article={x.o || x.sku} sku={x.sku} /> : x.o || x.sku}</div><div className="model" title={x.n}>{x.n}</div><div className="of-cat">{String(x.cat || '').split(' / ').slice(-1)[0]}</div></div></div></td>
                           <td className="n r">{x.qty}</td>
-                          <td className="n r" title={x.est ? 'Ozon не передал цену в заказе — показана цена продавца на день заказа из истории цен' : undefined}>{x.est ? '≈' : ''}{fmtInt(x.price)}</td>
+                          <td className="n r" title={rowPriceHint}>{x.est || (isBuyouts && x.priceQty > 0 && x.priceQty < x.sold) ? '≈' : ''}{fmtInt(x.price)}</td>
                           <td className={`n r ${payout < 0 ? 's-down' : ''}`} title={payoutDetail}><b>{fmtInt(payout)}</b></td>
                           <td className={`n r ${profit < 0 ? 's-down' : ''}`}><b>{fmtInt(profit)}</b></td>
                           <td className="l"><span className="of-sch">{x.sch ? String(x.sch).toUpperCase() : '—'}</span> <span className="muted">{x.wh}</span></td>
