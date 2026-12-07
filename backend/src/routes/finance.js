@@ -237,13 +237,27 @@ router.get('/pnl', async (req, res) => {
   catch (e) { console.error(e); res.status(500).json({ success: false, error: e.message }); }
 });
 
+const canImportBuyoutPrices = cabinet => typeof cabinet === 'string' && require('../config/cabinets').listCabinets()
+  .some(s => s.id === cabinet && s.family === 'defly' && s.platform === 'ozon');
+
+router.get('/buyout-prices', async (req, res) => {
+  if (!require('../lib/accessPolicy').isOwner(req)) return res.status(403).json({success:false,error:'Доступно только главному администратору'});
+  const cabinet = req.query.cabinet;
+  if (!canImportBuyoutPrices(cabinet)) return res.status(400).json({success:false,error:'Выберите кабинет Ozon'});
+  try {
+    res.set('Cache-Control','no-store').json({success:true,data:await require('../lib/historyImport').buyoutPriceImports(cabinet)});
+  } catch (e) {
+    console.error('[История предельных цен Ozon]',e.message);
+    res.status(500).json({success:false,error:'Не удалось загрузить историю отчётов'});
+  }
+});
+
 // Только агрегаты отчёта, отдельно от начислений. Пропущенные строки прошлой
 // загрузки сохраняются, а для расчёта нужна сверка количества с финансами.
 router.post('/buyout-prices', async (req,res) => {
   if (!require('../lib/accessPolicy').isOwner(req)) return res.status(403).json({success:false,error:'Доступно только главному администратору'});
-  const { cabinet, rows } = req.body || {};
-  const cfg = typeof cabinet === 'string' && require('../config/cabinets').listCabinets().find(s => s.id === cabinet);
-  if (!cfg || cfg.family !== 'defly' || cfg.platform !== 'ozon' || !Array.isArray(rows) || !rows.length || rows.length > 100000) {
+  const { cabinet, rows, file } = req.body || {};
+  if (!canImportBuyoutPrices(cabinet) || !Array.isArray(rows) || !rows.length || rows.length > 100000) {
     return res.status(400).json({success:false,error:'Нужен отчёт «Начисления» кабинета Ozon с предельными ценами'});
   }
   const valid = rows.every(r => Array.isArray(r) && r.length === 5 && typeof r[0] === 'string' && r[0] >= FIRST_DATE
@@ -254,9 +268,11 @@ router.post('/buyout-prices', async (req,res) => {
   try {
     await ensureFinTables();
     let incomplete = false;
-    const saved = await require('../lib/historyImport').importHistory('ozon_buyout_price_report_daily',cabinet,rows.map(r => [cabinet,...r]),
+    const sourceFile = typeof file === 'string' ? file.split(/[\\/]/).at(-1).replace(/[\x00-\x1f\x7f]/g,'').trim().slice(0,255) || null : null;
+    const history = require('../lib/historyImport');
+    const saved = await history.importHistory('ozon_buyout_price_report_daily',cabinet,rows.map(r => [cabinet,...r]),
       ['cabinet','date','sku','kind','amount','qty'],['cabinet','date','sku','kind'],[],
-      {preserveIncompleteDays:true,onIncomplete:()=>{incomplete=true;}});
+      {preserveIncompleteDays:true,sourceFile,onIncomplete:()=>{incomplete=true;}});
     res.json({success:true,data:{saved,incomplete}});
   } catch (e) { console.error('[Предельные цены Ozon]',e.message); res.status(500).json({success:false,error:'Не удалось сохранить предельные цены'}); }
 });

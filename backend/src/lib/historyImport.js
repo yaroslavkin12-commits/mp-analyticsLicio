@@ -10,6 +10,7 @@ let schema;
 async function ensure(){
  if(!schema)schema=(async()=>{
   await getPool().query(`CREATE TABLE IF NOT EXISTS history_import_runs (id BIGSERIAL PRIMARY KEY, table_name TEXT NOT NULL, cabinet TEXT NOT NULL, date_from DATE NOT NULL, date_to DATE NOT NULL, incoming_rows INT NOT NULL, changed_rows INT NOT NULL DEFAULT 0, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
+  await getPool().query('ALTER TABLE history_import_runs ADD COLUMN IF NOT EXISTS source_file TEXT');
   await getPool().query(`CREATE TABLE IF NOT EXISTS history_row_revisions (id BIGSERIAL PRIMARY KEY, import_id BIGINT NOT NULL REFERENCES history_import_runs(id), table_name TEXT NOT NULL, cabinet TEXT NOT NULL, row_date DATE NOT NULL, before_row JSONB NOT NULL, after_row JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
   await getPool().query(`CREATE INDEX IF NOT EXISTS history_row_revisions_lookup ON history_row_revisions(table_name,cabinet,row_date)`);
  })().catch(e=>{schema=null;throw e;});
@@ -29,7 +30,7 @@ function prepare(table,cabinet,rows,columns,conflict){
  }
  return [...unique.values()];
 }
-async function importHistory(table,cabinet,rows,columns,conflict,skip=[],{partial=false,preserveIncompleteDays=false,onIncomplete}={}){
+async function importHistory(table,cabinet,rows,columns,conflict,skip=[],{partial=false,preserveIncompleteDays=false,onIncomplete,sourceFile=null}={}){
  const objects=prepare(table,cabinet,rows,columns,conflict);
  if(!objects.length)return 0;
  await ensure();
@@ -54,7 +55,7 @@ async function importHistory(table,cabinet,rows,columns,conflict,skip=[],{partia
    accepted-=removed.rowCount;dates=dates.filter(d=>!deferred.has(d));onIncomplete?.(message);
    if(!accepted){await client.query('COMMIT');return 0;}
   }
-  const run=(await client.query(`INSERT INTO history_import_runs(table_name,cabinet,date_from,date_to,incoming_rows) VALUES($1,$2,$3,$4,$5) RETURNING id`,[table,cabinet,dates[0],dates.at(-1),accepted])).rows[0].id;
+  const run=(await client.query(`INSERT INTO history_import_runs(table_name,cabinet,date_from,date_to,incoming_rows,source_file) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,[table,cabinet,dates[0],dates.at(-1),accepted,sourceFile])).rows[0].id;
   await client.query(`INSERT INTO history_row_revisions(import_id,table_name,cabinet,row_date,before_row,after_row) SELECT $1,$2,$3,s.date,to_jsonb(t),to_jsonb(s) FROM history_stage s JOIN ${ident(table)} t ON ${join} WHERE ${arr('t')} IS DISTINCT FROM ${arr('s')}`,[run,table,cabinet]);
   const updated=columns.filter(c=>!conflict.includes(c)).map(c=>`${ident(c)}=EXCLUDED.${ident(c)}`).join(',');
   const result=await client.query(`INSERT INTO ${ident(table)} AS t (${cols}) SELECT ${cols} FROM history_stage WHERE true ON CONFLICT (${keys}) DO UPDATE SET ${updated} WHERE ${arr('t')} IS DISTINCT FROM ${arr('EXCLUDED')}`);
@@ -66,4 +67,17 @@ async function importHistory(table,cabinet,rows,columns,conflict,skip=[],{partia
  if(changed)require('./dataVersion').bump();
  return changed;
 }
-module.exports={importHistory,prepare};
+async function buyoutPriceImports(cabinet) {
+ await ensure();
+ const {rows}=await getPool().query(`
+  SELECT id, date_from::text AS "from", date_to::text AS "to", source_file AS file, incoming_rows AS rows, created_at AS "savedAt"
+  FROM (
+   SELECT DISTINCT ON (date_from,date_to) id,date_from,date_to,source_file,incoming_rows,created_at
+   FROM history_import_runs
+   WHERE table_name='ozon_buyout_price_report_daily' AND cabinet=$1
+   ORDER BY date_from,date_to,id DESC
+  ) latest
+  ORDER BY id DESC LIMIT 10`,[cabinet]);
+ return rows;
+}
+module.exports={importHistory,prepare,buyoutPriceImports};

@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import dayjs from 'dayjs';
-import { getAdsCabinets, getFinancePnl, saveBuyerShare, deleteBuyerShare, saveOzonBuyoutPrices } from '../api';
+import { getAdsCabinets, getFinancePnl, saveBuyerShare, deleteBuyerShare, getOzonBuyoutPriceImports, saveOzonBuyoutPrices } from '../api';
 import { parseWbReport } from '../lib/wbRecon';
 import { bucketOfReport, decemberAccruals, legacyBuyerShare, OZON_ACCRUAL_CHANGE, reportBuyoutPrices } from '../lib/ozonAccrualReport';
 import { useAccess } from '../lib/AccessContext';
@@ -138,6 +138,19 @@ function ReconReport({ cabinet, controls }) {
   const canSavePrices = !wb && cabinet !== 'licio' && access?.role === 'owner';
   const [shareMsg, setShareMsg] = useState('');
   const [priceMsg, setPriceMsg] = useState('');
+  const [priceSaved, setPriceSaved] = useState(false);
+  const [imports, setImports] = useState([]);
+  const [importsError, setImportsError] = useState(false);
+  const [importsVersion, refreshImports] = useState(0);
+  useEffect(() => {
+    if (!canSavePrices) return;
+    let active = true;
+    setImportsError(false);
+    getOzonBuyoutPriceImports(cabinet).then(({ data }) => {
+      if (active) setImports(data.data);
+    }).catch(() => { if (active) setImportsError(true); });
+    return () => { active = false; };
+  }, [cabinet, canSavePrices, importsVersion]);
   const [rep, setRep] = useState(null);
   const [ours, setOurs] = useState(null);
   const [busy, setBusy] = useState('');
@@ -146,7 +159,7 @@ function ReconReport({ cabinet, controls }) {
 
   async function onFile(file) {
     if (!file) return;
-    setError(null); setBusy('Читаю отчёт…'); setOurs(null); setRep(null); setShareMsg(''); setPriceMsg('');
+    setError(null); setBusy('Читаю отчёт…'); setOurs(null); setRep(null); setShareMsg(''); setPriceMsg(''); setPriceSaved(false);
     try {
       const XLSX = await import('xlsx');
       const buffer = await file.arrayBuffer();
@@ -202,8 +215,10 @@ function ReconReport({ cabinet, controls }) {
     setBusy('Сохраняю предельные цены…');
     setPriceMsg('');
     try {
-      const { data } = (await saveOzonBuyoutPrices(cabinet,priceRows)).data;
-      setPriceMsg(data.incomplete ? 'Сохранены доступные дни. Дни с неполным отчётом сохранены в прежнем виде.'
+      const { data } = (await saveOzonBuyoutPrices(cabinet,priceRows,rep.name)).data;
+      setPriceSaved(true);
+      refreshImports(version => version + 1);
+      setPriceMsg(data.incomplete ? 'Дни с неполным отчётом пропущены. Принятые даты указаны в истории.'
         : 'Предельные цены загружены. Показатель появится после сверки количества выкупов и возвратов.');
     } catch (e) { setPriceMsg(e.response?.data?.error || 'Не удалось сохранить предельные цены'); }
     finally { setBusy(''); }
@@ -238,15 +253,30 @@ function ReconReport({ cabinet, controls }) {
           {rep ? 'Загрузить другой отчёт' : wb ? 'Загрузить детализацию WB' : 'Загрузить отчёт «Начисления» (xlsx)'}
           <input type="file" accept=".xlsx,.xls" style={{ display: 'none' }} disabled={!!busy} onChange={e => { const file = e.target.files[0]; e.target.value = ''; onFile(file); }} />
         </label>
-        {priceRows.length > 0 && <button className="a-btn" type="button" disabled={!!busy} onClick={savePrices}>Сохранить предельные цены для {shopOf(cabinet)?.label || cabinet}</button>}
+        {priceRows.length > 0 && <button className="a-btn" type="button" disabled={!!busy || priceSaved} onClick={savePrices}>{priceSaved ? 'Импорт завершён' : `Сохранить предельные цены для ${shopOf(cabinet)?.label || cabinet}`}</button>}
         {priceMsg && <span className="a-hint" role="status">{priceMsg}</span>}
         {shareMsg && <span className="a-hint" style={{ color: 'var(--a-good)' }}>{shareMsg}</span>}
-        {rep && <span className="a-hint">{rep.name} · {dayjs(rep.from).format('DD.MM')}–{dayjs(rep.to).format('DD.MM.YYYY')} · {fmtInt(rep.rows.length)} строк</span>}
+        {rep && <span className="a-hint">{priceRows.length > 0 && !priceSaved && 'Файл открыт для сверки · '}{rep.name} · {dayjs(rep.from).format('DD.MM')}–{dayjs(rep.to).format('DD.MM.YYYY')} · {fmtInt(rep.rows.length)} строк</span>}
         {busy && <span className="a-hint">{busy}</span>}
       </div></div>
 
       {error && <div className="c-msg bad">{error}</div>}
       {!wb && <TaxPeriods cabinet={cabinet} />}
+      {canSavePrices && (imports.length > 0 || importsError) && (
+        <div className="a-card" style={{ padding: 14, marginBottom: 12 }}>
+          <b>Сохранённые предельные цены</b>
+          {importsError && <p className="a-hint" role="status">Не удалось загрузить историю отчётов.</p>}
+          {imports.length > 0 && <div className="a-scroll"><table className="a-t s-slice">
+            <thead><tr><th>Отчёт</th><th>Период принятых строк</th><th>Сохранено, МСК</th><th className="r">Строк принято</th></tr></thead>
+            <tbody>{imports.map(item => <tr key={item.id}>
+              <td>{item.file || 'Начисления Ozon'}</td>
+              <td>{dayjs(item.from).format('DD.MM')}–{dayjs(item.to).format('DD.MM.YYYY')}</td>
+              <td>{new Date(item.savedAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })}</td>
+              <td className="r">{fmtInt(item.rows)}</td>
+            </tr>)}</tbody>
+          </table></div>}
+        </div>
+      )}
       {!rep && (wb ? <Empty>В WB Partners откройте «Финансы → Финансовые отчёты → Отчёты реализации» и загрузите сюда XLSX с детализацией. Сверка использует финансовые даты и начисления. Файл обрабатывается в браузере.</Empty> :
         <Empty>
           <b>Как сверить:</b> в кабинете Ozon откройте <i>Финансы → Начисления</i>, выберите период (до месяца), нажмите «Скачать» и загрузите файл сюда.
