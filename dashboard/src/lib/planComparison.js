@@ -13,6 +13,7 @@ const numbers = new Intl.NumberFormat('ru-RU', { maximumFractionDigits:2 });
 export const formatPlanValue = (value, metric, signed = false) => Number.isFinite(value)
   ? (signed && value > 0 ? '+' : '') + numbers.format(value) + (metric.id === 'spp' ? (signed ? ' п.п.' : '%') : '') : '—';
 const sum = values => values.length && values.every(Number.isFinite) ? values.reduce((n,v) => n+v,0) : null;
+const sumConfigured = values => sum(values.filter(Number.isFinite));
 
 export const moscowDate = () => new Date().toLocaleDateString('sv-SE', { timeZone:'Europe/Moscow' });
 export function monthsInRange(from,to) {
@@ -102,23 +103,26 @@ export function allocatePlan(report, category) {
         Object.fromEntries(members.map(s => [s.id,historicalWeight(report,[s],id,options(m)?.months || root?.months || 3)])));
     }));
     allocationShares[id] = {...marketShares,...storeShares};
-    const fixedShops = m => planShops(m,shops).map(s => direct(s.id,id));
+    const marketTarget = m => root?.quantities?.[id]?.[m] ?? direct(m,id);
+    const storeTarget = shop => options(shop.platform)?.quantities?.[id]?.[shop.id]
+      ?? root?.quantities?.[id]?.[shop.id] ?? direct(shop.id,id);
+    const fixedShops = m => planShops(m,shops).map(storeTarget);
     if (metric.spread) {
       const explicitAll = direct('all',id);
       const {out:markets,conflict} = splitTarget(explicitAll,marketIds.map(m => ({
-        id:m,value:direct(m,id) ?? (fixedShops(m).every(Number.isFinite) ? sum(fixedShops(m)) : null),
+        id:m,value:marketTarget(m) ?? (fixedShops(m).every(Number.isFinite) ? sum(fixedShops(m)) : null),
         minimum:fixedShops(m).reduce((n,v) => n+(v ?? 0),0),weight:marketShares[m],
       })),metric.spread);
       conflicts += Number(conflict);
       const values = {};
       for (const m of marketIds) {
-        const rows = planShops(m,shops).map(s => ({id:s.id,value:direct(s.id,id),weight:storeShares[s.id]}));
+        const rows = planShops(m,shops).map(s => ({id:s.id,value:storeTarget(s),weight:storeShares[s.id]}));
         const part = splitTarget(markets[m],rows,metric.spread);
         conflicts += Number(part.conflict);
         Object.assign(values,part.out);
-        values[m] = markets[m] ?? sum(rows.map(r => part.out[r.id]));
+        values[m] = markets[m] ?? sumConfigured(Object.values(part.out));
       }
-      values.all = explicitAll ?? sum(marketIds.map(m => values[m]));
+      values.all = explicitAll ?? sumConfigured(marketIds.map(m => values[m]));
       result[id] = values;
     } else {
       const all = direct('all',id) ?? checkOf('all');
@@ -145,8 +149,8 @@ function monthlyTarget(report, metric, scope, day, allocation) {
   if (metric.spread && ['all','ozon','wb'].includes(scope)) {
     const children = shops.map(shop => allocation.result[metric.id][shop.id]);
     // Сумма дневных целей совпадает с магазинами, если месячная цель полностью распределена.
-    if (Number.isFinite(value) && Math.abs((sum(children) ?? -1)-value)<0.001) {
-      return {value:sum(children.map(target => apportioned({[metric.id]:target},metric,day))),weight:null};
+    if (Number.isFinite(value) && Math.abs((sumConfigured(children) ?? -1)-value)<0.001) {
+      return {value:sumConfigured(children.map(target => apportioned({[metric.id]:target},metric,day))),weight:null};
     }
   }
   return {value:apportioned({[metric.id]:value},metric,day),weight};

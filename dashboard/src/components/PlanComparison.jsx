@@ -32,6 +32,7 @@ export function usePlanReports({ enabled, from, to, category, bundle = 'all' }) 
   return { reports:current?.reports, error:current?.error, reload:() => setRetry(n => n+1) };
 }
 
+const numericEntries = entries => Object.fromEntries(Object.entries(entries).filter(([,value]) => value !== '').map(([id,value]) => [id,Number(value)]));
 const SCOPES = [['all','Все площадки'],['ozon','Весь Ozon'],['wb','Весь WB']];
 const scopeOf = identity => identity.bundle === 'all' ? identity.market : identity.bundle + (identity.market === 'wb' ? '_wb' : '');
 
@@ -51,6 +52,7 @@ function GoalFields({ reports, month, setMonth, report, goal, category, identity
   const [values,setValues] = useState(() => Object.fromEntries(PLAN_METRICS.map(m => [m.id,goal?.[m.id] ?? ''])));
   const [months,setMonths] = useState(goal?.allocation?.months || 3);
   const [weights,setWeights] = useState(goal?.allocation?.weights || {});
+  const [quantities,setQuantities] = useState(goal?.allocation?.quantities || {});
   const [history,setHistory] = useState(report.history);
   const [historyError,setHistoryError] = useState(false);
   const [previewMetric,setPreviewMetric] = useState('orders');
@@ -66,7 +68,8 @@ function GoalFields({ reports, month, setMonth, report, goal, category, identity
     return () => controller.abort();
   },[aggregate,report.history,month,category]);
   const targets = Object.fromEntries(Object.entries(values).map(([field,value]) => [field,value === '' ? null : Number(value)]));
-  const allocation = {months,weights:Object.fromEntries(Object.entries(weights).filter(([,v]) => v !== '').map(([id,v]) => [id,Number(v)]))};
+  const allocation = { months, weights:numericEntries(weights),
+    quantities:Object.fromEntries(Object.entries(quantities).map(([field, entries]) => [field,numericEntries(entries)])) };
   const paths = report.targets?.[identity.bundle] || {};
   const markets = paths[category] || {};
   const previewReport = { ...report, history, targets:{...report.targets,[identity.bundle]:{...paths,[category]:{
@@ -75,6 +78,7 @@ function GoalFields({ reports, month, setMonth, report, goal, category, identity
   const preview = allocatePlan(previewReport,category);
   const storeList = planShops(scope,shops);
   const metric = PLAN_METRICS.find(metric => metric.id === previewMetric);
+  const countMetric = metric.spread === 1;
   const marketList = [['ozon','Ozon'],['wb','WB']].filter(([id]) => storeList.some(s => s.platform === id));
   const rows = aggregate ? marketList.flatMap(([id,name]) => [
     ...(scope === 'all' ? [{id,label:name, market:true}] : []),
@@ -119,16 +123,25 @@ function GoalFields({ reports, month, setMonth, report, goal, category, identity
       </div>
       {!history && <p className="a-hint">{historyError ? 'История недоступна. Для оставшихся кабинетов используются равные доли.' : 'Загружаем историю для расчёта долей…'}</p>}
       <div className="a-scroll"><table className="a-t">
-        <thead><tr><th>Площадка / магазин</th><th>Доля, %</th><th>Задать долю, %</th><th>План на месяц</th></tr></thead>
-        <tbody>{rows.map(row => <tr key={row.id}>
-          <td style={!row.market && scope === 'all' ? {paddingInlineStart:26} : undefined}>{row.label}</td>
-          <td>{(100*(preview.shares[metric.id][row.id] ?? 0)).toLocaleString('ru-RU',{maximumFractionDigits:2})}</td>
-          <td><input className="a-input" aria-label={`Доля · ${row.label}`} type="number" step="0.01" min="0" max="100"
-            placeholder="Авто" value={weights[row.id] ?? ''} disabled={status.busy} onChange={e => setWeights(p => ({...p,[row.id]:e.target.value}))} /></td>
-          <td>{formatPlanValue(preview.result[metric.id][row.id],metric)}</td>
-        </tr>)}</tbody>
+        <thead><tr><th>Площадка / магазин</th><th>Доля, %</th><th>Задать долю, %</th>{countMetric && <th>Задать количество, шт.</th>}<th>План на месяц</th></tr></thead>
+        <tbody>{rows.map(row => {
+          const values = preview.result[metric.id];
+          const parent = values[row.market ? 'all' : row.platform];
+          const share = parent > 0 && Number.isFinite(values[row.id])
+            ? values[row.id] / parent : preview.shares[metric.id][row.id];
+          return <tr key={row.id}>
+            <td style={!row.market && scope === 'all' ? {paddingInlineStart:26} : undefined}>{row.label}</td>
+            <td>{(100*(share ?? 0)).toLocaleString('ru-RU',{maximumFractionDigits:2})}</td>
+            <td><input className="a-input" aria-label={`Доля · ${row.label}`} type="number" step="0.01" min="0" max="100"
+              placeholder="Авто" value={weights[row.id] ?? ''} disabled={status.busy} onChange={e => setWeights(p => ({...p,[row.id]:e.target.value}))} /></td>
+            {countMetric && <td><input className="a-input" aria-label={`Количество · ${row.label}`} type="number" step="1" min="0" max="100000000"
+              placeholder="Авто" value={quantities[metric.id]?.[row.id] ?? ''} disabled={status.busy}
+              onChange={e => setQuantities(prev => ({...prev,[metric.id]:{...prev[metric.id],[row.id]:e.target.value}}))} /></td>}
+            <td>{formatPlanValue(values[row.id],metric)}</td>
+          </tr>;
+        })}</tbody>
       </table></div>
-      <p className="a-hint">У магазинов с собственной целью действует введённое значение. Остаток распределяется по долям. Если истории нет ни у одного участника, используются равные доли.</p>
+      <p className="a-hint">Заданное количество фиксирует цель в штуках. Остаток общего плана распределяется по долям. Чтобы план появился при вводе только доли, задайте общую цель для выбранной метрики.</p>
     </div> : <p className="a-hint">Пустое поле берёт цель из распределения площадки или общего плана, если он задан.</p>}
     {!!preview.conflicts && <p className="a-hint" role="status">По некоторым метрикам общий план расходится с вручную заданными целями. Проверьте сумму целей площадок и магазинов.</p>}
     {status.error && <p role="alert" className="s-down">{status.error}</p>}

@@ -87,8 +87,11 @@ router.get('/', wrap(async req => {
     ])),
   ])) : undefined;
   const aggregate = targets?.all?.[category];
-  const usesHistory = ['all','ozon','wb'].some(market => ['orders','orderRub','buyouts','buyoutRub'].some(metric =>
-    Number.isFinite(aggregate?.[market]?.[metric])));
+  const usesHistory = MARKETS.some(market => {
+    const goal = aggregate?.[market];
+    return ['orders','orderRub','buyouts','buyoutRub'].some(metric => Number.isFinite(goal?.[metric]))
+      || Object.values(goal?.allocation?.quantities || {}).some(counts => Object.keys(counts).length > 0);
+  });
   const history = usesHistory ? await planHistory(eligible,month,category,ctx) : undefined;
   return { ...fact, dates, bundles, to: closed.at(-1) || null, goals: goalsByPath[category] || {}, goalsByPath,
     ...(detailed ? { targets, cabinetOptions, history } : {}), _categoryFiltered: !!ctx };
@@ -120,7 +123,7 @@ router.post('/', wrap(async req => {
     patch = { orders, payout };
   }
   if (req.body.allocation !== undefined && bundle === 'all' && volume === 'orders') {
-    const { months, weights } = req.body.allocation || {};
+    const { months, weights, quantities = {} } = req.body.allocation || {};
     const groups = [
       ...(market === 'all' ? [['ozon','wb']] : []),
       ...MARKETS.filter(id => id !== 'all' && (market === 'all' || id === market))
@@ -134,7 +137,13 @@ router.post('/', wrap(async req => {
     if (groups.some(group => group.reduce((sum,id) => sum + (weights[id] || 0),0) > 100.000001)) {
       throw fail('Сумма ручных долей площадок или магазинов одной площадки превышает 100%');
     }
-    patch.allocation = { months, weights };
+    if (!quantities || typeof quantities !== 'object' || Array.isArray(quantities)
+      || Object.entries(quantities).some(([field, entries]) => !COUNT_FIELDS.has(field)
+        || !entries || typeof entries !== 'object' || Array.isArray(entries)
+        || Object.entries(entries).some(([id,value]) => !ids.has(id) || !Number.isSafeInteger(value) || value < 0 || value > 1e8))) {
+      throw fail('Введите целое количество заказов или выкупов для площадки или магазина');
+    }
+    patch.allocation = { months, weights, ...(Object.keys(quantities).length ? { quantities } : {}) };
   }
   if (!Object.keys(patch).length) throw fail('Укажите цели за месяц');
   const key = keyOf(bundle, month, category, market, volume);

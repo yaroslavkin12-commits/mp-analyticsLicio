@@ -50,3 +50,32 @@ test('Фиксированная ручная доля применяется с
   const {result} = allocatePlan(data,category);
   assert.deepEqual(result.orders,{all:100,ozon:60,wb:40,defly:24,alex:36,defly_wb:40});
 });
+
+test('Количество WB фиксируется отдельно для заказов и выкупов и оставляет Ozon остаток', async () => {
+  const {allocatePlan,preparePlanComparison,PLAN_METRICS} = await model;
+  const data = report({ all:{[category]:{all:{orders:101,buyouts:80,allocation:{
+    months:1,weights:{wb:40},quantities:{orders:{wb:32,defly:60},buyouts:{defly_wb:25}},
+  }}}} });
+  const result = allocatePlan(data,category).result;
+  assert.deepEqual(result.orders,{all:101,ozon:69,wb:32,defly:60,alex:9,defly_wb:32});
+  assert.equal(result.buyouts.wb,25);
+  assert.equal(result.buyouts.ozon,55);
+  const wb = preparePlanComparison([data],category,'wb');
+  assert.equal(wb(PLAN_METRICS[0],data.dates).plan,32);
+});
+
+test('Отдельное количество кабинета видно в итогах WB без общей цели', async () => {
+  const {allocatePlan,preparePlanComparison,PLAN_METRICS} = await model;
+  const data = report({ all:{[category]:{wb:{allocation:{
+    months:1,weights:{},quantities:{orders:{defly_wb:31}},
+  }}}} });
+  data.shops.push({id:'alex_wb',platform:'wb',daily:[]});
+  const result = allocatePlan(data,category).result.orders;
+  assert.equal(result.wb,31);
+  assert.equal(result.all,31);
+  assert.equal(result.alex_wb,null);
+  assert.equal(result.ozon,null);
+  const wb = preparePlanComparison([data],category,'wb');
+  assert.equal(wb(PLAN_METRICS[0],data.dates).plan,31);
+  assert.equal(wb(PLAN_METRICS[0],data.dates.slice(0,7)).plan,7);
+});

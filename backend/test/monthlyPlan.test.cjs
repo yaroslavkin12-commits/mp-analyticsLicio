@@ -71,3 +71,17 @@ test('Сохраняет доли отдельно от целей и возвр
   const invalid = await request('post',{...scope,targets:{orders:100},allocation:{months:1,weights:{ozon:65,wb:60}},revision:1});
   assert.equal(invalid.code,400);
 });
+
+test('Сохраняет количество WB по метрике и отклоняет дроби и чужие кабинеты', async () => {
+  const scope = {bundle:'all',month:'2026-12',market:'wb',category:'Аксессуары'};
+  const allocation = {months:2,weights:{defly_wb:50},quantities:{orders:{defly_wb:42},buyouts:{defly_wb:0}}};
+  assert.equal((await request('post',{...scope,targets:{orders:null},allocation,revision:0})).code,200);
+  const {data} = await request('get',{...scope,layout:'table'});
+  assert.deepEqual(data.targets.all['Аксессуары'].wb.allocation,allocation);
+  for (const orders of [{defly_wb:1.5},{defly:12}]) {
+    const invalid = {...allocation,quantities:{orders}};
+    assert.equal((await request('post',{...scope,targets:{orders:null},allocation:invalid,revision:1})).code,400);
+  }
+  assert.equal((await request('post',{...scope,targets:{orders:null},allocation:{...allocation,quantities:{}},revision:1})).code,200);
+  assert.equal((await request('get',{...scope,layout:'table'})).data.targets.all['Аксессуары'].wb.allocation.quantities,undefined);
+});
