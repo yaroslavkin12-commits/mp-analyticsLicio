@@ -1190,7 +1190,7 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
             {loading && <span className="a-hint">обновляем…</span>}
           </div>
         </div>
-        <Rnp cabinet={cabinet} active={active} search={search} data={data} arts={filtered} fin={fin?.pnl || null} finPrev={fin?.pnlPrev || null} prevDates={prevDates}
+        <Rnp cabinet={cabinet} data={data} arts={filtered} fin={fin?.pnl || null} finPrev={fin?.pnlPrev || null} prevDates={prevDates}
           forecast={builderForecast} shareAt={builderShareAt} coefOf={builderCoef} tax={tax} />
       </div>
     );

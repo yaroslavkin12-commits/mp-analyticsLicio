@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import dayjs from 'dayjs';
+import MonthlyPlanGrid from '../components/MonthlyPlanGrid';
 import PlanMetricsPicker, { usePlanMetrics } from '../components/PlanMetricsPicker';
 import CategoryNav from '../components/CategoryNav';
 import DateRangePicker from '../components/DateRangePicker';
 import QuickPeriods from '../components/QuickPeriods';
-import { PlanFactValue, PlanGoalForm, usePlanReports } from '../components/PlanComparison';
+import { PlanGoalForm, usePlanReports } from '../components/PlanComparison';
 import { useReadOnly } from '../lib/AccessContext';
-import { formatPlanValue, moscowDate, planIdentity, preparePlanComparison } from '../lib/planComparison';
+import { moscowDate, planIdentity, planShops } from '../lib/planComparison';
 import { bucketsOf } from './SalesAnalytics';
 import './ads2.css';
 import './sales.css';
@@ -29,7 +30,7 @@ export default function MonthlyPlanTable({ cabinet, active = true, onDashboard, 
     const now = dayjs(moscowDate());
     return [now.startOf('month').format('YYYY-MM-DD'),now.endOf('month').format('YYYY-MM-DD')];
   });
-  const [scope,setScope] = useState(cabinet);
+  const [scope,setScope] = useState('all');
   const [category,setCategory] = useState('');
   const [gran,setGran] = useState('day');
   const [editing,setEditing] = useState(false);
@@ -56,9 +57,12 @@ export default function MonthlyPlanTable({ cabinet, active = true, onDashboard, 
   const select = (setter,value) => { setter(value); setEditing(false); setFeedback(''); };
   const columns = useMemo(() => {
     const dates = (reports || []).flatMap(report => report.dates.filter(day => day >= from && day <= to));
-    return bucketsOf(dates,gran).map(bucket => ({ key:bucket.key, dates:bucket.idx.map(i => dates[i]) }));
+    return bucketsOf(dates,gran).map(bucket => {
+      const days = bucket.idx.map(i => dates[i]);
+      return { key:bucket.key, dates:days, label:caption(days,gran) };
+    });
   },[reports,from,to,gran]);
-  const compare = useMemo(() => preparePlanComparison(reports || [],category,scope),[reports,category,scope]);
+  const visibleShops = useMemo(() => planShops(scope,shops),[scope,shops]);
   const identity = planIdentity(scope,shops);
 
   return <div className="mpui sa-page">
@@ -90,23 +94,8 @@ export default function MonthlyPlanTable({ cabinet, active = true, onDashboard, 
           <div className="a-seg" role="group" aria-label="Разбивка плана">{PERIODS.map(([id,label]) =>
             <button type="button" key={id} aria-pressed={gran === id} className={gran === id ? 'on' : ''} onClick={() => setGran(id)}>{label}</button>)}</div>
         </div>
-        <div className="a-scroll">
-          <table className="a-t no-sh plan-compare-table">
-            <thead>
-              <tr><th rowSpan={2}>Показатель</th>{columns.map(col => <th key={col.key} colSpan={2} scope="colgroup">{caption(col.dates,gran)}</th>)}</tr>
-              <tr>{columns.map(col => <React.Fragment key={col.key}><th scope="col">План</th><th scope="col">Факт</th></React.Fragment>)}</tr>
-            </thead>
-            <tbody>{visibleMetrics.metrics.map(metric => <tr key={metric.id}>
-              <th scope="row">{metric.label}</th>
-              {columns.map(col => {
-                const value = compare(metric,col.dates);
-                return <React.Fragment key={col.key}><td className="n r plan-cell">{formatPlanValue(value.plan,metric)}</td>
-                  <td className="n r"><PlanFactValue comparison={value} metric={metric} variance /></td></React.Fragment>;
-              })}
-            </tr>)}</tbody>
-          </table>
-        </div>
-        <p className="a-hint plan-compare-note">Под фактом показано отклонение от плана за завершённые дни. * Неполные данные. СПП рассчитана по заказам с известной ценой продавца и покупателя.</p>
+        <MonthlyPlanGrid {...{reports,category,scope,columns}} shops={visibleShops} metrics={visibleMetrics.metrics} />
+        <p className="a-hint plan-compare-note">Цвет факта показывает выполнение плана за завершённые дни. * Неполные данные. СПП рассчитана по заказам с известной ценой продавца и покупателя.</p>
       </section>}
   </div>;
 }

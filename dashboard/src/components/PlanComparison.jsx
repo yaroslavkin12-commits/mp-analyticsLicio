@@ -3,10 +3,10 @@ import { getMonthlyPlan, saveMonthlyPlan } from '../api';
 import { allocatePlan, formatPlanValue, monthsInRange, PLAN_METRICS, planIdentity, planShops, savedGoal } from '../lib/planComparison';
 
 const errorMessage = error => error.response?.data?.error || error.message;
-export function usePlanReports({ enabled, from, to, category, view, bundle = 'all' }) {
+export function usePlanReports({ enabled, from, to, category, bundle = 'all' }) {
   const [state,setState] = useState(null);
   const [retry,setRetry] = useState(0);
-  const key = JSON.stringify([from,to,category,view,bundle,retry]);
+  const key = JSON.stringify([from,to,category,bundle,retry]);
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
@@ -19,7 +19,7 @@ export function usePlanReports({ enabled, from, to, category, view, bundle = 'al
       const reports = [];
       for (let i = 0; i < months.length && !controller.signal.aborted; i += 2) {
         reports.push(...await Promise.all(months.slice(i,i+2).map(month =>
-          getMonthlyPlan({bundle,month,category,view,layout:'table'},controller.signal))));
+          getMonthlyPlan({bundle,month,category,layout:'table'},controller.signal))));
       }
       return reports;
     }
@@ -27,7 +27,7 @@ export function usePlanReports({ enabled, from, to, category, view, bundle = 'al
       .then(reports => { if (!controller.signal.aborted) setState({key,reports:reports.map(result => result.data.data)}); })
       .catch(error => { if (!controller.signal.aborted) setState({key,error:errorMessage(error)}); });
     return () => controller.abort();
-  },[enabled,key,from,to,category,view,bundle]);
+  },[enabled,key,from,to,category,bundle]);
   const current = state?.key === key ? state : null;
   return { reports:current?.reports, error:current?.error, reload:() => setRetry(n => n+1) };
 }
@@ -35,7 +35,7 @@ export function usePlanReports({ enabled, from, to, category, view, bundle = 'al
 const SCOPES = [['all','Все площадки'],['ozon','Весь Ozon'],['wb','Весь WB']];
 const scopeOf = identity => identity.bundle === 'all' ? identity.market : identity.bundle + (identity.market === 'wb' ? '_wb' : '');
 
-export function PlanGoalForm({ reports, category, identity, label, view, onSaved, onClose }) {
+export function PlanGoalForm({ reports, category, identity, label, onSaved, onClose }) {
   const [month, setMonth] = useState(() => reports.at(-1)?.dates[0].slice(0,7));
   const [scope,setScope] = useState(() => scopeOf(identity));
   const report = reports.find(r => r.dates[0].startsWith(month));
@@ -43,11 +43,11 @@ export function PlanGoalForm({ reports, category, identity, label, view, onSaved
   const scopes = [...SCOPES.filter(([id]) => id === 'all' || shops.some(s => s.platform === id)),...shops.map(shop => [shop.id,shop.label])];
   const selection = planIdentity(scope,shops) || identity;
   const goal = savedGoal(report, category, selection);
-  return <GoalFields key={month+'|'+scope} {...{reports,month,setMonth,report,goal,category,scopes,scope,setScope,view,onSaved,onClose}}
+  return <GoalFields key={month+'|'+scope} {...{reports,month,setMonth,report,goal,category,scopes,scope,setScope,onSaved,onClose}}
     identity={selection} label={scopes.find(([id]) => id === scope)?.[1] || label} />;
 }
 
-function GoalFields({ reports, month, setMonth, report, goal, category, identity, label, scopes, scope, setScope, view, onSaved, onClose }) {
+function GoalFields({ reports, month, setMonth, report, goal, category, identity, label, scopes, scope, setScope, onSaved, onClose }) {
   const [values,setValues] = useState(() => Object.fromEntries(PLAN_METRICS.map(m => [m.id,goal?.[m.id] ?? ''])));
   const [months,setMonths] = useState(goal?.allocation?.months || 3);
   const [weights,setWeights] = useState(goal?.allocation?.weights || {});
@@ -60,11 +60,11 @@ function GoalFields({ reports, month, setMonth, report, goal, category, identity
   useEffect(() => {
     if (!aggregate || report.history) return;
     const controller = new AbortController();
-    getMonthlyPlan({bundle:'all',month,category,layout:'table',projection:'allocation',view},controller.signal)
+    getMonthlyPlan({bundle:'all',month,category,layout:'table',projection:'allocation'},controller.signal)
       .then(result => {if (!controller.signal.aborted) setHistory(result.data.data.history || {});})
       .catch(() => {if (!controller.signal.aborted) setHistoryError(true);});
     return () => controller.abort();
-  },[aggregate,report.history,month,category,view]);
+  },[aggregate,report.history,month,category]);
   const targets = Object.fromEntries(Object.entries(values).map(([field,value]) => [field,value === '' ? null : Number(value)]));
   const allocation = {months,weights:Object.fromEntries(Object.entries(weights).filter(([,v]) => v !== '').map(([id,v]) => [id,Number(v)]))};
   const paths = report.targets?.[identity.bundle] || {};
@@ -135,15 +135,4 @@ function GoalFields({ reports, month, setMonth, report, goal, category, identity
     <div className="a-bar"><button type="submit" className="a-btn primary" disabled={status.busy}>{status.busy ? 'Сохраняем…' : 'Сохранить план'}</button>
       <button type="button" className="a-btn ghost" disabled={status.busy} onClick={onClose}>Отмена</button></div>
   </form>;
-}
-
-export function PlanFactValue({ comparison, metric, variance = false }) {
-  const { fact, difference, partial, plan, elapsedPlan } = comparison;
-  const color = difference == null ? '' : difference >= 0 ? 'plan-fact-good' : 'plan-fact-bad';
-  const label = partial ? 'Часть данных за период отсутствует'
-    : elapsedPlan !== plan && Number.isFinite(elapsedPlan) ? 'План за прошедшие дни: ' + formatPlanValue(elapsedPlan,metric) : undefined;
-  return <span className={color} title={label}>
-    {formatPlanValue(fact,metric)}{partial && Number.isFinite(fact) && <sup>*</sup>}
-    {variance && difference != null && <small className="plan-fact-variance">{formatPlanValue(difference,metric,true)}</small>}
-  </span>;
 }

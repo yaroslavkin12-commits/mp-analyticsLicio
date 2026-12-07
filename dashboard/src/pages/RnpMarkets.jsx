@@ -1,4 +1,3 @@
-import { RnpPlanControls, RnpPlanRows, RnpPlanStatus, useRnpPlan } from '../components/RnpPlan';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { getSalesMarkets } from '../api';
 import ArtSearch from '../components/ArtSearch';
@@ -57,7 +56,7 @@ function reading(shops, indices, metric, field) {
   };
 }
 
-function RnpMarketsTable({ data, scope, gran, bucketsOf, plan }) {
+function RnpMarketsTable({ data, scope, gran, bucketsOf }) {
   const { dates, shops } = data;
   const scroll = useRef(null);
   const buckets = useMemo(() => bucketsOf(dates, gran), [dates, gran, bucketsOf]);
@@ -138,7 +137,6 @@ function RnpMarketsTable({ data, scope, gran, bucketsOf, plan }) {
             {incompleteDays[i] ? <small>неполный</small> : gran === 'week' && <small>до {last.slice(5).split('-').reverse().join('.')}</small>}
           </th>)}
         </tr></thead>
-        <RnpPlanRows {...{plan,dates,buckets}} />
         {SECTIONS.map(([title,metrics]) => <tbody className="rnp-sec" key={title}>
           <tr className="rnp-sech"><td colSpan={4 + buckets.length}>
             <button type="button" className="rnp-secb" aria-expanded={!closed[title]} onClick={() => setClosed(p => ({...p,[title]:!p[title]}))}>
@@ -183,8 +181,6 @@ export default function RnpMarkets({ scope, search, setSearch, dateFrom, dateTo,
     }, 5 * 60 * 1000);
     return () => { clearTimeout(timer); clearInterval(interval); controller?.abort(); };
   },[active,scope,dateFrom,dateTo,search,category,requestKey]);
-  const ready = !!data && !status.loading && !status.error && status.key === requestKey;
-  const plan = useRnpPlan({ active, allowed:!search.trim(), dates:ready ? data.dates : [], category, scope });
   const categories = data?.categories || [];
   const childrenOf = parent => categories.flatMap(path => {
     const prefix = parent ? parent + SEP : '';
@@ -205,12 +201,10 @@ export default function RnpMarkets({ scope, search, setSearch, dateFrom, dateTo,
     <div className="a-bar rnp-market-tools">
       <span className="a-seg" role="group" aria-label="Разбивка по времени">{PERIODS.map(([id,label]) =>
         <button key={id} type="button" aria-pressed={gran === id} className={gran === id ? 'on' : ''} onClick={() => setGran(id)}>{label}</button>)}</span>
-      <RnpPlanControls plan={plan} />
     </div>
-    {ready && <RnpPlanStatus plan={plan} />}
     {status.loading || status.key !== requestKey ? <div className="a-empty" role="status">Загружаем данные кабинетов…</div>
       : status.error ? <div className="a-empty" role="alert">{status.error} <button type="button" className="a-btn" onClick={() => setRetry(n => n+1)}>Повторить</button></div>
-      : data?.shops.length && (data.matched || (!search.trim() && !category)) ? <RnpMarketsTable {...{data,scope,gran,bucketsOf,plan}} />
+      : data?.shops.length && (data.matched || (!search.trim() && !category)) ? <RnpMarketsTable {...{data,scope,gran,bucketsOf}} />
       : <div className="a-empty">{search.trim() || category ? 'По выбранным фильтрам товары не найдены.' : 'Данные выбранных кабинетов недоступны.'}</div>}
   </div>;
 }

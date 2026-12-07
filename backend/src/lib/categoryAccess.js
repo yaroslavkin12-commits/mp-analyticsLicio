@@ -256,7 +256,7 @@ function middleware() {
     if (!journalWrite && !scopedWrite && !INDEXED[path] && !EXTRA.includes(path)) return res.status(403).json({ success:false, error:'Этот раздел недоступен в вашем профиле' });
     if(['/sales/summary','/sales/markets','/plan/monthly','/plan/ozon','/plan/ozon/execution'].includes(path)){
       try{
-        if (path === '/plan/monthly' && !scope.pages.includes(req.query.view === 'rnp' && req.query.layout === 'table' ? 'rnp' : 'plan')) return res.status(403).json({success:false,error:'Нет доступа к плану'});
+        if (path === '/plan/monthly' && !scope.pages.includes('plan')) return res.status(403).json({success:false,error:'Нет доступа к плану'});
         if (path === '/sales/markets') {
           const rnp = req.query.layout === 'rnp';
           if (!scope.pages.includes(rnp ? 'rnp' : 'sales')) {
