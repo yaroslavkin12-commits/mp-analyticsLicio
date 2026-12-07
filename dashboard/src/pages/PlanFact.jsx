@@ -8,6 +8,7 @@ import { planTotal as total } from '../lib/planEvaluation';
 import PlanExecution from './PlanExecution';
 import PlanDashboard from './PlanDashboard';
 import MonthlyPlan from './MonthlyPlan';
+import MonthlyPlanTable from './MonthlyPlanTable';
 import './ads2.css';
 import './plan.css';
 
@@ -39,10 +40,11 @@ function AllocationTable({row:r}) {
 }
 export default function PlanFact(props) {
   const [history, setHistory] = useState(false);
+  const [dashboard,setDashboard] = useState(false);
   if (props.cabinet === 'licio') return <LegacyPlan {...props} />;
-  return history
-    ? <LegacyPlan {...props} onMonthly={() => setHistory(false)} />
-    : <MonthlyPlan key={props.cabinet} {...props} onHistory={() => setHistory(true)} />;
+  if (history) return <LegacyPlan {...props} onMonthly={() => setHistory(false)} />;
+  if (dashboard) return <MonthlyPlan key={props.cabinet} {...props} onTable={() => setDashboard(false)} onHistory={() => setHistory(true)} />;
+  return <MonthlyPlanTable key={props.cabinet} {...props} onDashboard={() => setDashboard(true)} onHistory={() => setHistory(true)} />;
 }
 
 function LegacyPlan({ active = true, cabinet, onMonthly }) {

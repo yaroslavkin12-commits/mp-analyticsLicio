@@ -704,3 +704,26 @@
 .mpui .rnp-market-tools{margin:10px 0 6px}
 .mpui .rnp-market-subrow .rnp-m{padding-inline-start:24px;color:var(--a-ink3)}
 .mpui .rnp-coverage-mark{color:var(--a-warn);margin-inline-start:2px}
+.mpui .rnp-drill{border:0;background:none;color:inherit;cursor:pointer;padding:0;text-align:left;width:100%;font:inherit}
+.mpui .rnp-drill:hover{color:var(--a-accent)}
+.mpui .rnp-drill span{display:inline-block;width:10px;color:var(--a-ink3)}
+
+.mpui .plan-compare-card{margin-top:12px}
+.mpui .plan-compare-toolbar,.mpui .plan-compare-editor{padding:12px 14px}
+.mpui .plan-compare-editor{margin:12px 0}
+.mpui .plan-compare-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;margin:12px 0}
+.mpui .plan-compare-fields label{display:grid;align-content:space-between;gap:6px;color:var(--a-ink2)}
+.mpui .plan-compare-fields input{width:100%;min-width:0}
+.mpui table.a-t.plan-compare-table{min-width:100%;width:max-content;border-collapse:separate;border-spacing:0}
+.mpui .plan-compare-table th,.mpui .plan-compare-table td{min-width:78px;text-align:right}
+.mpui .plan-compare-table thead th[colspan]{text-align:center;background:var(--a-panel2)}
+.mpui .plan-compare-table th:first-child:not([scope=col]),.mpui .plan-compare-table tbody th{position:sticky;left:0;z-index:2;background:var(--a-panel);text-align:left;min-width:180px}
+.mpui .plan-compare-table .plan-cell{color:var(--a-ink3)}
+.mpui .plan-compare-note{margin:9px 14px}
+.mpui .plan-fact-good,.mpui .plan-fact-bad{display:inline-block;padding:2px 6px;border-radius:4px}
+.mpui .plan-fact-good{color:var(--a-good);background:color-mix(in srgb,var(--a-good) 14%,transparent)}
+.mpui .plan-fact-bad{color:var(--a-bad);background:color-mix(in srgb,var(--a-bad) 14%,transparent)}
+.mpui .plan-fact-variance{display:block;font-size:10px}
+.mpui .rnp-plan-section .rnp-sech td{background:var(--a-accent-soft);color:var(--a-accent);padding:4px 10px}
+.mpui .rnp-plan-target td{color:var(--a-ink3)}
+.mpui .rnp-plan-result td{border-bottom-color:var(--a-line2)}

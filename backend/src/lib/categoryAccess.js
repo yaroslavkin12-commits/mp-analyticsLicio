@@ -160,7 +160,7 @@ function projection(path, data, ctx) {
   if(path==='/sales/summary')return { ...pick(data,['from','to','pFrom','pTo']),shops:data.shops.filter(s=>ctx.contexts[s.id])};
   if (path === '/plan/monthly') {
     if (!data._categoryFiltered) throw Error('Нужен ограниченный факт');
-    return pick(data, ['shops','categories','dates','to','goals','goalsByPath','bundles']);
+    return pick(data, ['shops','categories','dates','to','goals','goalsByPath','bundles','targets','cabinetOptions']);
   }
   if(path==='/plan/ozon')return require('./scopedReports').planState(data,ctx.contexts);
   if(path==='/plan/ozon/execution'){if(!data._categoryFiltered)throw Error('Нужен ограниченный факт');return pick(data,['snapshot','revision','from','to','requestedTo','shops','asOf','future','provisional','elapsedDays','evaluatedAtMoscow']);} // Факт рассчитывается только из разрешённых артикулов в ozonPlanData.
@@ -256,7 +256,7 @@ function middleware() {
     if (!journalWrite && !scopedWrite && !INDEXED[path] && !EXTRA.includes(path)) return res.status(403).json({ success:false, error:'Этот раздел недоступен в вашем профиле' });
     if(['/sales/summary','/sales/markets','/plan/monthly','/plan/ozon','/plan/ozon/execution'].includes(path)){
       try{
-        if (path === '/plan/monthly' && !scope.pages.includes('plan')) return res.status(403).json({success:false,error:'Нет доступа к плану'});
+        if (path === '/plan/monthly' && !scope.pages.includes(req.query.view === 'rnp' && req.query.layout === 'table' ? 'rnp' : 'plan')) return res.status(403).json({success:false,error:'Нет доступа к плану'});
         if (path === '/sales/markets') {
           const rnp = req.query.layout === 'rnp';
           if (!scope.pages.includes(rnp ? 'rnp' : 'sales')) {

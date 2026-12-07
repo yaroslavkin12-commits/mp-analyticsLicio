@@ -1,4 +1,5 @@
 const express = require('express');
+const { createHash } = require('node:crypto');
 const dayjs = require('dayjs');
 const { query } = require('../db');
 const { listCabinets } = require('../config/cabinets');
@@ -16,7 +17,15 @@ const wrap = fn => async (req, res) => {
     res.status(e.status || 500).json({ success: false, error: e.status ? e.message : 'Не удалось получить или сохранить месячный план' });
   }
 };
-const keyOf = (bundle, month, category, market, volume) => `plan:monthly:v1:${JSON.stringify(volume === 'buyouts' ? [bundle, month, category, market, volume] : [bundle, month, category, market])}`;
+const PREFIX = 'plan:monthly:v1:';
+const prefixOf = (bundle, month) => PREFIX + JSON.stringify([bundle, month]).slice(0, -1) + ',';
+function keyOf(bundle, month, category, market, volume) {
+  const encode = path => PREFIX + JSON.stringify(volume === 'buyouts' ? [bundle, month, path, market, volume] : [bundle, month, path, market]);
+  const legacy = encode(category);
+  return [...legacy].length <= 128 ? legacy : encode('#' + createHash('sha256').update(category).digest('hex'));
+}
+const TARGET_FIELDS = ['orders', 'orderRub', 'buyouts', 'buyoutRub', 'spp', 'check', 'payout'];
+const COUNT_FIELDS = new Set(['orders','buyouts']);
 const cabinetList = () => listCabinets().filter(s => s.family === 'defly' && s.connected && ['ozon', 'wb'].includes(s.platform));
 const bundleOf = s => s.id.replace(/_wb$/, '');
 const contains = (path, parent) => path === parent || path.startsWith(parent + ' / ');
@@ -34,44 +43,87 @@ router.get('/', wrap(async req => {
   const ctx = req.categoryContexts;
   const visible = shops.filter(s => !ctx || ctx[s.id]);
   if (!visible.length) throw fail('Нет доступа к этому кабинету', 403);
-  const canSeeGoal = (path, market) => {
-    const targets = shops.filter(s => market === 'all' || market === s.platform);
+  const detailed = req.query.layout === 'table';
+  const cabinetOptions = cabinetList().filter(s => !ctx || ctx[s.id]).map(({id,label,platform}) => ({id,label,platform}));
+  const bundles = [...new Map(cabinetOptions.map(s => [bundleOf(s), { id: bundleOf(s), label: s.label.replace(/ WB$/, '') }])).values()];
+  const prefixes = [...new Set([bundle, ...(detailed ? visible.map(bundleOf) : [])])].map(id => prefixOf(id, month));
+  const canSeeGoal = (id, path, market) => {
+    const targets = shops.filter(s => (id === 'all' || bundleOf(s) === id) && (market === 'all' || market === s.platform));
     return targets.length && targets.every(s => !ctx || (ctx[s.id] && (
       ctx[s.id].scope.allCategories || (path && ctx[s.id].scope.paths.some(p => contains(path, p)))
     )));
   };
-  const prefix = 'plan:monthly:v1:' + JSON.stringify([bundle, month]).slice(0, -1) + ',';
   const start = dayjs(month + '-01');
-  const to = [start.endOf('month').format('YYYY-MM-DD'), cutoff()].sort()[0];
+  const to = [start.endOf('month').format('YYYY-MM-DD'), (detailed ? dayjs(cutoff()).add(1, 'day').format('YYYY-MM-DD') : cutoff())].sort()[0];
   const dates = Array.from({ length: start.daysInMonth() }, (_, i) => start.add(i, 'day').format('YYYY-MM-DD'));
   const closed = dates.filter(d => d <= to);
   const [stored, fact] = await Promise.all([
-    query('SELECT key, value FROM app_settings WHERE starts_with(key, $1)', [prefix]),
-    planFacts(visible, closed.length ? closed : [dates[0]], category, ctx),
+    query(`SELECT key, value FROM app_settings
+      WHERE EXISTS (SELECT 1 FROM unnest($1::text[]) AS p(prefix) WHERE starts_with(key,p.prefix))`, [prefixes]),
+    planFacts(visible, closed.length ? closed : [dates[0]], category, ctx, { detailed }),
   ]);
   if (!closed.length) for (const shop of fact.shops) { shop.daily = []; shop.byPath = {}; }
-  const goalsByPath = Object.create(null);
+  const storedTargets = Object.create(null);
   for (const row of stored) {
-    const [, , path, market, unit = 'orders'] = JSON.parse(row.key.slice('plan:monthly:v1:'.length));
-    if (unit !== volume || !MARKETS.includes(market) || !canSeeGoal(path, market)) continue;
-    (goalsByPath[path] ||= {})[market] = JSON.parse(row.value);
+    const [id, , keyPath, market, unit = 'orders'] = JSON.parse(row.key.slice(PREFIX.length));
+    const { _category, ...goal } = JSON.parse(row.value);
+    const path = _category ?? keyPath;
+    if (!MARKETS.includes(market) || !canSeeGoal(id, path, market)) continue;
+    const goalByUnit = (((storedTargets[id] ||= Object.create(null))[path] ||= Object.create(null))[market] ||= Object.create(null));
+    goalByUnit[unit] = { ...goal, revision: goal.revision ?? 0 };
   }
-  const bundles = [...new Map(cabinetList().filter(s => !ctx || ctx[s.id]).map(s => [bundleOf(s), { id: bundleOf(s), label: s.label.replace(/ WB$/, '') }])).values()];
-  return { ...fact, dates, bundles, to: closed.at(-1) || null, goals: goalsByPath[category] || {}, goalsByPath, _categoryFiltered: !!ctx };
+  const goalsByPath = Object.fromEntries(Object.entries(storedTargets[bundle] || {}).map(([path, markets]) => [
+    path, Object.fromEntries(Object.entries(markets).flatMap(([market, goals]) => goals[volume] ? [[market, goals[volume]]] : [])),
+  ]));
+  const targets = detailed ? Object.fromEntries(Object.entries(storedTargets).map(([id, paths]) => [
+    id, Object.fromEntries(Object.entries(paths).map(([path, markets]) => [
+      path, Object.fromEntries(Object.entries(markets).map(([market, units]) => [
+        market, { buyouts:units.buyouts?.orders ?? null, revision:0, ...units.orders },
+      ])),
+    ])),
+  ])) : undefined;
+  return { ...fact, dates, bundles, to: closed.at(-1) || null, goals: goalsByPath[category] || {}, goalsByPath,
+    ...(detailed ? { targets, cabinetOptions } : {}), _categoryFiltered: !!ctx };
 }));
 
 router.post('/', wrap(async req => {
   const { bundle, month, category, market, volume, shops } = requestScope(req.body || {});
+  if (req.categoryContexts) throw fail('Планы доступны только для просмотра', 403);
   if (!shops.some(s => market === 'all' || market === s.platform)) throw fail('Площадка не подключена');
-  const { orders, payout, revision } = req.body;
-  if (!Number.isSafeInteger(orders) || orders < 0 || orders > 1e8 || !Number.isFinite(payout) || payout <= 0 || payout > 1e8 || !Number.isSafeInteger(revision) || revision < 0) throw fail('Введите целое число заказов и положительное поступление за выкуп');
-  const value = { orders, payout, revision: revision + 1 };
-  const [saved] = await query(`INSERT INTO app_settings AS current_plan (key, value, updated_at)
-    SELECT $1, $2, NOW() WHERE $3::int = 0 OR EXISTS (SELECT 1 FROM app_settings WHERE key = $1)
-    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
-    WHERE (current_plan.value::jsonb->>'revision')::int = $3
-    RETURNING key`, [keyOf(bundle, month, category, market, volume), JSON.stringify(value), revision]);
+  const { revision, targets } = req.body;
+  if (!Number.isSafeInteger(revision) || revision < 0 || revision >= 2147483647) throw fail('Обновите данные плана перед сохранением');
+  let patch;
+  if (targets && volume === 'orders') {
+    patch = {};
+    for (const field of TARGET_FIELDS) {
+      if (!Object.hasOwn(targets, field)) continue;
+      const value = targets[field];
+      const limit = field === 'spp' ? 100 : 1e8;
+      if (value !== null && (!Number.isFinite(value) || value < 0 || value > limit || (COUNT_FIELDS.has(field) && !Number.isInteger(value)))) {
+        throw fail('Проверьте значения целей за месяц');
+      }
+      patch[field] = value;
+    }
+  } else {
+    const { orders, payout } = req.body;
+    if (!Number.isSafeInteger(orders) || orders < 0 || orders > 1e8 || !Number.isFinite(payout) || payout <= 0 || payout > 1e8) {
+      throw fail('Введите целое число в штуках и положительное поступление за выкуп');
+    }
+    patch = { orders, payout };
+  }
+  if (!Object.keys(patch).length) throw fail('Укажите цели за месяц');
+  const key = keyOf(bundle, month, category, market, volume);
+  const payload = JSON.stringify({ ...patch, _category:category, revision:revision + 1 });
+  // Первое сохранение, включая планы без номера версии, и обновление с проверкой версии.
+  const [saved] = revision === 0
+    ? await query(`INSERT INTO app_settings AS current_plan (key,value,updated_at)
+        VALUES ($1,$2,NOW()) ON CONFLICT (key) DO UPDATE
+        SET value = (current_plan.value::jsonb || EXCLUDED.value::jsonb)::text, updated_at = NOW()
+        WHERE COALESCE((current_plan.value::jsonb->>'revision')::int, 0) = 0 RETURNING value`, [key,payload])
+    : await query(`UPDATE app_settings SET value = (value::jsonb || $2::jsonb)::text, updated_at = NOW()
+        WHERE key = $1 AND (value::jsonb->>'revision')::int = $3::int RETURNING value`, [key,payload,revision]);
   if (!saved) throw fail('План уже изменился. Обновите страницу и повторите сохранение.', 409);
+  const { _category, ...value } = JSON.parse(saved.value);
   return value;
 }));
 

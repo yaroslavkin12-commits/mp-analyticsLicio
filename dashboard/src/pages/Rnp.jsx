@@ -1,3 +1,4 @@
+import { RnpPlanControls, RnpPlanRows, RnpPlanStatus, useRnpPlan } from '../components/RnpPlan';
 import FloatingInfo from '../components/FloatingInfo';
 import { accessStorage } from '../lib/accessClient';
 import { resultTint } from '../lib/resultTint';
@@ -209,7 +210,7 @@ export function RnpDelta({ cur, prev, kind, dir }) {
   return <span className={good === null ? '' : good ? 's-up' : 's-down'}>{t}</span>;
 }
 
-export default function Rnp({ cabinet, data, arts, fin, finPrev, forecast, shareAt, coefOf, tax, prevDates }) {
+export default function Rnp({ cabinet, data, arts, fin, finPrev, forecast, shareAt, coefOf, tax, prevDates, active, search }) {
   const dates = data.dates;
   const L = dates.length;
   const [gran, setGran] = useState(() => ld('gran', 'day'));
@@ -414,6 +415,8 @@ export default function Rnp({ cabinet, data, arts, fin, finPrev, forecast, share
   const curKey = curArt ? 'a:' + curArt : node.key;
   const a = curArt ? artBy.get(curArt) : null;
   const title = curArt ? curArt : node.key === '__all' ? (mode === 'groups' ? 'Все группы' : 'Все категории') : node.name;
+  const plan = useRnpPlan({ active, allowed:cabinet !== 'licio' && mode === 'cats' && !search?.trim(),
+    dates, category:node.key.startsWith('c:') ? node.key.slice(2) : '', scope:cabinet, cabinet });
 
   const T = daysOf(curKey, list);
   const tot = bucketSum(T, allIdx, tax);
@@ -528,6 +531,7 @@ export default function Rnp({ cabinet, data, arts, fin, finPrev, forecast, share
             </div>
           )}
         </span>
+        {cabinet !== 'licio' && <RnpPlanControls plan={plan} />}
         <span className="a-hint" style={{ margin: 0 }}>ячейки: зеленее — лучше, краснее — хуже · наведите на прибыль — раскладка{!fin ? ' · начисления Ozon загружаются…' : ''}</span>
       </div>
       {!onlyArt && (
@@ -547,6 +551,7 @@ export default function Rnp({ cabinet, data, arts, fin, finPrev, forecast, share
         <span>{curArt ? (a?.n || a?.short || '') : `${list.length} арт.`}{curArt && a?.cat ? ` · ${a.cat}` : ''}</span>
         {curArt && !onlyArt && <button type="button" className="a-btn ghost" onClick={() => setSelArt('')}>← ко всем артикулам</button>}
       </div>
+      <RnpPlanStatus plan={plan} />
       <div className="a-card rnp-card">
         <div className="a-scroll rnp-scroll" ref={scrollRef}>
           <table className="a-t rnp-t no-sh rnp-one">
@@ -557,6 +562,7 @@ export default function Rnp({ cabinet, data, arts, fin, finPrev, forecast, share
               <th className="r rnp-dyn">Динамика</th>
               {buckets.map(b => { const l = bLabel(b); return <th key={b.key} className={`r rnp-d ${l.we ? 'we' : ''} ${b.partial ? 'part' : ''}`} title={b.partial ? 'Сегодня — день ещё идёт, в подсветке не участвует' : undefined}><div>{l.t}</div><small>{l.s}</small></th>; })}
             </tr></thead>
+            <RnpPlanRows {...{plan,dates,buckets}} />
             {SECTIONS.map(g => {
               const all = shownMets.filter(m => m.g === g);
               if (!all.length) return null;

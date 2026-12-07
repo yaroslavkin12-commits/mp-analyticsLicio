@@ -1,3 +1,4 @@
+import { RnpPlanControls, RnpPlanRows, RnpPlanStatus, useRnpPlan } from '../components/RnpPlan';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { getSalesMarkets } from '../api';
 import ArtSearch from '../components/ArtSearch';
@@ -56,7 +57,7 @@ function reading(shops, indices, metric, field) {
   };
 }
 
-function RnpMarketsTable({ data, scope, gran, bucketsOf }) {
+function RnpMarketsTable({ data, scope, gran, bucketsOf, plan }) {
   const { dates, shops } = data;
   const scroll = useRef(null);
   const buckets = useMemo(() => bucketsOf(dates, gran), [dates, gran, bucketsOf]);
@@ -68,13 +69,15 @@ function RnpMarketsTable({ data, scope, gran, bucketsOf }) {
     if (node) node.scrollLeft = node.scrollWidth;
   }, [dates[0], dates.at(-1), gran]);
   const [closed, setClosed] = useState({});
+  const [expanded, setExpanded] = useState({});
+  const toggle = (id, current) => setExpanded(state => ({...state, [id]:!current}));
   const orderMetric = SECTIONS[0][1][0];
   const partialOrders = reading(shops, allDays, orderMetric, 'daily');
   const shopsMissingOrders = shops.filter(shop => reading([shop], allDays, orderMetric, 'daily').count < dates.length);
-  const markets = scope === 'all' ? MARKETS.map(([id,label]) => ({label, shops:shops.filter(s => s.platform === id)}))
-    .filter(group => group.shops.length) : [];
+  const markets = MARKETS.map(([id,label]) => ({id, label, shops:shops.filter(s => s.platform === id)}))
+    .filter(group => group.shops.length);
 
-  function row(metric, source = shops, label = metric.label, subrow = false) {
+  function row(metric, source, label, depth, drill) {
     const current = reading(source, allDays, metric, 'daily');
     const previous = reading(source, allDays, metric, 'previous');
     const sameCoverage = current.coverage === previous.coverage;
@@ -87,8 +90,12 @@ function RnpMarketsTable({ data, scope, gran, bucketsOf }) {
       {Number.isFinite(report.value) ? format(report.value) : '—'}
       {report.value !== null && report.count < report.expected && <sup className="rnp-coverage-mark" aria-label="частичные данные">*</sup>}
     </span>;
-    return <tr key={label} className={subrow ? 'rnp-market-subrow' : metric === orderMetric ? 'rnp-strong' : undefined}>
-      <td className="rnp-m">{label}</td>
+    return <tr key={drill?.id || source[0]?.id || label} className={depth ? 'rnp-market-subrow' : metric === orderMetric ? 'rnp-strong' : undefined}>
+      <td className="rnp-m" style={depth ? {paddingInlineStart:depth * 15 + 10} : undefined}>
+        {drill ? <button type="button" className="rnp-drill" aria-expanded={drill.open} onClick={() => toggle(drill.id, drill.open)}>
+          <span aria-hidden="true">{drill.open ? '▾' : '▸'}</span> {label}
+        </button> : label}
+      </td>
       <td className="n r rnp-tot">{cell(current)}</td>
       <td className="n r rnp-prev">{cell(previous)}</td>
       <td className="n r rnp-dyn" title={sameCoverage ? undefined : 'В периодах разные кабинеты или дни с данными'}>
@@ -96,6 +103,22 @@ function RnpMarketsTable({ data, scope, gran, bucketsOf }) {
       </td>
       {values.map((entry,i) => <td key={buckets[i].key} className="n r" style={{ background:colors[i] }}>{cell(entry)}</td>)}
     </tr>;
+  }
+
+  function metricTree(metric) {
+    const id = metric.label;
+    const open = expanded[id] ?? metric === orderMetric;
+    return <React.Fragment key={id}>
+      {row(metric, shops, id, 0, {id,open})}
+      {open && markets.map(group => {
+        const marketKey = id + '|' + group.id;
+        const marketOpen = !!expanded[marketKey];
+        return <React.Fragment key={marketKey}>
+          {row(metric, group.shops, group.label, 1, {id:marketKey,open:marketOpen})}
+          {marketOpen && group.shops.map(shop => row(metric, [shop], shop.label, 2))}
+        </React.Fragment>;
+      })}
+    </React.Fragment>;
   }
 
   return <div className="rnp">
@@ -115,16 +138,14 @@ function RnpMarketsTable({ data, scope, gran, bucketsOf }) {
             {incompleteDays[i] ? <small>неполный</small> : gran === 'week' && <small>до {last.slice(5).split('-').reverse().join('.')}</small>}
           </th>)}
         </tr></thead>
+        <RnpPlanRows {...{plan,dates,buckets}} />
         {SECTIONS.map(([title,metrics]) => <tbody className="rnp-sec" key={title}>
           <tr className="rnp-sech"><td colSpan={4 + buckets.length}>
             <button type="button" className="rnp-secb" aria-expanded={!closed[title]} onClick={() => setClosed(p => ({...p,[title]:!p[title]}))}>
               <span className={`rnp-chev ${closed[title] ? '' : 'on'}`}>▶</span>{title}
             </button>
           </td></tr>
-          {!closed[title] && metrics.map(metric => <React.Fragment key={metric.label}>
-            {row(metric)}
-            {metric === orderMetric && markets.map(group => row(metric, group.shops, group.label + ' · заказы, шт', true))}
-          </React.Fragment>)}
+          {!closed[title] && metrics.map(metricTree)}
         </tbody>)}
       </table>
     </div></div>
@@ -162,6 +183,8 @@ export default function RnpMarkets({ scope, search, setSearch, dateFrom, dateTo,
     }, 5 * 60 * 1000);
     return () => { clearTimeout(timer); clearInterval(interval); controller?.abort(); };
   },[active,scope,dateFrom,dateTo,search,category,requestKey]);
+  const ready = !!data && !status.loading && !status.error && status.key === requestKey;
+  const plan = useRnpPlan({ active, allowed:!search.trim(), dates:ready ? data.dates : [], category, scope });
   const categories = data?.categories || [];
   const childrenOf = parent => categories.flatMap(path => {
     const prefix = parent ? parent + SEP : '';
@@ -182,10 +205,12 @@ export default function RnpMarkets({ scope, search, setSearch, dateFrom, dateTo,
     <div className="a-bar rnp-market-tools">
       <span className="a-seg" role="group" aria-label="Разбивка по времени">{PERIODS.map(([id,label]) =>
         <button key={id} type="button" aria-pressed={gran === id} className={gran === id ? 'on' : ''} onClick={() => setGran(id)}>{label}</button>)}</span>
+      <RnpPlanControls plan={plan} />
     </div>
+    {ready && <RnpPlanStatus plan={plan} />}
     {status.loading || status.key !== requestKey ? <div className="a-empty" role="status">Загружаем данные кабинетов…</div>
       : status.error ? <div className="a-empty" role="alert">{status.error} <button type="button" className="a-btn" onClick={() => setRetry(n => n+1)}>Повторить</button></div>
-      : data?.shops.length && (data.matched || (!search.trim() && !category)) ? <RnpMarketsTable {...{data,scope,gran,bucketsOf}} />
+      : data?.shops.length && (data.matched || (!search.trim() && !category)) ? <RnpMarketsTable {...{data,scope,gran,bucketsOf,plan}} />
       : <div className="a-empty">{search.trim() || category ? 'По выбранным фильтрам товары не найдены.' : 'Данные выбранных кабинетов недоступны.'}</div>}
   </div>;
 }

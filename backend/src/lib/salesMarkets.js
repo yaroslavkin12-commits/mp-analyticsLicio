@@ -33,8 +33,10 @@ const expense = (row, wb) => [row[7], row[8], wb ? row[14] : 0].every(Number.isF
 async function readCabinet(shop, dateFrom, dateTo, mode) {
   const full = mode === true;
   const rnp = mode === 'rnp';
+  const plan = mode === 'plan' || mode === 'plan-table';
+  const discreteOrders = rnp || mode === 'plan-table';
   const withMetrics = full || rnp;
-  const withExpenses = withMetrics || mode === 'plan';
+  const withExpenses = withMetrics || plan;
   const params = { cabinet: shop.id, dateFrom, dateTo };
   const costsRead = () => query("SELECT article,cost_price FROM product_costs WHERE cabinet='defly' OR cabinet IS NULL ORDER BY updated_at DESC");
   if (shop.platform === 'wb') {
@@ -57,18 +59,18 @@ async function readCabinet(shop, dateFrom, dateTo, mode) {
     if (finance || full) {
       try {
         pnl = model.pnl(costs);
-        if (mode === 'plan') pnl = require('./wbActivityPnl').activityPnl(pnl);
+        if (plan) pnl = require('./wbActivityPnl').activityPnl(pnl);
       } catch (error) { console.warn('[Аналитика площадок] Финансы', shop.id, error.message); }
     }
     const coefs = latest ? V.build([...ds, latest], prefs, params).coefs(costs) : null;
     return {sales:compactOrders(sales,orderRanges),rawSales:withMetrics ? sales : null,pnl,orderRanges,coefs,
-      adsRanges:rangesOf(sales.coverage.ads),buyerShare:null};
+      adsRanges:rangesOf(sales.coverage.ads),salesRanges:rangesOf(sales.coverage.sales),buyerShare:null};
   }
   const finance = require('../routes/finance');
   const [sales,pnl,coverage,adsCoverage,coefs,buyerShare] = await Promise.all([
     require('../routes/sales').loadSales(params, undefined, {ordersOnly:!withMetrics,skipAdvertising:!withMetrics}),
     ignoreUnavailable(finance.loadPnl(params,{buyoutsOnly:!withExpenses || rnp})),
-    rnp ? query(`SELECT DISTINCT date::text AS day
+    discreteOrders ? query(`SELECT DISTINCT date::text AS day
       FROM product_analytics_daily WHERE cabinet=$1 AND platform='ozon' AND date BETWEEN $2 AND $3`, [shop.id,dateFrom,dateTo])
       : query(`SELECT MIN(date)::text AS "from", MAX(date)::text AS "to"
       FROM product_analytics_daily WHERE cabinet=$1 AND platform='ozon'`, [shop.id]),
@@ -77,7 +79,7 @@ async function readCabinet(shop, dateFrom, dateTo, mode) {
     full ? ignoreUnavailable(Promise.resolve().then(()=>finance.loadCoefs({cabinet:shop.id}))) : null,
     full ? ignoreUnavailable(Promise.resolve().then(()=>finance.loadBuyerShare(shop.id))) : null,
   ]);
-  const orderRanges = rnp ? coverage.map(({day}) => [day,day]) : bounds(coverage[0]);
+  const orderRanges = discreteOrders ? coverage.map(({day}) => [day,day]) : bounds(coverage[0]);
   return {sales:compactOrders(sales,orderRanges),rawSales:withMetrics ? sales : null,pnl,orderRanges,coefs,
     adsRanges:bounds(adsCoverage[0]),buyerShare};
 }
@@ -307,13 +309,17 @@ async function load(params, contexts) {
   return {dates,options,categories,matched:views.some(shop => shop.matched),_categoryFiltered:!!contexts,shops:views};
 }
 // Поступление на счёт рассчитывается так же, как в аналитике продаж.
-async function planFacts(shops, dates, path, contexts) {
+async function planFacts(shops, dates, path, contexts, { detailed = false } = {}) {
   if (!dates.length) return { shops: [], categories: [] };
   const [from, to] = [dates[0], dates.at(-1)];
   const [{ buyoutPnlTotals }] = await financeModels;
   const categories = new Set();
   const read = async shop => {
-    const source = await ignoreUnavailable(cachedCabinet(shop, from, to, 'plan'));
+    const [source, snapshots] = await Promise.all([
+      ignoreUnavailable(cachedCabinet(shop, from, to, detailed ? 'plan-table' : 'plan')),
+      detailed ? query(`SELECT offer_id, date::text AS day, seller, card FROM price_daily
+        WHERE cabinet = $1 AND date BETWEEN $2 AND $3 AND seller > 0 AND card > 0`, [shop.id, from, to]).catch(() => []) : [],
+    ]);
     const base = { id: shop.id, label: shop.label, platform: shop.platform };
     if (!source) return { ...base, daily: dates.map(date => ({ date, orders: null, buyouts: null, payout: null })), byPath: {} };
     const ctx = contexts?.[shop.id];
@@ -321,14 +327,29 @@ async function planFacts(shops, dates, path, contexts) {
     for (const a of visible) for (const p of groupNames(a.category).filter(Boolean)) categories.add(p);
     const matches = new Map(visible.filter(a => !path || a.category === path || a.category.startsWith(path + SEP)).map(a => [a.o, a.category]));
     const pnl = ctx && source.pnl ? require('./categoryAccess').projection('/finance/pnl', source.pnl, ctx) : source.pnl;
-    const ranges = financeRanges(pnl);
+    const ranges = detailed && pnl?._operational ? source.salesRanges || [] : financeRanges(pnl);
     const opts = { tax: 0, withDays: true };
+    const prices = new Map(snapshots.map(p => [JSON.stringify([p.offer_id,p.day]), p]));
     const build = (offers, finance) => {
+      const pairs = new Map();
+      if (prices.size) for (const [ai,di,qty] of source.sales.rows) {
+        const offer = source.sales.articles[ai]?.o, date = source.sales.dates[di];
+        if (!offers.has(String(offer)) || !(qty > 0)) continue;
+        const snapshot = prices.get(JSON.stringify([offer,date]));
+        if (!snapshot) continue;
+        const day = pairs.get(date) || { seller:0, card:0, pricedOrders:0 };
+        day.seller += Number(snapshot.seller) * qty;
+        day.card += Number(snapshot.card) * qty;
+        day.pricedOrders += qty;
+        pairs.set(date, day);
+      }
       const orders = summarize({ ...source, pnl: null }, dates, offers);
       const financeDays = new Map((finance?.days || []).map(d => [d.date, d]));
       return dates.map((date, i) => {
         const f = financeDays.get(date), covered = known(ranges, date);
-        return { date, orders: orders[i][0], buyouts: covered ? (f ? f.qty : 0) : null, payout: covered ? (f ? f.payout : 0) : null };
+        return { date, orders: orders[i][0], buyouts: covered ? (f ? f.qty : 0) : null, payout: covered && !pnl?._operational ? (f ? f.payout : 0) : null,
+          ...(detailed ? { orderRub:orders[i][1], buyoutRub:covered ? (f ? f.revenue : 0) : null, ...pairs.get(date) } : {}),
+        };
       });
     };
     const whole = pnl?.articles.every(a => matches.has(a.o));
@@ -337,7 +358,7 @@ async function planFacts(shops, dates, path, contexts) {
     const daily = build(new Set(matches.keys()), whole ? report?.total : report?.byGroup.selected);
     const byPath = Object.create(null);
     const depth = path ? path.split(SEP).length : 0;
-    for (const level of [depth + 1, depth + 2]) {
+    for (const level of detailed ? [] : [depth + 1, depth + 2]) {
       const branch = o => {
         const parts = matches.get(o)?.split(SEP);
         return parts?.length >= level ? parts.slice(0,level).join(SEP) : '';

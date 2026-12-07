@@ -37,7 +37,7 @@ function GoalEditor({ goal, month, category, market, volume, onSave, onClose }) 
   </form>;
 }
 
-export default function MonthlyPlan({ active = true, cabinet, onHistory }) {
+export default function MonthlyPlan({ active = true, cabinet, onHistory, onTable }) {
   const readOnly = useReadOnly();
   const [bundle, setBundle] = useState(() => cabinet.replace(/_wb$/, ''));
   const [month, setMonth] = useState(monthNow);
@@ -97,6 +97,7 @@ export default function MonthlyPlan({ active = true, cabinet, onHistory }) {
         <select aria-label="Категория" value={top} onChange={e=>change(setCategory,e.target.value)}><option value="">Категория</option>{tops.map(p=><option key={p}>{p}</option>)}</select>
         <select aria-label="Подкатегория" value={category===top?'':category} disabled={!top} onChange={e=>change(setCategory,e.target.value||top)}><option value="">Подкатегория</option>{subs.map(p=><option key={p} value={p}>{p.slice(top.length+SEP.length)}</option>)}</select>
         <div className="a-seg" role="group" aria-label="Что считаем в штуках">{[['orders','Заказы'],['buyouts','Выкупы']].map(([id,label])=><button key={id} type="button" className={volume===id?'on':''} aria-pressed={volume===id} onClick={()=>change(setVolume,id)}>{label}</button>)}</div>
+        <button className="a-btn ghost" onClick={onTable}>Таблица</button>
         <button className="a-btn ghost" onClick={onHistory}>Прежние планы</button>
       </div>
     </div>

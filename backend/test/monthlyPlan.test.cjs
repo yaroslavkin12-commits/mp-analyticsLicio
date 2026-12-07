@@ -1,0 +1,60 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const shops = [
+  { id:'defly', label:'Defly', platform:'ozon', family:'defly', connected:true },
+  { id:'defly_wb', label:'Defly WB', platform:'wb', family:'defly', connected:true },
+];
+const mock = (path, exports) => { require.cache[require.resolve(path)] = {exports}; };
+const values = new Map();
+mock('../src/config/cabinets',{listCabinets:() => shops});
+mock('../src/lib/ozonPlanData',{validMonth:() => true,cutoff:() => '2026-12-07'});
+mock('../src/lib/salesMarkets',{planFacts:async shops => ({shops:shops.map(shop => ({...shop,daily:[],byPath:{}})),categories:[]})});
+mock('../src/db',{query:async (sql,args) => {
+  if (sql.includes('unnest')) return [...values].filter(([key]) => args[0].some(p => key.startsWith(p))).map(([key,value]) => ({key,value:JSON.stringify(value)}));
+  const [key,payload,expected = 0] = args;
+  assert.ok([...key].length <= 128);
+  const old = values.get(key);
+  if ((old?.revision ?? 0) !== expected || (expected && !old)) return [];
+  const value = {...old,...JSON.parse(payload)};
+  values.set(key,value);
+  return [{value:JSON.stringify(value)}];
+}});
+const router = require('../src/routes/monthlyPlan');
+async function request(method, input, categoryContexts) {
+  const handler = router.stack.find(l => l.route.methods[method]).route.stack[0].handle;
+  let code = 200, response;
+  await handler({body:input,query:input,categoryContexts},{set(){},status(value){code=value;return this;},json(out){response=out;}});
+  return {code,...response};
+}
+
+test('Сохраняет отдельные цели платформы по длинной категории и отклоняет устаревшую версию', async () => {
+  const category = 'Чехлы / Чехлы на сиденья / Экокожа / ' + 'Модельные автомобильные чехлы '.repeat(5);
+  const scope = {bundle:'defly',month:'2026-12',market:'wb',category};
+  const first = await request('post',{...scope,targets:{orders:224,orderRub:1100000,buyouts:180,spp:20,payout:7500},revision:0});
+  assert.equal(first.code,200);
+  assert.equal(first.data.revision,1);
+  const oldForm = await request('post',{...scope,orders:232,payout:7555,revision:1});
+  assert.equal(oldForm.data.orderRub,1100000);
+  assert.equal(oldForm.data.revision,2);
+  assert.equal((await request('post',{...scope,targets:{orders:25},revision:1})).code,409);
+  const {data} = await request('get',{...scope,bundle:'all',layout:'table'});
+  assert.equal(data.targets.defly[category].wb.orders,232);
+  assert.equal(data.targets.defly[category].wb.buyouts,180);
+  assert.equal(data.targets.defly[category].ozon,undefined);
+  const restricted = await request('get',{...scope,bundle:'all',layout:'table'},{
+    defly:{scope:{allCategories:true}},
+  });
+  assert.equal(restricted.data.targets.defly,undefined);
+});
+
+test('Читает старый план и подставляет ранее сохранённую цель по выкупам', async () => {
+  const base = {bundle:'defly',month:'2026-11',category:'Чехлы',market:'ozon'};
+  values.set('plan:monthly:v1:'+JSON.stringify(['defly','2026-11','Чехлы','ozon']),{orders:96,payout:7500});
+  values.set('plan:monthly:v1:'+JSON.stringify(['defly','2026-11','Чехлы','ozon','buyouts']),{orders:75,payout:7310,revision:1});
+  const old = await request('get',base);
+  assert.equal(old.data.goals.ozon.revision,0);
+  const trial = await request('get',{...base,layout:'table',view:'rnp'});
+  assert.deepEqual(trial.data.targets.defly['Чехлы'].ozon,{orders:96,buyouts:75,payout:7500,revision:0});
+  assert.equal((await request('post',{...base,targets:{buyouts:77},revision:0})).data.buyouts,77);
+  assert.equal((await request('get',{...base,volume:'buyouts'})).data.goals.ozon.orders,75);
+});
