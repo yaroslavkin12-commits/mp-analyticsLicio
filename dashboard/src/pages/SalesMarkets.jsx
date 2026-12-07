@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import ArtSearch from '../components/ArtSearch';
 import CategoryNav, { categoryCompare } from '../components/CategoryNav';
+import { inSalesBranch, SalesBranchFilter, SalesColumnPicker, useSalesColumns } from '../components/SalesTableControls';
 import DateRangePicker from '../components/DateRangePicker';
 import QuickPeriods from '../components/QuickPeriods';
 import { getSalesMarkets } from '../api';
@@ -192,20 +193,37 @@ function SharePanel({ markets, shops, scope, category, dates, buckets, gran, Sta
   </section>;
 }
 
-const TABLE = [['revenue','Заказано, ₽'], ['change','Δ'], ['share','Доля'], ['orders','Заказы, шт'], ['avgOrder','Ср. чек'], ['views','Показы'], ['ctr','CTR'], ['crCart','CR корз.'], ['crOrder','CR заказ'], ['stock','Остаток'], ['spend','Расход, ₽'], ['drr','ДРР']];
+const MARKET_DEFAULT_COLUMNS = [
+  ['chart','Заказы по дням, ₽'], ['revenue','Заказано, ₽'], ['change','Δ'], ['share','Доля'],
+  ['orders','Заказы, шт'], ['avgOrder','Ср. чек заказа'], ['views','Показы'], ['ctr','CTR'],
+  ['crCart','CR корз.'], ['crOrder','CR заказ'], ['stock','Остаток'], ['spend','Расход, ₽'], ['drr','ДРР'],
+];
+const MARKET_COLUMNS = [...MARKET_DEFAULT_COLUMNS, ['pdpViews','Переходы в карточку'], ['cart','Корзины'],
+  ['buyouts','Выкупы, шт'], ['buyoutRub','Выкупы, ₽'],
+  ['adOrders','Заказы с рекламы, шт'], ['spendCpc','Расход за клики, ₽'], ['spendCpo','Расход за заказы, ₽']];
+const MARKET_DEFAULTS = MARKET_DEFAULT_COLUMNS.map(([id]) => id);
+
 function Assortment({ shops, dates, category }) {
   const [open, setOpen] = useState({});
   const [sort, setSort] = useState({ key:'revenue', desc:true });
-  const { groups, inventory, total } = useMemo(() => {
-    const groups = new Map(), inventory = new Map();
+  const [selected, setSelected] = useState([]);
+  const [flat, setFlat] = useState(false);
+  const [limit, setLimit] = useState(50);
+  const [columns, setColumns] = useSalesColumns('markets', MARKET_DEFAULTS, MARKET_COLUMNS);
+  const { groups, inventory, total, branches } = useMemo(() => {
+    const groups = new Map(), inventory = new Map(), paths = new Set();
+    const included = path => !selected.length || selected.some(branch => inSalesBranch(path, branch));
     for (const shop of shops) {
       const prior = new Map((shop.previousCategories || []).map(g => [g.path,g.daily]));
       for (const g of shop.categories || []) {
+        if (g.path && g.path !== category && inSalesBranch(g.path, category)) paths.add(g.path);
+        if (!included(g.path)) continue;
         if (!groups.has(g.path)) groups.set(g.path,[]);
         groups.get(g.path).push({ ...g, previous:prior.get(g.path) });
       }
       const previous = new Map((shop.previousArticles || []).map(a => [a.o,a.totals]));
       for (const a of shop.articles || []) {
+        if (!included(a.category)) continue;
         if (!inventory.has(a.category)) inventory.set(a.category,[]);
         inventory.get(a.category).push({ ...a, previous:[previous.get(a.o)], daily:[a.totals], shop });
       }
@@ -216,41 +234,79 @@ function Assortment({ shops, dates, category }) {
       return { ...out, chart:rows[0]?.o ? [] : current.values.map(day => day[1]), stock:sum(rows.map(r => r.stock)), change:current.change('revenue'),
         ctr:ratio(out.pdpViews,out.views,100), crCart:ratio(out.cart,out.pdpViews,100), crOrder:ratio(out.orders,out.pdpViews,100) };
     };
+    const totalRows = selected.length ? selected.flatMap(path => groups.get(path) || []) : shops;
+    const baseDepth = category ? category.split(SEP).length : 0;
+    const branches = [...paths].sort((a,b) => a.localeCompare(b,'ru')).map(path => ({
+      path, label:labelOf(path), depth:path.split(SEP).length - baseDepth - 1,
+    }));
     return { groups:new Map([...groups].map(([path, rows]) => [path,model(rows)])),
-      inventory:new Map([...inventory].map(([path, rows]) => [path,rows.map(a => ({ ...a, values:model([a]) }))])), total:model(shops) };
-  },[shops,dates]);
+      inventory:new Map([...inventory].map(([path, rows]) => [path,rows.map(a => ({ ...a, values:model([a]) }))])),
+      total:model(totalRows), branches };
+  },[shops,dates,category,selected]);
   const toggle = path => setOpen(o => ({ ...o,[path]:!o[path] }));
-  const sorted = items => [...items].sort((a,b) => (sort.desc ? -1 : 1) * ((a.values[sort.key === 'share' ? 'revenue' : sort.key] ?? -Infinity) - (b.values[sort.key === 'share' ? 'revenue' : sort.key] ?? -Infinity)));
+  const sortKey = columns.includes(sort.key) ? sort.key : 'revenue';
+  const desc = sortKey === sort.key ? sort.desc : true;
+  const labels = new Map(MARKET_COLUMNS);
+  const sorted = items => {
+    const key = sortKey === 'share' ? 'revenue' : sortKey;
+    return [...items].sort((a,b) => {
+      const x = a.values[key], y = b.values[key];
+      if (!Number.isFinite(x)) return Number.isFinite(y) ? 1 : 0;
+      if (!Number.isFinite(y)) return -1;
+      return (x-y) * (desc ? -1 : 1);
+    });
+  };
   function line(label, values, depth, key, kind) {
     return <tr key={key} className={kind === 'total' ? 'a-total sales-market-total' : kind === 'category' ? 's-cat d'+depth : ''}>
       <td><div className="sales-market-assortment-name" style={{ paddingInlineStart:depth*14 }}>{label}</div></td>
-      <td>{values.chart.some(Number.isFinite) && <AreaSpark values={values.chart} color="var(--a-accent)" />}</td>
-      {TABLE.map(([k]) => <td key={k} className="n">{k === 'change' ? (values.change == null ? '—' : <Delta value={values.change} />)
-        : k === 'share' ? percent(ratio(values.revenue,total.revenue,100))
+      {columns.map(k => <td key={k} className={k === 'chart' ? '' : 'n'}>
+        {k === 'chart' ? (values.chart.some(Number.isFinite) && <AreaSpark values={values.chart} color="var(--a-accent)" />)
+          : k === 'change' ? (values.change == null ? '—' : <Delta value={values.change} />)
+          : k === 'share' ? percent(ratio(values.revenue,total.revenue,100))
           : ['ctr','crCart','crOrder','drr'].includes(k) ? percent(values[k]) : fmt(values[k])}</td>)}
     </tr>;
   }
-  function branch(parent, depth, self = false) {
-    const candidates = [...groups].filter(([path]) => self ? path === parent : childOf(path,parent));
-    return sorted(candidates.map(([path,values]) => ({ path,values }))).map(({path,values}) => {
+  function article(a, depth) {
+    const href = /^\d+$/.test(a.sku) ? (a.shop.platform === 'wb' ? 'https://www.wildberries.ru/catalog/'+a.sku+'/detail.aspx' : 'https://www.ozon.ru/product/'+a.sku+'/') : null;
+    return line(<>{href ? <a href={href} target="_blank" rel="noreferrer" data-no-art>{a.o}</a> : <span data-no-art>{a.o}</span>}
+      <small title={a.n}>{a.shop.label}{flat ? ' · ' + a.category : ''}</small></>,a.values,depth,a.shop.id+'|'+a.o);
+  }
+  function branch(paths, depth) {
+    return sorted(paths.filter(path => groups.has(path)).map(path => ({ path, values:groups.get(path) }))).map(({path,values}) => {
       const expanded = !!open[path];
       return <React.Fragment key={path}>
-        {line(<button type="button" className="a-btn ghost sales-market-toggle" aria-expanded={expanded} onClick={() => toggle(path)}><span aria-hidden="true">{expanded ? '▾' : '▸'}</span>{labelOf(path)}</button>,values,depth,path,'category')}
-        {expanded && branch(path,depth+1)}
-        {expanded && sorted(inventory.get(path) || []).map(a => {
-          const href = /^\d+$/.test(a.sku) ? (a.shop.platform === 'wb' ? 'https://www.wildberries.ru/catalog/'+a.sku+'/detail.aspx' : 'https://www.ozon.ru/product/'+a.sku+'/') : null;
-          return line(<>{href ? <a href={href} target="_blank" rel="noreferrer" data-no-art>{a.o}</a> : <span data-no-art>{a.o}</span>}<small title={a.n}>{a.shop.label}</small></>,a.values,depth+1,a.shop.id+'|'+a.o);
-        })}
+        {line(<button type="button" className="a-btn ghost sales-market-toggle" title={path} aria-expanded={expanded} onClick={() => toggle(path)}><span aria-hidden="true">{expanded ? '▾' : '▸'}</span>{labelOf(path)}</button>,values,depth,path,'category')}
+        {expanded && branch([...groups.keys()].filter(child => childOf(child,path)),depth+1)}
+        {expanded && sorted(inventory.get(path) || []).map(a => article(a, depth+1))}
       </React.Fragment>;
     });
   }
-  return <section className="a-card s-card">
-    <div className="a-bar"><b>Категории и артикулы</b>{Object.values(open).some(Boolean) && <button className="a-btn ghost" onClick={() => setOpen({})}>Свернуть всё</button>}</div>
+  const roots = selected.length ? selected : category ? [category] : [...groups.keys()].filter(path => childOf(path,''));
+  const allArticles = flat ? sorted([...inventory.values()].flat()) : [];
+  return <section className="a-card s-card sales-assortment">
+    <div className="a-bar"><b>Категории и артикулы</b>{!flat && Object.values(open).some(Boolean) && <button className="a-btn ghost" onClick={() => setOpen({})}>Свернуть всё</button>}</div>
+    <div className="a-bar sales-table-tools">
+      <SalesBranchFilter branches={branches} selected={selected} onChange={paths => {
+        setSelected(paths);
+        setOpen(Object.fromEntries(paths.map(path => [path,true])));
+        setLimit(50);
+      }} />
+      {segment(flat, setFlat, 'Строки таблицы', [[false,'Дерево категорий'],[true,'Список артикулов']])}
+      <SalesColumnPicker options={MARKET_COLUMNS} columns={columns} onChange={setColumns} defaults={MARKET_DEFAULTS} />
+    </div>
     <div className="a-scroll"><table className="a-t s-tree sales-market-table">
-      <thead><tr><th>Категория / артикул</th><th>Заказы по дням, ₽</th>{TABLE.map(([key,label]) =>
-        <th key={key} aria-sort={sort.key === key ? sort.desc ? 'descending' : 'ascending' : 'none'}><button type="button" className="a-btn ghost"
-          onClick={() => setSort({ key,desc:sort.key === key ? !sort.desc : true })}>{label}{sort.key === key ? sort.desc ? ' ↓' : ' ↑' : ''}</button></th>)}</tr></thead>
-      <tbody>{branch(category,0,!!category)}{line('Итого',total,0,'total','total')}</tbody>
+      <thead><tr><th>Категория / артикул</th>{columns.map(key =>
+        <th key={key} aria-sort={sortKey === key ? desc ? 'descending' : 'ascending' : undefined}>
+          {key === 'chart' ? labels.get(key) : <button type="button" className="a-btn ghost"
+            onClick={() => setSort({ key,desc:sortKey === key ? !desc : true })}>{labels.get(key)}{sortKey === key ? desc ? ' ↓' : ' ↑' : ''}</button>}
+        </th>)}</tr></thead>
+      <tbody>
+        {flat ? allArticles.slice(0,limit).map(a => article(a,0)) : branch(roots,0)}
+        {flat && allArticles.length > limit && <tr><td colSpan={columns.length + 1}>
+          <button type="button" className="a-btn ghost" onClick={() => setLimit(n => n+50)}>Показать ещё артикулы</button>
+        </td></tr>}
+        {line('Итого',total,0,'total','total')}
+      </tbody>
     </table></div>
   </section>;
 }
@@ -370,7 +426,7 @@ export default function SalesMarkets({ scope, search, setSearch, dateFrom, dateT
         {tip.node}
       </section>
       <SharePanel key={scope+'|'+category} {...{ markets,shops,scope,category,dates:data.dates,buckets,gran,StackChart }} />
-      <Assortment shops={shops} dates={data.dates} category={category} />
+      <Assortment key={scope + '|' + category} shops={shops} dates={data.dates} category={category} />
       <CategoriesByPeriod {...{ shops,dates:data.dates,buckets,gran,category,onCategory:setCategory }} />
     </> : <div className="a-empty">По этим фильтрам товары не найдены.</div>)}
   </div>;

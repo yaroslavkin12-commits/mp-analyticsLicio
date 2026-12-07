@@ -2,6 +2,7 @@ import { useReadOnly } from '../lib/AccessContext';
 import { accessStorage } from '../lib/accessClient';
 import { sumAvailable } from '../lib/availableSum';
 import { resultTint } from '../lib/resultTint';
+import { inSalesBranch, SalesBranchFilter, SalesColumnPicker, useSalesColumns } from '../components/SalesTableControls';
 import CategoryNav from '../components/CategoryNav';
 import QuickPeriods from '../components/QuickPeriods';
 import { barSignals, isRateMetric } from '../lib/chartSignals';
@@ -42,6 +43,21 @@ const CAT_COLORS = ['var(--s-c1)', 'var(--s-c2)', 'var(--s-c3)', 'var(--s-c4)', 
 const OTHER_COLOR = 'var(--a-ink3)';
 const HIDE_DAY_ROWS = ['avgCpcSearch', 'avgCpcRec', 'payoutPerBuyoutF', 'marginF', 'roiF'];
 const SALES_CHART_METRICS = [...CHART_METRICS.filter(m => !/^avgCpc(Search|Rec|Cir|Auto|Top)$/.test(m.key)), ...FIN_CHART_METRICS];
+
+const DEFAULT_TREE_COLUMNS = [
+  ['rating', 'Рейтинг / отзывы'], ['spark', 'Заказы по дням'], ['revenue', 'Заказано, ₽'],
+  ['delta', 'Динамика заказов в ₽'], ['share', 'Доля'], ['orders', 'Заказы, шт'],
+  ['check', 'Ср. чек заказа'], ['views', 'Показы'], ['ctr', 'CTR'], ['crc', 'CR корз.'], ['cro', 'CR заказ'],
+  ['stock', 'Остаток'], ['days', 'Запас'], ['spend', 'Расход'], ['drr', 'ДРР'],
+];
+const EXTRA_TREE_COLUMNS = [
+  ['pdpViews', 'Переходы в карточку'], ['cart', 'Корзины'], ['clicks', 'Клики по рекламе'],
+  ['avgCpc', 'Ср. цена клика, ₽'], ['adViews', 'Показы рекламы'], ['adOrders', 'Заказы с рекламы, шт'],
+  ['adRevenue', 'Заказы с рекламы, ₽'], ['spendCpc', 'Расход за клики, ₽'], ['spendCpo', 'Расход за заказы, ₽'],
+];
+const TREE_COLUMNS = [...DEFAULT_TREE_COLUMNS, ...EXTRA_TREE_COLUMNS];
+const TREE_DEFAULTS = DEFAULT_TREE_COLUMNS.map(([id]) => id);
+const EMPTY_BRANCHES = [];
 
 const fmtShort = v => {
   if (v === null || v === undefined || !Number.isFinite(v)) return '—';
@@ -557,6 +573,10 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
   const [split, setSplit] = useState(false);
   const [stackMetric, setStackMetric] = useState('revenue');
   useEffect(() => { if (active) { setChartMode('cats'); setStackMetric('revenue'); setSplit(false); } }, [active,cabinet]);
+  const [columns, setColumns] = useSalesColumns('cabinet', TREE_DEFAULTS, TREE_COLUMNS);
+  const [branchChoice, setBranchChoice] = useState({ scope: null, paths: [] });
+  const [flatTree, setFlatTree] = useState(false);
+  const [flatLimit, setFlatLimit] = useState(50);
   const [sort, setSort] = useState({ key: 'revenue', dir: -1 });
   const [open, setOpen] = useState(() => new Set());
   const [openArt, setOpenArt] = useState(null);
@@ -731,6 +751,21 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
   }, [fullTree]);
 
   const node = tree.byPath.get(sel) || tree.root;
+  const branchScope = cabinet + '|' + sel;
+  const branchPaths = branchChoice.scope === branchScope ? branchChoice.paths : EMPTY_BRANCHES;
+  const branchOptions = useMemo(() => [...fullTree.byPath.values()]
+    .filter(option => option.path && option.path !== sel && inSalesBranch(option.path, sel))
+    .map(option => ({ path: option.path, label: option.name, depth: option.depth - (fullTree.byPath.get(sel)?.depth ?? 0) - 1 })),
+    [fullTree, sel]);
+  const tableArts = useMemo(() => {
+    const source = tree.byPath.get(sel)?.arts ?? (sel ? [] : tree.root.arts);
+    return branchPaths.length ? source.filter(a => branchPaths.some(path => inSalesBranch(a.cat, path))) : source;
+  }, [tree, sel, branchPaths]);
+  const tableNode = useMemo(() => {
+    const scoped = buildTree(tableArts, data?.order || []);
+    return scoped.byPath.get(sel) || scoped.root;
+  }, [tableArts, data?.order, sel]);
+
   const buckets = useMemo(() => bucketsOf(dates, gran), [dates, gran]);
   const agOf = useCallback(list => { const a = aggregate(list, N); if (data?._wb && !list.length) for (const k of K) { const source = ['orders','revenue'].includes(k) ? 'orders' : ['views','pdpViews','cart'].includes(k) ? null : 'ads'; if (!source || !data.availability?.[source]) a.s[k].fill(NaN); } return a; }, [N,data]);
   const ag = useMemo(() => agOf(node.arts), [node, agOf]);
@@ -863,7 +898,6 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
   // ── KPI ──
   const T = model.totals, P = model.prev;
   const dayT = dayModel.totals;
-  const sDays = stockDaysOf(ag, dates);
   const avgCheck = T.orders > 0 ? T.revenue / T.orders : null;
   const pAvgCheck = P && P.orders > 0 ? P.revenue / P.orders : null;
   const adShare = data?._wb ? T.adOrderBase>0?T.adOrdersMatched/T.adOrderBase*100:null : T.orders > 0 ? T.adOrders / T.orders * 100 : null;
@@ -890,27 +924,35 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
   });
 
   // ── Таблица категорий (дерево) ──
-  const totalRev = ag ? T.revenue : 0;
   const statsOf = (arts, key) => cached(`st|${key}`, () => {
     const g = agOf(arts);
     const m = toModel(g, [{ key: 'all', idx: dates.map((_, i) => i) }]);
     return { g, t: m.totals, p: m.prev, sd: stockDaysOf(g, dates), spark: dates.map((_, i) => g.s.orders[i]) };
   });
+  const branchKey = JSON.stringify(branchPaths);
+  const categoryStats = nd => statsOf(nd.arts, `table-category|${branchKey}|${nd.path}`);
+  const tableTotal = statsOf(tableArts, `table-total|${branchKey}|${sel}`);
+  const totalRev = tableTotal.t.revenue;
+  const sortKey = columns.includes(sort.key) ? sort.key : 'revenue';
   const sortVal = (st) => {
     const t = st.t;
-    switch (sort.key) {
+    switch (sortKey) {
       case 'revenue': return t.revenue; case 'orders': return t.orders; case 'delta': return changePct(t.revenue, st.p?.revenue) ?? -1e9;
       case 'check': return t.orders ? t.revenue / t.orders : 0; case 'views': return t.views; case 'ctr': return t.ctr ?? -1;
       case 'crc': return t.crToCart ?? -1; case 'cro': return t.crToOrder ?? -1; case 'stock': return st.g.stockNow ?? -1;
       case 'days': return st.sd ?? 1e9; case 'spend': return t.spend; case 'drr': return t.drr ?? -1;
-      default: return t.revenue;
+      case 'share': return t.revenue;
+      default: return t[sortKey];
     }
   };
-  const COLS = [
-    ['name', 'Категория / артикул'], [null, 'Рейтинг / отзывы'], [null, 'Заказы по дням'], ['revenue', 'Заказано, ₽'], ['delta', 'Δ'], [null, 'Доля'],
-    ['orders', 'Заказы, шт'], ['check', 'Ср. чек'], ['views', 'Показы'], ['ctr', 'CTR'], ['crc', 'CR корз.'], ['cro', 'CR заказ'],
-    ['stock', 'Остаток'], ['days', 'Запас'], ['spend', 'Расход'], ['drr', 'ДРР'],
-  ];
+  const sortable = id => id !== 'rating' && id !== 'spark';
+  const compareStats = (x, y) => {
+    const a = sortVal(x), b = sortVal(y);
+    if (!Number.isFinite(a)) return Number.isFinite(b) ? 1 : 0;
+    if (!Number.isFinite(b)) return -1;
+    return (a - b) * (sortKey === sort.key ? sort.dir : -1);
+  };
+  const labels = new Map(TREE_COLUMNS);
   const clickSort = k => k && setSort(p => p.key === k ? { key: k, dir: -p.dir } : { key: k, dir: k === 'days' ? 1 : -1 });
   const toggle = path => setOpen(prev => { const n = new Set(prev); n.has(path) ? n.delete(path) : n.add(path); return n; });
   // Доля — от родителя: подкатегория от категории, артикул от своей
@@ -923,33 +965,60 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
     const shareAll = totalRev > 0 ? t.revenue / totalRev * 100 : null;
     const daysCls = st.g.stockNow === null ? '' : st.sd !== null && st.sd < 7 ? 'b' : st.sd !== null && st.sd < 14 ? 'w' : '';
     const card = article && ratings && Object.hasOwn(ratings, article.o) ? ratings[article.o] : null;
-    return (
-      <>
-        <td className="n s-card-rating" title={card?.date ? `${card.source === 'search' ? 'Выдача Ozon' : 'Витрина Ozon'} · ${dayjs(card.date).format('DD.MM.YYYY')}` : undefined}>
+    const cells = {
+      rating: <td key="rating" className="n s-card-rating" title={card?.date ? `${card.source === 'search' ? 'Выдача Ozon' : 'Витрина Ozon'} · ${dayjs(card.date).format('DD.MM.YYYY')}` : undefined}>
           {card ? <><b>{card.rating == null ? '—' : card.rating.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</b>
             {card.reviews != null && <small className="muted">{fmtInt(card.reviews)} отз.</small>}</> : '—'}
-        </td>
-        <td><SparkBars values={st.spark} dates={dates} /></td>
-        <td className="n r" style={tint('revenue')} >{fmtInt(t.revenue)}</td>
-        <td className="r"><Delta value={st.p ? changePct(t.revenue, st.p.revenue) : null} /></td>
-        <td className="r" title={base !== undefined && shareAll !== null ? `${fmtPct(shareAll)} от всего выбранного` : ''}><span className="s-part"><i style={{ width: `${Math.min(100, share || 0)}%` }} /><b className="n">{share === null ? '—' : fmtPct(share)}</b></span></td>
-        <td className="n r" style={tint('orders')} >{fmtInt(t.orders)}</td>
-        <td className="n r">{t.orders ? fmtInt(t.revenue / t.orders) : '—'}</td>
-        <td className="n r" style={tint('views')} >{fmtInt(t.views)}</td>
-        <td className="n r" style={tint('ctr')} >{fmtPct(t.ctr)}</td>
-        <td className="n r" style={tint('crToCart')} >{fmtPct(t.crToCart)}</td>
-        <td className="n r" style={tint('crToOrder')} >{fmtPct(t.crToOrder)}</td>
-        <td className="n r">{fmtInt(st.g.stockNow)}</td>
-        <td className="r"><span className={`s-days ${daysCls}`}>{st.g.stockNow === null ? '—' : st.g.stockNow === 0 ? 'нет' : st.sd === null ? '∞' : `${Math.round(st.sd)} дн`}</span></td>
-        <td className="n r" style={tint('spend','down')}>{t.spend ? fmtInt(t.spend) : '—'}</td>
-        <td className="r" style={tint('drr','down')}>{t.spend ? <span className={`pill ${drrClass(t.drr)}`}>{t.drr === null ? '×' : fmtPct(t.drr)}</span> : <span className="muted">—</span>}</td>
-      </>
-    );
+        </td>,
+      spark: <td key="spark"><SparkBars values={st.spark} dates={dates} /></td>,
+      revenue: <td key="revenue" className="n r" style={tint('revenue')} >{fmtInt(t.revenue)}</td>,
+      delta: <td key="delta" className="r"><Delta value={st.p ? changePct(t.revenue, st.p.revenue) : null} /></td>,
+      share: <td key="share" className="r" title={base !== undefined && shareAll !== null ? `${fmtPct(shareAll)} от всего выбранного` : ''}><span className="s-part"><i style={{ width: `${Math.min(100, share || 0)}%` }} /><b className="n">{share === null ? '—' : fmtPct(share)}</b></span></td>,
+      orders: <td key="orders" className="n r" style={tint('orders')} >{fmtInt(t.orders)}</td>,
+      check: <td key="check" className="n r">{t.orders ? fmtInt(t.revenue / t.orders) : '—'}</td>,
+      views: <td key="views" className="n r" style={tint('views')} >{fmtInt(t.views)}</td>,
+      ctr: <td key="ctr" className="n r" style={tint('ctr')} >{fmtPct(t.ctr)}</td>,
+      crc: <td key="crc" className="n r" style={tint('crToCart')} >{fmtPct(t.crToCart)}</td>,
+      cro: <td key="cro" className="n r" style={tint('crToOrder')} >{fmtPct(t.crToOrder)}</td>,
+      stock: <td key="stock" className="n r">{fmtInt(st.g.stockNow)}</td>,
+      days: <td key="days" className="r"><span className={`s-days ${daysCls}`}>{st.g.stockNow === null ? '—' : st.g.stockNow === 0 ? 'нет' : st.sd === null ? '∞' : `${Math.round(st.sd)} дн`}</span></td>,
+      spend: <td key="spend" className="n r" style={tint('spend','down')}>{t.spend ? fmtInt(t.spend) : '—'}</td>,
+      drr: <td key="drr" className="r" style={tint('drr','down')}>{t.spend ? <span className={`pill ${drrClass(t.drr)}`}>{t.drr === null ? '×' : fmtPct(t.drr)}</span> : <span className="muted">—</span>}</td>,
+      avgCpc: <td key="avgCpc" className="n r">{fmtBy(t.avgCpc, 'money2')}</td>,
+    };
+    return columns.map(id => cells[id] || <td key={id} className="n r">{fmtInt(t[id])}</td>);
   };
   const treeRows = [];
+  const sortedArticles = arts => arts.map(a => ({ a, st: statsOf([a], 'a' + a.o) }))
+    .sort((x, y) => compareStats(x.st, y.st));
+  const pushArticle = (a, st, depth, parentRev) => {
+    const isArt = openArt === a.o;
+    treeRows.push(
+      <tr key={'a' + a.o} className={`row s-art ${isArt ? 'open' : ''}`} onClick={() => setOpenArt(isArt ? null : a.o)}>
+        <td>
+          <div className="a-art" style={{ paddingLeft: depth * 16 }}>
+            <span className="a-chev">▶</span>
+            <div style={{ minWidth: 0 }}>
+              <div className="id">{a.o}{a.manual && <span className="tag off" style={{ marginLeft: 6 }} title={`Перенесён вручную; автоматически: ${a.auto}`}>вручную</span>}</div>
+              <div className="model" title={a.n}>{a.short}</div>
+              {flatTree && <div className="a-hint">{a.cat}</div>}
+            </div>
+          </div>
+        </td>
+        {metricCells(st, parentRev, false, a)}
+      </tr>
+    );
+    if (isArt) treeRows.push(
+      <tr key={'d' + a.o} className="a-detail"><td colSpan={columns.length + 1}>
+        <div style={{ position: 'sticky', left: 0, width: treeW }}>
+          <ArticleDetail a={a} dates={dates} buckets={buckets} gran={gran} tip={tip} leafPaths={leafPaths} onMoveCategory={moveCategory} pnl={fin?.pnl} forecast={builderForecast} shareAt={builderShareAt} tax={tax} />
+        </div>
+      </td></tr>
+    );
+  };
   const pushNode = (nd, depth, forceOpen, parentRev) => {
-    const st = statsOf(nd.arts, 'c' + nd.path);
-    const isOpen = forceOpen || open.has(nd.path);
+    const st = categoryStats(nd);
+    const isOpen = open.has(nd.path) || forceOpen;
     treeRows.push(
       <tr key={'c' + nd.path} className={`row s-cat d${depth} ${isOpen ? 'open' : ''}`} onClick={() => toggle(nd.path)}>
         <td>
@@ -965,48 +1034,30 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
       </tr>
     );
     if (!isOpen) return;
-    if (nd.kids.length) {
-      const ks = nd.kids.map(k => ({ k, v: sortVal(statsOf(k.arts, 'c' + k.path)) })).sort((x, y) => (x.v - y.v) * sort.dir);
-      ks.forEach(({ k }) => pushNode(k, depth + 1, false, st.t.revenue));
-      return;
-    }
-    const arts = nd.arts.map(a => ({ a, st: statsOf([a], 'a' + a.o) })).sort((x, y) => (sortVal(x.st) - sortVal(y.st)) * sort.dir);
-    const limit = showAll.has(nd.path) ? arts.length : 30;
-    arts.slice(0, limit).forEach(({ a, st }) => {
-      const isArt = openArt === a.o;
-      treeRows.push(
-        <tr key={'a' + a.o} className={`row s-art ${isArt ? 'open' : ''}`} onClick={() => setOpenArt(isArt ? null : a.o)}>
-          <td>
-            <div className="a-art" style={{ paddingLeft: (depth + 1) * 16 }}>
-              <span className="a-chev">▶</span>
-              <div style={{ minWidth: 0 }}>
-                <div className="id">{a.o}{a.manual && <span className="tag off" style={{ marginLeft: 6 }} title={`Перенесён вручную; автоматически: ${a.auto}`}>вручную</span>}</div>
-                <div className="model" title={a.n}>{a.short}</div>
-              </div>
-            </div>
-          </td>
-          {metricCells(st, nd.arts.length > 1 ? statsOf(nd.arts, 'c' + nd.path).t.revenue : undefined, false, a)}
-        </tr>
-      );
-      if (isArt) treeRows.push(
-        <tr key={'d' + a.o} className="a-detail"><td colSpan={COLS.length}>
-          <div style={{ position: 'sticky', left: 0, width: treeW }}>
-            <ArticleDetail a={a} dates={dates} buckets={buckets} gran={gran} tip={tip} leafPaths={leafPaths} onMoveCategory={moveCategory} pnl={fin?.pnl} forecast={builderForecast} shareAt={builderShareAt} tax={tax} />
-          </div>
-        </td></tr>
-      );
-    });
-    if (arts.length > limit) treeRows.push(
-      <tr key={'m' + nd.path}><td colSpan={COLS.length} style={{ paddingLeft: (depth + 1) * 16 + 14 }}>
-        <button type="button" className="a-btn ghost" onClick={() => setShowAll(p => new Set(p).add(nd.path))}>Показать все {arts.length} артикулов</button>
+    const children = nd.kids.map(k => ({ k, st: categoryStats(k) }));
+    children.sort((x, y) => compareStats(x.st, y.st)).forEach(({ k }) => pushNode(k, depth + 1, false, st.t.revenue));
+    const direct = nd.arts.filter(a => a.cat === nd.path);
+    const limit = showAll.has(nd.path) ? direct.length : 30;
+    sortedArticles(direct).slice(0, limit).forEach(({ a, st: articleStats }) =>
+      pushArticle(a, articleStats, depth + 1, st.t.revenue));
+    if (direct.length > limit) treeRows.push(
+      <tr key={'m' + nd.path}><td colSpan={columns.length + 1} style={{ paddingLeft: (depth + 1) * 16 + 14 }}>
+        <button type="button" className="a-btn ghost" onClick={() => setShowAll(p => new Set(p).add(nd.path))}>Показать все {direct.length} артикулов</button>
       </td></tr>
     );
   };
-  if (kids.length) {
-    kids.map(k => ({ k, v: sortVal(statsOf(k.arts, 'c' + k.path)) })).sort((x, y) => (x.v - y.v) * sort.dir).forEach(({ k }) => pushNode(k, 0));
-  } else {
-    // Выбрана конечная категория — сразу её артикулы.
-    pushNode(node, 0, true);
+  if (flatTree) {
+    sortedArticles(tableArts).slice(0, flatLimit).forEach(({ a, st }) => pushArticle(a, st, 0));
+    if (tableArts.length > flatLimit) treeRows.push(
+      <tr key="more-articles"><td colSpan={columns.length + 1}>
+        <button type="button" className="a-btn ghost" onClick={() => setFlatLimit(limit => limit + 50)}>Показать ещё артикулы</button>
+      </td></tr>
+    );
+  } else if (tableNode.kids.length && !tableArts.some(a => a.cat === tableNode.path)) {
+    tableNode.kids.map(k => ({ k, st: categoryStats(k) }))
+      .sort((x, y) => compareStats(x.st, y.st)).forEach(({ k }) => pushNode(k, 0));
+  } else if (tableArts.length) {
+    pushNode(tableNode, 0, true);
   }
 
   // ── Матрица: подкатегории (или артикулы) × дни ──
@@ -1056,6 +1107,8 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
     // Раскрыть категорию артикула в таблице и сам артикул.
     const p = a.parts;
     setOpen(prev => { const n = new Set(prev); for (let i = 1; i <= p.length; i++) n.add(p.slice(0, i).join(SEP)); return n; });
+    if (!tableArts.includes(a)) setBranchChoice({ scope: branchScope, paths: [] });
+    setFlatTree(false);
     setOpenArt(a.o);
     setTimeout(() => document.getElementById('s-tree')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   };
@@ -1310,30 +1363,47 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
       <SharesCard node={node} kids={kids} colorNode={colorNode} brandRank={brandRank} dates={dates} buckets={buckets} gran={gran} tip={tip}
         agOf={agOf} cabinet={cabinet} onPickCat={setSel} onPickBrand={setBrand} />
 
-      <div className={`a-card ${loading ? 'a-loading' : ''}`} id="s-tree">
+      <div className={`a-card sales-assortment ${loading ? 'a-loading' : ''}`} id="s-tree">
         <div className="a-bar" style={{ padding: '12px 14px 0' }}>
           <b style={{ fontSize: 14 }}>Категории и артикулы</b>
           <span className="a-hint">▶ — раскрыть · ⌕ — показать только категорию · клик по артикулу — подробно</span>
-          <button type="button" className="a-btn ghost" style={{ marginLeft: 'auto' }} onClick={() => setOpen(new Set())}>Свернуть всё</button>
+          {!flatTree && <button type="button" className="a-btn ghost" style={{ marginLeft: 'auto' }} onClick={() => setOpen(new Set())}>Свернуть всё</button>}
+        </div>
+        <div className="a-bar sales-table-tools">
+          <SalesBranchFilter branches={branchOptions} selected={branchPaths} onChange={paths => {
+            setBranchChoice({ scope: branchScope, paths });
+            setFlatLimit(50);
+            setOpen(new Set(paths.flatMap(path => {
+              const parts = path.split(SEP);
+              return parts.map((_, i) => parts.slice(0, i + 1).join(SEP));
+            })));
+          }} />
+          <div className="a-seg" role="group" aria-label="Строки таблицы">
+            <button type="button" className={flatTree ? '' : 'on'} aria-pressed={!flatTree} onClick={() => setFlatTree(false)}>Дерево категорий</button>
+            <button type="button" className={flatTree ? 'on' : ''} aria-pressed={flatTree} onClick={() => setFlatTree(true)}>Список артикулов</button>
+          </div>
+          <SalesColumnPicker options={TREE_COLUMNS} columns={columns} onChange={setColumns} defaults={TREE_DEFAULTS} />
         </div>
         <div className="a-scroll" ref={treeRef}>
           <table className="a-t s-tree">
             <thead>
-              <tr>{COLS.map(([k, t], i) => (
-                <th key={i} className={`${k && k !== 'name' ? 'sortable' : ''} ${sort.key === k ? 'sorted' : ''} ${i > 1 ? 'r' : ''}`} onClick={() => k !== 'name' && clickSort(k)}>
-                  {t}{sort.key === k ? (sort.dir < 0 ? ' ↓' : ' ↑') : ''}
+              <tr><th>Категория / артикул</th>{columns.map(id => (
+                <th key={id} className={`${sortable(id) ? 'sortable' : ''} ${sortKey === id ? 'sorted' : ''} ${id === 'rating' || id === 'spark' ? '' : 'r'}`}
+                  aria-sort={sortKey === id ? (sortKey === sort.key && sort.dir > 0 ? 'ascending' : 'descending') : undefined}
+                  onClick={() => sortable(id) && clickSort(id)}>
+                  {id === 'delta' ? 'Δ' : labels.get(id)}{sortKey === id ? (sortKey === sort.key && sort.dir > 0 ? ' ↑' : ' ↓') : ''}
                 </th>
               ))}</tr>
             </thead>
             <tbody>
               {treeRows}
-              {!node.arts.length && <tr><td colSpan={COLS.length} className="a-empty">Под фильтры ничего не подошло.</td></tr>}
+              {!tableArts.length && <tr><td colSpan={columns.length + 1} className="a-empty">Под фильтры ничего не подошло.</td></tr>}
             </tbody>
-            {node.arts.length > 0 && (
+            {tableArts.length > 0 && (
               <tfoot>
                 <tr className="row s-total">
-                  <td><div className="a-art"><b>Итого · {node.arts.length} арт.</b></div></td>
-                  {metricCells({ g: ag, t: dayT, p: dayModel.prev, sd: sDays, spark: series('orders') },undefined,true)}
+                  <td><div className="a-art"><b>Итого · {tableArts.length} арт.</b></div></td>
+                  {metricCells(tableTotal, undefined, true)}
                 </tr>
               </tfoot>
             )}
