@@ -257,7 +257,12 @@ function middleware() {
     if(['/sales/summary','/sales/markets','/plan/monthly','/plan/ozon','/plan/ozon/execution'].includes(path)){
       try{
         if (path === '/plan/monthly' && !scope.pages.includes('plan')) return res.status(403).json({success:false,error:'Нет доступа к плану'});
-        if (path === '/sales/markets' && !scope.pages.includes('sales')) return res.status(403).json({success:false,error:'Нет доступа к аналитике продаж'});
+        if (path === '/sales/markets') {
+          const rnp = req.query.layout === 'rnp';
+          if (!scope.pages.includes(rnp ? 'rnp' : 'sales')) {
+            return res.status(403).json({success:false,error:rnp ? 'Нет доступа к РНП' : 'Нет доступа к аналитике продаж'});
+          }
+        }
         const requested=['/sales/markets','/plan/monthly'].includes(path)?'marketplaces':path==='/sales/summary'?(req.query.cabinet==='licio'?'licio':'marketplaces'):(req.query.scope||'ozon');
         if(!['licio','ozon','marketplaces'].includes(requested))return res.status(403).json({success:false,error:'Нет доступа к этой области'});
         const ids=scope.cabinets.filter(id=>requested==='licio'?id==='licio':id!=='licio')

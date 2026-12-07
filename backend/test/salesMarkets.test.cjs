@@ -9,7 +9,9 @@ const sales = {dates,articles,rows:[[0,0,100,10,3,3,300,30,3,4,1],[1,0,200,20,6,
 const pnl = {dates,articles,available:{mn:dates[0],mx:dates[0]},buckets:['sale','return','commission'],
   rows:[[0,0,0,280,3],[0,0,1,-90,-1],[0,0,2,-60,3],[1,0,0,200,2],[2,0,0,100,1]]};
 const mock = (name,exports) => { require.cache[require.resolve(name)] = {exports}; };
-mock('../src/db', {query:async()=>[{from:dates[0],to:dates[1]}]});
+mock('../src/db', {query:async(sql, [,from,to] = []) => sql.includes('SELECT DISTINCT date::text AS day')
+  ? dates.filter(day => day === dates[0] && day >= from && day <= to).map(day => ({day}))
+  : [{from:dates[0],to:dates[1]}]});
 mock('../src/config/cabinets', {listCabinets:()=>[
   {id:'defly',label:'Defly',platform:'ozon',family:'defly',connected:true},
   {id:'nabauto_wb',label:'NABauto WB',platform:'wb',family:'defly',connected:true},
@@ -56,4 +58,20 @@ test('Расширенная аналитика ограничивает каб�
   assert.deepEqual(shop.categories[1].daily,shop.daily);
   assert.deepEqual(shop.articles.map(a=>[a.o,a.sku,a.stock]),[['A-1','1012',5]]);
   assert.ok(shop.previous.every(row=>row.every(v=>v === null)));
+});
+
+
+test('Общая РНП складывает заказы Ozon и WB по точному артикулу даже без воронки WB', async () => {
+  const params = {dateFrom:dates[0],dateTo:dates[1],layout:'rnp',search:'a-1'};
+  const scope = {defly:{allowed},nabauto_wb:{allowed}};
+  const data = await load(params, scope);
+  assert.deepEqual(data.shops.map(shop => shop.daily.map(day => day[0])), [[3,null],[2,null]]);
+  assert.equal(data.shops.reduce((total, shop) => total + shop.daily[0][0], 0),5);
+  assert.equal(data.shops[0].daily[0][8],100);
+  assert.equal(data.shops[1].daily[0][8],null);
+  const wb = await load({...params,market:'wb'}, scope);
+  assert.deepEqual(wb.shops.map(shop => shop.daily),[data.shops[1].daily]);
+  const hidden = await load({...params,search:'hidden'},scope);
+  assert.equal(hidden.matched,false);
+  assert.deepEqual(hidden.options,[]);
 });

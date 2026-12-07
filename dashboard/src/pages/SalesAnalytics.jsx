@@ -20,6 +20,7 @@ import { useTableCtl, ThCtl, ResetCtl } from '../components/TableTools';
 import { useTax, useBuyerShare, useGroups } from './finShared';
 import TableBuilder from './TableBuilder';
 import Rnp from './Rnp';
+import RnpMarkets from './RnpMarkets';
 import DateRangePicker from '../components/DateRangePicker';
 import {
   fmtInt, fmtPct, fmtBy, heatColor, naturalCompare, shortModel, derive, changePct, Delta,
@@ -552,9 +553,11 @@ export default function SalesAnalytics({ cabinet, view, active = true }) {
   const [search, setSearch] = useState('');
   const [gran, setGran] = useState('day');
   const setDateRange = (from,to) => {setDateFrom(from);setDateTo(to);};
-  const control = view !== 'rnp' && isDeflyLike(cabinet)
+  const control = isDeflyLike(cabinet)
     ? <SalesScope scope={scope} setScope={setScope} cabinetLabel={shopOf(cabinet)?.label || cabinet} />
     : null;
+  if (control && scope !== 'cabinet' && view === 'rnp') return <RnpMarkets
+    {...{scope,search,setSearch,dateFrom,dateTo,setDateRange,gran,setGran,control,active,bucketsOf}} />;
   if (control && scope !== 'cabinet') return <SalesMarkets
     {...{scope,search,setSearch,dateFrom,dateTo,setDateRange,gran,setGran,control,active,StackChart,bucketsOf}} />;
   return <CabinetSales {...{cabinet,view,active,control,dateFrom,dateTo,setDateFrom,setDateTo,search,setSearch,gran,setGran}} />;
@@ -1183,6 +1186,7 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
                 {brands.map(b => <option key={b} value={b}>{b}</option>)}
               </select>
             )}
+            {control}
             {loading && <span className="a-hint">обновляем…</span>}
           </div>
         </div>

@@ -184,7 +184,7 @@ function bucketSum(S, idx, taxPct) {
 }
 
 // Цвет ячейки в строке: зелёный — лучше, красный — хуже (относительно соседних дней).
-function heat(vals, dir, skip) {
+export function rnpHeat(vals, dir, skip) {
   const f = vals.filter((v, i) => !skip[i] && v !== null && Number.isFinite(v));
   if (f.length < 2) return vals.map(() => null);
   const mn = Math.min(...f), mx = Math.max(...f);
@@ -200,7 +200,7 @@ function heat(vals, dir, skip) {
   });
 }
 
-function Delta({ cur, prev, kind, dir }) {
+export function RnpDelta({ cur, prev, kind, dir }) {
   if (cur === null || prev === null || cur === undefined || prev === undefined || !Number.isFinite(cur) || !Number.isFinite(prev)) return <span className="muted">—</span>;
   let t, d;
   if (kind === 'pct') { d = cur - prev; if (Math.abs(d) < 0.05) return <span className="muted">0</span>; t = `${d > 0 ? '+' : '−'}${Math.abs(d).toFixed(1).replace('.', ',')} п.п.`; }
@@ -425,7 +425,7 @@ export default function Rnp({ cabinet, data, arts, fin, finPrev, forecast, share
 
   const metricRow = (m, mi, last) => {
     const vals = cells.map(S => m.v(S, { perDay: perDayTot }));
-    const hs = heat(vals, m.dir, skip);
+    const hs = rnpHeat(vals, m.dir, skip);
     const vTot = m.k === 'transit' ? (tr || null) : m.k === 'cover' ? (tot.stockN && perDayTot > 0 ? tot.stock / perDayTot : null) : m.v(tot, { perDay: perDayTot });
     const prevOk = m.fin ? hasFin : has;
     // Остаток и «хватит на» — состояние на конец периода: остатков прошлого периода страница не загружает.
@@ -438,7 +438,7 @@ export default function Rnp({ cabinet, data, arts, fin, finPrev, forecast, share
           title={m.k === 'profit' ? 'Нажмите — раскладка по статьям в ₽ и в %' : m.h || m.t}>{m.k === 'profit' && <span className={`rnp-mini ${profOpen ? 'on' : ''}`}>▶</span>}{m.t}</td>
         <td className="n r rnp-tot" style={{background:finMissing?undefined:resultTint(vTot,vPrev,m.dir===0?'neutral':m.dir===-1?'down':'up')}}>{finMissing ? '…' : fmt(vTot, m.kind)}</td>
         <td className="n r rnp-prev">{m.now || finMissing ? '' : fmt(vPrev, m.kind)}</td>
-        <td className="n r rnp-dyn">{m.now || finMissing ? '' : <Delta cur={vTot} prev={vPrev} kind={m.kind} dir={m.dir} />}</td>
+        <td className="n r rnp-dyn">{m.now || finMissing ? '' : <RnpDelta cur={vTot} prev={vPrev} kind={m.kind} dir={m.dir} />}</td>
         {cells.map((S, i) => (
           <td key={i} className={`n r ${m.tip ? 'rnp-tipc' : ''}`} style={hs[i] ? { background: hs[i] } : undefined}
             onClick={m.tip ? e => { e.stopPropagation(); if (tip && tip.key === m.k + i) setTip(null); else showTip(e, S, `${title} · ${bLabel(buckets[i]).t}`, m.k + i); } : undefined}
