@@ -1,3 +1,4 @@
+import { FINANCE_COST_KEYS } from '../lib/pnlCalc';
 import { isWbCabinet } from '../lib/cabinets';
 import { returnOnCost, ROI_HINT } from './unitModel';
 import { accessStorage } from '../lib/accessClient';
@@ -18,11 +19,11 @@ import './sales.css';
 // пропорционально доле его выкупов.
 // ─────────────────────────────────────────────────────────────────────────
 
-const B = ['sale', 'return', 'commission', 'acquiring', 'logistics', 'storage', 'promo', 'other', 'ads'];
-const COST_KEYS = ['commission', 'logistics', 'acquiring', 'storage', 'promo', 'other'];
+const COST_KEYS = FINANCE_COST_KEYS;
+const B = ['sale', 'return', ...COST_KEYS, 'ads'];
 const LABEL = {
   sale: 'Выкупы', return: 'Возвраты', commission: 'Комиссия Ozon', logistics: 'Логистика', acquiring: 'Эквайринг',
-  storage: 'Хранение и размещение', promo: 'Подписки, отзывы, баллы', other: 'Прочие услуги и удержания',
+  storage: 'Хранение и размещение', promo: 'Подписки, отзывы, баллы', other: 'Прочие услуги и удержания', adjustment: 'Пересчёт стоимости услуг',
 };
 const ROWS = [
   { block: 'Выручка', tone: 'rev' },
@@ -31,7 +32,7 @@ const ROWS = [
   { key: 'revenue', label: 'Выручка, ₽', fmt: 'int', good: 'up', strong: true },
   { key: 'qty', label: 'Выкуплено, шт', fmt: 'int', good: 'up', sub: true },
   { block: 'Расходы Ozon (по факту списания)', tone: 'spend' },
-  ...COST_KEYS.map(k => ({ key: k, label: LABEL[k], fmt: 'money0', good: 'neutral', sub: true, signed: true })),
+  ...COST_KEYS.map(k => ({ key: k, label: LABEL[k], fmt: 'money0', good: 'neutral', sub: true, signed: true, hint: k === 'commission' ? 'Фактическое вознаграждение из начислений. После 1 декабря сумма может уже учитывать скидку Ozon.' : k === 'adjustment' ? 'Отдельные начисления Ozon по пересчёту услуг. Учитываются в сумме к перечислению.' : undefined })),
   { key: 'ads', label: 'Реклама (оплата за клик и за заказ)', fmt: 'money0', good: 'neutral', sub: true, signed: true, hint: 'Ozon удерживает рекламу из перечисления, поэтому она здесь. Сумма — по начислениям Ozon, по дню списания: оплата за заказ списывается в день выкупа заказа (во вкладке «Реклама» она стоит в дне заказа, поэтому по дням суммы не совпадают). За последние дни, которые Ozon ещё не провёл в начислениях (обычно 1–2 дня), — расход из рекламного кабинета' },
   { key: 'ozon', label: 'Итого расходы Ozon', fmt: 'money0', good: 'neutral', signed: true, strong: true },
   { key: 'payout', label: 'К перечислению от Ozon', fmt: 'int', good: 'up', hint: 'Выручка минус все удержания Ozon, включая рекламу' },
@@ -69,7 +70,7 @@ const METRICS = [
 ];
 
 // Статьи, которые можно расшифровать до операций Ozon.
-const DRILL = new Set(['commission', 'logistics', 'acquiring', 'storage', 'promo', 'other', 'ads', 'return']);
+const DRILL = new Set(['commission', 'logistics', 'acquiring', 'storage', 'promo', 'other', 'adjustment', 'ads', 'return']);
 function OpsDrill({ cabinet, drill, dates, dateFrom, dateTo, arts, filtered, selName, shareOf, onClose }) {
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState('');
@@ -177,7 +178,7 @@ export default function PnL({ cabinet }) {
     const get = ai => P[ai] || (P[ai] = { b: B.map(() => new Float64Array(n)), qty: new Float64Array(n), ads: new Float64Array(n), self: new Float64Array(n), taxBase: new Float64Array(n) });
     for (const [ai, d, bi, a, q] of data.rows) {
       const x = get(ai), k = data.buckets[bi], j = B.indexOf(k);
-      x.b[j < 0 ? 7 : j][d] += a;
+      x.b[j < 0 ? B.indexOf('other') : j][d] += a;
       if (k === 'sale') x.qty[d] += Math.abs(q); else if (k === 'return') x.qty[d] -= Math.abs(q);
     }
     for (const [ai, d, v] of data.ads) get(ai).ads[d] += v;
@@ -297,7 +298,8 @@ export default function PnL({ cabinet }) {
     : pctMode ? Object.fromEntries(ROWS.filter(r => r.key).map(r => [r.key, KEEP.has(r.key) ? T[r.key] : perR(T[r.key], T.revenue)])) : T;
   // В процентах: подписи без «₽», расходы подсвечиваются — меньше доля (ближе к нулю) лучше.
   const formatRows = pctMode ? ROWS.map(r => (!r.key || KEEP.has(r.key) ? r : { ...r, fmt: r.fmt === 'money0' ? 'pct0' : 'pct', label: r.label.replace(/, ₽$/, ', %'), good: r.signed ? 'up' : r.good })) : ROWS;
-  const shownRows = data._wb ? formatRows.map(r=>({...r,label:r.key==='ads'?'Реклама по дням расхода':r.key==='payout'&&data.adsBasis==='activity'?'Поступление с учётом дневной рекламы':r.label?.replaceAll('Ozon','WB'),block:r.block?.replaceAll('Ozon','WB'),hint:r.key==='ads'?'Расход WB Продвижение по фактическому дню из рекламной статистики. Недельное финансовое удержание повторно не списывается.':r.key==='taxBase'?'Оплата покупателями из поля retailAmount, за вычетом возвратов.':r.hint?.replaceAll('Ozon','WB')})) : formatRows;
+  const rowsForCabinet = formatRows.filter(r => r.key !== 'adjustment' || vals.adjustment.some(Boolean));
+  const shownRows = data._wb ? rowsForCabinet.map(r=>({...r,label:r.key==='ads'?'Реклама по дням расхода':r.key==='payout'&&data.adsBasis==='activity'?'Поступление с учётом дневной рекламы':r.label?.replaceAll('Ozon','WB'),block:r.block?.replaceAll('Ozon','WB'),hint:r.key==='ads'?'Расход WB Продвижение по фактическому дню из рекламной статистики. Недельное финансовое удержание повторно не списывается.':r.key==='taxBase'?'Оплата покупателями из поля retailAmount, за вычетом возвратов.':r.hint?.replaceAll('Ozon','WB')})) : rowsForCabinet;
   const byDate = {};
   dates.forEach((d, i) => { byDate[d] = {}; for (const m of METRICS) byDate[d][m.key] = vals[m.key][i]; });
   const strip = [

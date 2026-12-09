@@ -133,7 +133,8 @@ function indexed(path, data, ctx) {
   for (const key of INDEXED[path]) out[key] = selection.rows(data[key]);
   if (path === '/sales/data') out.unallocated = { cur: 0, prev: 0, byDate: {} };
   if (path === '/finance/coefs') { out.preferCardCommission = data.preferCardCommission; out.noSku = {}; out.names = []; out.totalSale = out.coefs.reduce((n,r) => n + Math.max(0, Number(r[1]) || 0),0); }
-  if (path === '/finance/pnl') { if (data.buyoutPrices) out.buyoutPrices = selection.rows(data.buyoutPrices); out.noSku = []; out.adNoSku = []; out.cost = selection.old.map(i => data.cost?.[i] ?? null); }
+  if (path === '/finance/calc-base') out.preferCardCommission = data.preferCardCommission;
+  if (path === '/finance/pnl') { if (!Array.isArray(data.taxBase)) delete out.taxBase; if (data.buyoutPrices) out.buyoutPrices = selection.rows(data.buyoutPrices); out.noSku = []; out.adNoSku = []; out.cost = selection.old.map(i => data.cost?.[i] ?? null); }
   if (path === '/stocks/data') Object.assign(out, pick(data, ['clusters','districts']));
   return out;
 }

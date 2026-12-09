@@ -5,8 +5,9 @@ const partners = /^программы партн[её]ров/i;
 const points = /^баллы за скидки/i;
 export const serviceAdjustment = /^пересч[её]т стоимости услуг/i;
 
-export function bucketOfReport(group, type) {
+export function bucketOfReport(group, type, separateAdjustments = true) {
   const g = String(group || '').trim(), t = String(type || '').trim();
+  if (separateAdjustments && serviceAdjustment.test(t)) return 'adjustment';
   if (/^Продажи/i.test(g)) return 'sale';
   if (/^Возвраты/i.test(g)) return 'return';
   if (/вознаграждени|комисси/i.test(t) || /вознаграждение/i.test(g)) return 'commission';

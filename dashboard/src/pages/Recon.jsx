@@ -20,7 +20,7 @@ import './sales.css';
 // ─────────────────────────────────────────────────────────────────────────
 
 const BUCKETS = [['sale', 'Выручка (продажи)'], ['return', 'Возвраты'], ['commission', 'Комиссия'], ['logistics', 'Логистика и доставка'], ['acquiring', 'Эквайринг'],
-  ['storage', 'Хранение и размещение'], ['ads', 'Реклама'], ['promo', 'Подписки, отзывы, бейджи'], ['other', 'Прочее и штрафы']];
+  ['storage', 'Хранение и размещение'], ['ads', 'Реклама'], ['promo', 'Подписки, отзывы, бейджи'], ['other', 'Прочее и штрафы'], ['adjustment', 'Пересчёт стоимости услуг']];
 const LABEL = Object.fromEntries(BUCKETS);
 
 const day = v => (v instanceof Date ? dayjs(v).format('YYYY-MM-DD') : /^\d{2}\.\d{2}\.\d{4}/.test(String(v)) ? `${String(v).slice(6, 10)}-${String(v).slice(3, 5)}-${String(v).slice(0, 2)}` : String(v || '').slice(0, 10));
@@ -187,7 +187,7 @@ function ReconReport({ cabinet, controls }) {
       for (const r of aoa.slice(hi + 1)) {
         if (!r || r[cT] === undefined || r[cT] === null || r[cT] === '') continue;
         const amount = Number(String(r[cS]).replace(/\s/g, '').replace(',', '.')) || 0;
-        rows.push({ d: day(r[cD]), orderDay: day(r[cOrder]), qty: Number(r[cQ]) || 0, art: String(r[cA] || ''), sku:String(r[cSku] || ''), limitPrice:Number(String(r[cLimit] ?? '').replace(/\s/g,'').replace(',','.')), b: bucketOfReport(r[cG], r[cT]), group: String(r[cG] || ''), type: String(r[cT] || ''), scheme: String(r[cSch] || ''), amount });
+        rows.push({ d: day(r[cD]), orderDay: day(r[cOrder]), qty: Number(r[cQ]) || 0, art: String(r[cA] || ''), sku:String(r[cSku] || ''), limitPrice:Number(String(r[cLimit] ?? '').replace(/\s/g,'').replace(',','.')), b: bucketOfReport(r[cG], r[cT], cabinet !== 'licio'), group: String(r[cG] || ''), type: String(r[cT] || ''), scheme: String(r[cSch] || ''), amount });
       }
       if (!rows.length) throw new Error('В отчёте нет строк начислений');
       const dates = rows.map(r => r.d).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();

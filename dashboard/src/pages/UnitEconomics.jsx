@@ -34,7 +34,7 @@ const ROWS = [
   { key: 'buyout', label: 'Ожидаемый выкуп, %', fmt: 'pct', good: 'up' },
   { key: 'expRev', label: 'Ожидаемая выручка, ₽', fmt: 'int', good: 'up', strong: true },
   { block: 'Прогноз расходов', tone: 'spend' },
-  { key: 'comm', label: 'Комиссия Ozon', fmt: 'money0', good: 'neutral', sub: true, signed: true },
+  { key: 'comm', label: 'Комиссия Ozon', fmt: 'money0', good: 'neutral', sub: true, signed: true, hint: 'Прогноз от предельной цены заказа с учётом схемы отгрузки. Фактическое вознаграждение видно в P&L.' },
   { key: 'logi', label: 'Логистика', fmt: 'money0', good: 'neutral', sub: true, signed: true },
   { key: 'acq', label: 'Эквайринг', fmt: 'money0', good: 'neutral', sub: true, signed: true },
   { key: 'other', label: 'Хранение и прочие услуги', fmt: 'money0', good: 'neutral', sub: true, signed: true },
@@ -283,7 +283,7 @@ export default function UnitEconomics({ cabinet }) {
             <span className="a-hint">взвешены по заказам; комиссия — {isWbCabinet(cabinet)?'по фактическому отчёту WB':'из карточки каждого товара по схеме FBO/FBS'} ({pct1(w.card)} заказов с известной комиссией); выкуп по истории самого артикула — {pct1(w.own)} заказов, остальное — по категории</span>
           </div>
           <div className="s-abc">
-            {[['Выкуп', pct1(w.buyout)], ['Комиссия по карточке', pct1(w.comm)], ['Доля FBS', pct1(w.fbs)], ['Логистика на 1 заказ', w.logi !== null ? `${fmtMoney2(w.logi)} ₽` : '—'],
+            {[['Выкуп', pct1(w.buyout)], ['Комиссия в прогнозе', pct1(w.comm)], ['Доля FBS', pct1(w.fbs)], ['Логистика на 1 заказ', w.logi !== null ? `${fmtMoney2(w.logi)} ₽` : '—'],
               ['Эквайринг', pct1(w.acq)], ['Хранение и прочее', pct1(w.other)], ['Себестоимость 1 шт', w.cost ? `${fmtInt(w.cost)} ₽` : '—'], ['Налог', pct1(tax)]].map(([l, v]) => (
               <div key={l} className="s-abc-i"><span className="muted">{l}</span><b className="n">{v}</b></div>
             ))}
@@ -292,7 +292,7 @@ export default function UnitEconomics({ cabinet }) {
           {showNames && (
             <table className="a-t s-slice" style={{ marginTop: 10 }}>
               <thead><tr><th>Статья в отчёте {isWbCabinet(cabinet)?'WB':'Ozon'}</th><th>Куда относим</th><th className="r">Сумма за 30 дней</th></tr></thead>
-              <tbody>{coefs.names.map(([nm, b, a]) => <tr key={nm}><td>{nm}</td><td className="muted">{({ sale: 'Выкупы', return: 'Возвраты', commission: 'Комиссия', acquiring: 'Эквайринг', logistics: 'Логистика', storage: 'Хранение', promo: 'Баллы/продвижение', other: 'Прочее' })[b] || b}</td><td className="n r">{fmtInt(a)}</td></tr>)}</tbody>
+              <tbody>{coefs.names.map(([nm, b, a]) => <tr key={nm}><td>{nm}</td><td className="muted">{({ sale: 'Выкупы', return: 'Возвраты', commission: 'Комиссия', acquiring: 'Эквайринг', logistics: 'Логистика', storage: 'Хранение', promo: 'Баллы/продвижение', other: 'Прочее', adjustment: 'Пересчёт стоимости услуг' })[b] || b}</td><td className="n r">{fmtInt(a)}</td></tr>)}</tbody>
             </table>
           )}
         </div>

@@ -32,8 +32,16 @@ const BUCKETS = [
   ['promo', /marketing|продвиж|cashback|кешбэк|баллы|брендир|отзыв|review|label|star|bonus|premium|analytics/i],
   ['other', /.*/],
 ];
-const bucketOf = name => (BUCKETS.find(([, re]) => re.test(String(name || ''))) || ['other'])[0];
-const BUCKET_KEYS = BUCKETS.map(b => b[0]);
+const bucketOf = (name, cabinet) => {
+  if (cabinet !== 'licio' && /^пересч[её]т стоимости услуг(?:$|[ (])/i.test(String(name || '').trim())) return 'adjustment';
+  return (BUCKETS.find(([, re]) => re.test(String(name || ''))) || ['other'])[0];
+};
+const BUCKET_KEYS = [...BUCKETS.map(b => b[0]), 'adjustment'];
+
+// Комиссия после перехода Ozon уже включает скидку покупателя, поэтому
+// для ставки от предельной цены используем только сопоставимые начисления.
+const FINANCE_RATE_COLUMNS = `SUM(amount) FILTER (WHERE $3 OR date < DATE '${FIRST_DATE}') AS rate_amount,
+  SUM(qty) FILTER (WHERE $3 OR date < DATE '${FIRST_DATE}') AS rate_qty`;
 
 function period(q, defDays = 30) {
   let from, to;
@@ -77,7 +85,7 @@ async function loadCoefsUncached(params = {}) {
     const bFrom = dayjs().subtract(90, 'day').format('YYYY-MM-DD'), bTo = dayjs().subtract(7, 'day').format('YYYY-MM-DD');
     const m = await meta(cabinet);
     const [fin, buy, ord, prices, costs, names, disc] = await Promise.all([
-      query(`SELECT sku, name, SUM(amount) a, SUM(qty) q FROM finance_daily WHERE cabinet = $1 AND date >= $2 GROUP BY sku, name`, [cabinet, since]),
+      query(`SELECT sku, name, SUM(amount) a, SUM(qty) q, ${FINANCE_RATE_COLUMNS} FROM finance_daily WHERE cabinet = $1 AND date >= $2 GROUP BY sku, name`, [cabinet, since, cabinet === 'licio']),
       query(`SELECT offer_id, SUM(delivered)::int d, SUM(cancelled)::int c, SUM(in_progress)::int p FROM buyout_daily
               WHERE cabinet = $1 AND date BETWEEN $2 AND $3 GROUP BY offer_id`, [cabinet, bFrom, bTo]),
       query(`SELECT offer_id, SUM(ordered)::int o, SUM(COALESCE(ordered_fbs, 0))::int f FROM buyout_daily WHERE cabinet = $1 AND date >= $2 GROUP BY offer_id`, [cabinet, since]),
@@ -87,18 +95,28 @@ async function loadCoefsUncached(params = {}) {
       query(`SELECT offer_id, pct, pct_card, seller_price, card_price, checked_at FROM product_discount_latest WHERE cabinet = $1`, [cabinet]).catch(() => []),
     ]);
     // [saleAmt, saleQty, commission, logistics, acquiring, storage, promo, other, ordered30, delivered, cancelled, pctFbo, acqPerItem, price, cost, pctFbs, ordered30Fbs, ads, commFbs, saleFbs, commFbo, saleFbo,
-    //  directSum, directTrips, returnSum, returnTrips, sppSite] — логистика: прямая на отправку и обратная на возврат (как в калькуляторе), СПП — с сайта
+    //  directSum, directTrips, returnSum, returnTrips, sppSite, referenceSale, referenceSaleQty, referenceCommission] — логистика: прямая на отправку и обратная на возврат (как в калькуляторе), СПП — с сайта
     const C = new Map();
-    const get = ai => { if (!C.has(ai)) C.set(ai, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null]); return C.get(ai); };
+    const get = ai => { if (!C.has(ai)) C.set(ai, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null, null, null, null, null, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null, 0, 0, 0]); return C.get(ai); };
     const noSku = {};
     for (const r of fin) {
-      const b = bucketOf(r.name), a = num(r.a), q = num(r.q);
+      const b = bucketOf(r.name, cabinet), a = num(r.a), q = num(r.q);
+      if (b === 'adjustment') continue;
       const o = r.sku ? m.offerBySku.get(String(r.sku)) : null;
       if (!o) { noSku[b] = (noSku[b] || 0) + a; continue; }
       const x = get(m.art(o));
       const fbs = / FBS$/.test(r.name) ? 1 : / FBO$/.test(r.name) ? 0 : -1;
-      if (b === 'sale' || b === 'return') { if (fbs === 1) x[19] += a; else if (fbs === 0) x[21] += a; }
-      if (b === 'commission') { if (fbs === 1) x[18] += a; else if (fbs === 0) x[20] += a; }
+      const referenceAmount = num(r.rate_amount);
+      if (b === 'sale' || b === 'return') {
+        if (fbs === 1) x[19] += referenceAmount;
+        else if (fbs === 0) x[21] += referenceAmount;
+        x[27] += referenceAmount;
+        x[28] += (b === 'sale' ? 1 : -1) * Math.abs(num(r.rate_qty));
+      } else if (b === 'commission') {
+        if (fbs === 1) x[18] += referenceAmount;
+        else if (fbs === 0) x[20] += referenceAmount;
+        x[29] += referenceAmount;
+      }
       if (b === 'sale') { x[0] += a; x[1] += q; }
       else if (b === 'return') { x[0] += a; x[1] -= Math.abs(q); }
       else if (b === 'commission') x[2] += a;
@@ -135,7 +153,7 @@ async function loadCoefsUncached(params = {}) {
     const totalSale = coefs.reduce((s, c) => s + (c[1] > 0 ? c[1] : 0), 0);
     return {
       articles: m.articles, coefs, noSku: Object.fromEntries(Object.entries(noSku).map(([k, v]) => [k, r2(v)])), totalSale: r2(totalSale),
-      names: names.map(r => [r.name, bucketOf(r.name), r2(num(r.a))]), since, preferCardCommission: cabinet !== 'licio', order: ORDER[cabinet] || [], fbsDays,
+      names: names.map(r => [r.name, bucketOf(r.name, cabinet), r2(num(r.a))]), since, preferCardCommission: cabinet !== 'licio', order: ORDER[cabinet] || [], fbsDays,
     };
 }
 // Вкладки и независимая история используют одни текущие коэффициенты.
@@ -178,12 +196,12 @@ async function loadPnl(params = {}, { buyoutsOnly = false } = {}) {
     const rows = [], noSku = [];
     for (const r of fin) {
       const d = di.get(r.d); if (d === undefined) continue;
-      const b = BUCKET_KEYS.indexOf(bucketOf(r.name));
+      const b = BUCKET_KEYS.indexOf(bucketOf(r.name, cabinet));
       const o = r.sku ? m.offerBySku.get(String(r.sku)) : null;
       if (o) rows.push([m.art(o), d, b, r2(num(r.a)), num(r.q)]);
       else noSku.push([d, b, r2(num(r.a))]);
     }
-    const orderPrices = cabinet === 'licio' ? {} : { buyoutPrices:buyoutPriceRows(fin,prices,dates,m,bucketOf) };
+    const orderPrices = cabinet === 'licio' ? {} : { buyoutPrices:buyoutPriceRows(fin,prices,dates,m,name => bucketOf(name, cabinet)) };
     if (buyoutsOnly) return { ...orderPrices, dates, articles: m.articles, buckets: BUCKET_KEYS, rows: rows.filter(r => ['sale','return'].includes(BUCKET_KEYS[r[2]])), available: range[0] || null };
     // Реклама по дню списания.
     const ads = new Map(); // ai|d -> spend
@@ -217,10 +235,10 @@ async function loadPnl(params = {}, { buyoutsOnly = false } = {}) {
       // Сопоставление использует только продажи. Не передаём по медленному
       // соединению все комиссии и услуги за дополнительные 45 дней.
       const names=await query('SELECT DISTINCT name FROM finance_daily WHERE cabinet=$1 AND date BETWEEN $2 AND $3',[cabinet,ext,to]).catch(()=>null);
-      const saleNames=names?.filter(r=>bucketOf(r.name)==='sale').map(r=>r.name);
+      const saleNames=names?.filter(r=>bucketOf(r.name, cabinet)==='sale').map(r=>r.name);
       const saleRows = saleNames?.length===0?[]:await query(`SELECT date::text d, sku, name, SUM(qty) q FROM finance_daily WHERE cabinet = $1 AND date BETWEEN $2 AND $3 AND sku IS NOT NULL ${saleNames?'AND name=ANY($4::text[])':''} GROUP BY date, sku, name`,saleNames?[cabinet,ext,to,saleNames]:[cabinet,ext,to]).catch(() => []);
       const sales = [];
-      for (const r of saleRows) { const b = bucketOf(r.name); if (b === 'sale') sales.push({ sku: r.sku, d: r.d, q: Math.abs(num(r.q)) }); }
+      for (const r of saleRows) { const b = bucketOf(r.name, cabinet); if (b === 'sale') sales.push({ sku: r.sku, d: r.d, q: Math.abs(num(r.q)) }); }
       const matched = await OF.matchToSales(cabinet, sales, ext, to).catch(() => new Map());
       for (const [k, q] of matched) {
         const [sku, d0] = k.split('|'); const d = di.get(d0); const o = m.offerBySku.get(String(sku));
@@ -293,7 +311,7 @@ router.get('/ops', async (req, res) => {
     const di = new Map(dates.map((d, i) => [d, i]));
     const rows = [];
     for (const r of fin) {
-      if (bucketOf(r.name) !== bucket) continue;
+      if (bucketOf(r.name, cabinet) !== bucket) continue;
       const d = di.get(r.d); if (d === undefined) continue;
       const o = r.sku ? (m.offerBySku.get(String(r.sku)) || `sku:${r.sku}`) : null;
       rows.push([d, r.name, o, r2(num(r.a)), num(r.q)]);
@@ -352,7 +370,7 @@ router.get('/calc-base', async (req, res) => {
       query(`SELECT article, cost_price, cabinet FROM product_costs`),
       query(`SELECT offer_id, SUM(ordered)::int o, SUM(COALESCE(ordered_fbs, 0))::int f FROM buyout_daily WHERE cabinet = $1 AND date >= $2 GROUP BY offer_id`, [cabinet, since]),
       query(`SELECT offer_id, SUM(delivered)::int d, SUM(cancelled)::int c FROM buyout_daily WHERE cabinet = $1 AND date BETWEEN $2 AND $3 GROUP BY offer_id`, [cabinet, bFrom, bTo]),
-      query(`SELECT sku, name, SUM(amount) a, SUM(qty) q FROM finance_daily WHERE cabinet = $1 AND date >= $2 AND sku <> '' GROUP BY sku, name`, [cabinet, since]),
+      query(`SELECT sku, name, SUM(amount) a, SUM(qty) q, ${FINANCE_RATE_COLUMNS} FROM finance_daily WHERE cabinet = $1 AND date >= $2 AND sku <> '' GROUP BY sku, name`, [cabinet, since, cabinet === 'licio']),
       query(`SELECT sku, SUM(expense) e, SUM(CASE WHEN date >= $3 THEN expense ELSE 0 END) e7 FROM ad_sku_stats_daily WHERE cabinet = $1 AND platform = 'ozon' AND date >= $2 GROUP BY sku`, [cabinet, since, since7]).catch(() => []),
       query(`SELECT COALESCE(NULLIF(promoted_sku, 0), sku) sku, SUM(expense) e, SUM(CASE WHEN date >= $3 THEN expense ELSE 0 END) e7 FROM ad_cpo_orders WHERE cabinet = $1 AND platform = 'ozon' AND date >= $2 GROUP BY 1`, [cabinet, since, since7]).catch(() => []),
       query(`SELECT offer_id, SUM(revenue) r, SUM(orders_item) q, SUM(CASE WHEN date >= $3 THEN revenue ELSE 0 END) r7, SUM(CASE WHEN date >= $3 THEN orders_item ELSE 0 END) q7 FROM product_analytics_daily WHERE cabinet = $1 AND platform = 'ozon' AND date >= $2 GROUP BY offer_id`, [cabinet, since, since7]),
@@ -395,10 +413,10 @@ router.get('/calc-base', async (req, res) => {
     for (const r of buy) if (known.has(r.offer_id)) { const x = get(r.offer_id); x[15] = num(r.d); x[16] = num(r.c); }
     for (const r of fin) {
       const o = m.offerBySku.get(String(r.sku)); if (!o) continue;
-      const x = get(o), b = bucketOf(r.name), a = num(r.a), q = num(r.q);
+      const x = get(o), b = bucketOf(r.name, cabinet), a = num(r.a), q = num(r.q);
       const fbs = / FBS$/.test(r.name) ? 1 : / FBO$/.test(r.name) ? 0 : -1;
-      if (b === 'commission' && fbs >= 0) x[fbs ? 28 : 26] += a;
-      if ((b === 'sale' || b === 'return') && fbs >= 0) x[fbs ? 29 : 27] += a;
+      if (b === 'commission' && fbs >= 0) x[fbs ? 28 : 26] += num(r.rate_amount);
+      if ((b === 'sale' || b === 'return') && fbs >= 0) x[fbs ? 29 : 27] += num(r.rate_amount);
       if (b === 'logistics') {
         // Поездки: прямая логистика (Logistic) — её количество = число отправок.
         if (/return/i.test(r.name)) { x[32] += a; x[33] += /^ReturnFlowLogistic$/i.test(r.name) ? q : 0; }
@@ -406,7 +424,7 @@ router.get('/calc-base', async (req, res) => {
       }
       if (b === 'sale') { x[17] += a; x[18] += q; } else if (b === 'return') { x[17] += a; x[18] -= Math.abs(q); }
       else if (b === 'commission') x[19] += a; else if (b === 'logistics') x[20] += a; else if (b === 'acquiring') x[21] += a;
-      else if (b === 'ads') x[23] -= a; else x[22] += a;
+      else if (b === 'ads') x[23] -= a; else if (b !== 'adjustment') x[22] += a;
     }
     const adBy = new Map();
     for (const r of [...adSku, ...adCpo]) {
@@ -427,7 +445,7 @@ router.get('/calc-base', async (req, res) => {
     for (const [o, v] of adBy) { const x = get(o); if (!x[23]) x[23] = v; }
     for (const r of an) if (known.has(r.offer_id)) { const x = get(r.offer_id); x[24] = num(r.r); x[25] = num(r.q); x[39] = num(r.r7); x[40] = num(r.q7); }
     res.json({ success: true, data: {
-      articles: m.articles, order: ORDER[cabinet] || [], since,
+      articles: m.articles, order: ORDER[cabinet] || [], since, preferCardCommission: cabinet !== 'licio',
       a: [...A.values()].map(x => x.map((v, i) => (i && typeof v === 'number' ? r2(v) : v))),
     } });
   } catch (e) { console.error(e); res.status(500).json({ success: false, error: e.message }); }

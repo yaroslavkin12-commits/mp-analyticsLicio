@@ -55,3 +55,55 @@ test('Сборщик хранит предельную сумму отдельн
   assert.equal(JSON.stringify(parse({products:[{sku:10,quantity:2,commission:{seller_price:{amount:'3199.00'}}}]})),JSON.stringify([['10',3199,2]]));
   assert.equal(parse({products:[{sku:10,quantity:2,commission:{sale_amount:{amount:'800'}}}]}).length,0);
 });
+
+test('Декабрьский пересчёт услуг входит в фактическое поступление ровно один раз', async () => {
+  const { pnlTotals } = await import('../../dashboard/src/lib/pnlCalc.js');
+  const { bucketOfReport } = await import('../../dashboard/src/lib/ozonAccrualReport.js');
+  assert.equal(bucketOfReport('Услуги маркетплейса и штрафы', 'Пересчёт стоимости услуг'), 'adjustment');
+  const pnl = {
+    dates: ['2026-12-01'], articles: [{ o: 'Ty70-2K' }], buckets: ['sale', 'commission', 'adjustment', 'ads'],
+    rows: [[0, 0, 0, 9328.36, 1], [0, 0, 1, -103.13, 1], [0, 0, 2, 2404.56, 0]],
+    noSku: [], ads: [], cost: [0], buyoutPrices: [[0, 0, 21943, 1]],
+  };
+  const total = pnlTotals(pnl, { tax: 0 }).total;
+  assert.equal(total.qty, 1);
+  assert.equal(total.buyoutPriceRub, 21943);
+  assert.equal(total.payout.toFixed(2), '11629.79');
+  // В старой загрузке пересчёт мог остаться в остатке операции «Продажа».
+  assert.equal(pnlTotals({ ...pnl, rows: [[0, 0, 0, 11732.92, 1], pnl.rows[1]] }, { tax: 0 }).total.payout.toFixed(2), '11629.79');
+});
+
+test('Прогноз Ozon подставляет предельный тариф SKU или его категории вместо эффективной комиссии', async () => {
+  const { C, unitCoefs, unitProfit } = await import('../../dashboard/src/pages/unitModel.js');
+  const articles = [{ o: 'Ty70-2K' }, { o: 'Без тарифа' }, { o: 'Другая категория' }];
+  const arts = articles.map((a, i) => ({ ...a, parts: [i === 2 ? 'Аксессуары' : 'Чехлы'] }));
+  const coefficients = articles.map((_, i) => {
+    const row = Array(31).fill(0);
+    row[0] = i;
+    row[C.sale] = 10000;
+    row[C.saleQty] = 5;
+    row[C.comm] = -100;
+    row[C.del] = 10;
+    return row;
+  });
+  coefficients[0][C.pctFbo] = 45;
+  coefficients[0][C.pctFbs] = 47;
+  coefficients[2][C.pctFbo] = 35;
+  coefficients[2][C.pctFbs] = 36;
+  const [own, category] = unitCoefs({ articles, coefs: coefficients, preferCardCommission: true }, arts);
+  assert.equal(own.commFbo, 0.45);
+  assert.equal(own.commFbs, 0.47);
+  assert.equal(category.commFbs, 0.47);
+  assert.equal(unitProfit(category, { ordRub: 20000, ordQty: 1, fbs: 1 }, 0).comm, 9400);
+});
+
+test('Комиссия Licio сохраняет прежний приоритет факта FBS', async () => {
+  const { C, unitCoefs } = await import('../../dashboard/src/pages/unitModel.js');
+  const articles = [{ o: 'L1' }];
+  const row = Array(31).fill(0);
+  row[C.pctFbs] = 47;
+  row[C.saleFbs] = 10000;
+  row[C.commFbs] = -4400;
+  const [coef] = unitCoefs({ articles, coefs: [row], preferCardCommission: false }, [{ o: 'L1', parts: ['Одежда'] }]);
+  assert.equal(coef.commFbs, 0.44);
+});

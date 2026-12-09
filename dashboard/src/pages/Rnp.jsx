@@ -1,3 +1,4 @@
+import { FINANCE_COST_KEYS } from '../lib/pnlCalc';
 import FloatingInfo from '../components/FloatingInfo';
 import { accessStorage } from '../lib/accessClient';
 import { resultTint } from '../lib/resultTint';
@@ -20,8 +21,8 @@ import './sales.css';
 // ─────────────────────────────────────────────────────────────────────────
 
 const SEP = ' / ';
-const OZ = ['commission', 'logistics', 'acquiring', 'storage', 'promo', 'other'];
-const OZ_T = { commission: 'Комиссия', logistics: 'Логистика', acquiring: 'Эквайринг', storage: 'Хранение', promo: 'Продвижение и акции', other: 'Прочие услуги' };
+const OZ = FINANCE_COST_KEYS;
+const OZ_T = { commission: 'Комиссия', logistics: 'Логистика', acquiring: 'Эквайринг', storage: 'Хранение', promo: 'Продвижение и акции', other: 'Прочие услуги', adjustment: 'Пересчёт стоимости услуг' };
 // Суммы по дню (складываются по артикулам и по дням).
 const KEYS = ['selfQ', 'selfR', 'views', 'pdp', 'cart', 'orders', 'revenue', 'spend', 'spendCpc', 'spendCpo', 'adOrders', 'clicks', 'adViews', 'stock', 'stockN',
   'buyQty', 'buyRub', 'nsSale', ...OZ.map(k => 'oz_' + k), 'ozAds', 'nsOther', 'nsAds', 'adLate', 'cost', 'taxBase', 'finAny',

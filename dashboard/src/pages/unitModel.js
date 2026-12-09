@@ -6,18 +6,30 @@
 //   обратная на возврат (с учётом невыкупов); комиссия — по схеме отгрузки; эквайринг и прочее — % от продаж; налог — от цены
 //   клиента (СПП с сайта; нет — по отчёту «Начисления»).
 const SEP = ' / ';
-export const C = { sale: 1, saleQty: 2, comm: 3, logi: 4, acq: 5, storage: 6, promo: 7, other: 8, ord: 9, del: 10, canc: 11, pctFbo: 12, acqItem: 13, price: 14, cost: 15, pctFbs: 16, ordFbs: 17, ads: 18, commFbs: 19, saleFbs: 20, commFbo: 21, saleFbo: 22, dSum: 23, dTrips: 24, rSum: 25, rTrips: 26, spp: 27 };
+export const C = { sale: 1, saleQty: 2, comm: 3, logi: 4, acq: 5, storage: 6, promo: 7, other: 8, ord: 9, del: 10, canc: 11, pctFbo: 12, acqItem: 13, price: 14, cost: 15, pctFbs: 16, ordFbs: 17, ads: 18, commFbs: 19, saleFbs: 20, commFbo: 21, saleFbo: 22, dSum: 23, dTrips: 24, rSum: 25, rTrips: 26, spp: 27, referenceSale: 28, referenceSaleQty: 29, referenceCommission: 30 };
 
 // shareOf(o, parts) — доля цены, которую платит покупатель (база налога); без неё — 1.
 export function unitCoefs(coefs, arts, shareOf) {
     const byOffer = new Map(coefs.coefs.map(c => [coefs.articles[c[0]].o, c]));
-    const W = 27;
+    const W = C.referenceCommission + 1;
+    const useCardRates = coefs.preferCardCommission && !coefs._wb;
+    const tariffs = new Map();
+    const comparableCommission = !useCardRates || coefs.coefs.some(c => c.length > C.referenceCommission);
     const groups = new Map(); // path → суммы
     const add = (key, c) => { let g = groups.get(key); if (!g) { g = new Float64Array(W); groups.set(key, g); } for (let i = 1; i < W; i++) if (i !== C.pctFbo && i !== C.pctFbs && i !== C.acqItem && i !== C.price && i !== C.cost) g[i] += c[i] || 0; };
     for (const a of arts) {
       const c = byOffer.get(a.o); if (!c) continue;
-      add('', c);
-      for (let d = 1; d <= a.parts.length; d++) add(a.parts.slice(0, d).join(SEP), c);
+      for (let d = 0; d <= a.parts.length; d++) {
+        const path = a.parts.slice(0, d).join(SEP);
+        add(path, c);
+        if (useCardRates) {
+          const totals = tariffs.get(path) || { fbo: [0, 0], fbs: [0, 0] };
+          for (const [scheme, i] of [['fbo', C.pctFbo], ['fbs', C.pctFbs]]) {
+            if (c[i] > 0) { totals[scheme][0] += c[i]; totals[scheme][1]++; }
+          }
+          tariffs.set(path, totals);
+        }
+      }
     }
     const noSkuOther = Object.entries(coefs.noSku || {}).filter(([b]) => !['sale', 'return', 'ads'].includes(b)).reduce((s, [, v]) => s + v, 0);
     const generalRate = coefs.totalSale > 0 ? Math.max(0, -noSkuOther / coefs.totalSale) : 0;
@@ -30,15 +42,25 @@ export function unitCoefs(coefs, arts, shareOf) {
       const buyout = pick(L, g => g[C.del] + g[C.canc] >= 10, g => g[C.del] / (g[C.del] + g[C.canc])) ?? 0.8;
       // Комиссия — точная из карточки товара, отдельно для FBO и FBS; доля
       // FBS берётся по заказам дня (ниже), без них — по 30 дням.
-      const factComm = pick(L, g => g[C.sale] > 0 && g[C.saleQty] >= 3 && g[C.comm] < 0, g => -g[C.comm] / g[C.sale]);
+      const [sale, qty, commission] = useCardRates
+        ? [C.referenceSale, C.referenceSaleQty, C.referenceCommission]
+        : [C.sale, C.saleQty, C.comm];
+      const factComm = pick(L, g => g[sale] > 0 && g[qty] >= 3 && g[commission] < 0, g => -g[commission] / g[sale]);
       const pFbo = own && own[C.pctFbo] ? own[C.pctFbo] / 100 : null, pFbs = own && own[C.pctFbs] ? own[C.pctFbs] / 100 : null;
-      // После смены расчётов Ozon историческая комиссия и выручка могут
-      // относиться к разным базам. Для прогноза приоритет у тарифа карточки.
-      const factFbs = pick(L, g => g[C.saleFbs] > 0 && g[C.commFbs] < 0, g => -g[C.commFbs] / g[C.saleFbs]);
-      const commFbo = pFbo ?? pFbs ?? factComm ?? 0.2;
-      const commFbs = coefs.preferCardCommission
-        ? pFbs ?? pFbo ?? factFbs ?? factComm ?? 0.2
-        : factFbs ?? pFbs ?? pFbo ?? factComm ?? 0.2;
+      const factFbs = comparableCommission
+        ? pick(L, g => g[C.saleFbs] > 0 && g[C.commFbs] < 0, g => -g[C.commFbs] / g[C.saleFbs])
+        : null;
+      const cardRate = scheme => {
+        for (let d = a.parts.length; d >= 0; d--) {
+          const value = tariffs.get(a.parts.slice(0, d).join(SEP))?.[scheme];
+          if (value?.[1]) return value[0] / value[1] / 100;
+        }
+        return null;
+      };
+      const cardFbo = pFbo ?? (useCardRates ? cardRate('fbo') : null) ?? pFbs;
+      const cardFbs = pFbs ?? (useCardRates ? cardRate('fbs') : null) ?? pFbo;
+      const commFbo = cardFbo ?? factComm ?? 0.2;
+      const commFbs = useCardRates ? cardFbs ?? factFbs ?? factComm ?? 0.2 : factFbs ?? cardFbs ?? factComm ?? 0.2;
       const fbs30 = pick(L, g => g[C.ord] >= 5, g => g[C.ordFbs] / g[C.ord]) ?? 0;
       const commCard = pFbo !== null || pFbs !== null;
       // Логистика: прямая на одну отправку и обратная на один возврат (факт списаний).
@@ -57,6 +79,8 @@ export function unitCoefs(coefs, arts, shareOf) {
         buyout: srcOf(L, own, g => g[C.del] + g[C.canc] >= 10),
         logi: direct !== null ? srcOf(L, own, g => g[C.dTrips] >= 3 && g[C.dSum] < 0) : 'old',
         acq: srcOf(L, own, g => g[C.sale] > 0 && g[C.saleQty] >= 3),
+        commFbo: pFbo != null || pFbs != null && !useCardRates ? 'из карточки товара' : cardFbo != null ? 'по тарифам карточек' : factComm != null ? 'по сопоставимым начислениям' : 'по умолчанию',
+        commFbs: !useCardRates && factFbs != null ? 'факт FBS' : pFbs != null ? 'из карточки товара' : cardFbs != null ? 'по тарифам карточек' : factFbs != null || factComm != null ? 'по сопоставимым начислениям' : 'по умолчанию',
         spp: sppSite !== null ? 'site' : 'report',
       };
       return { platform:coefs._wb?'wb':'ozon', buyout, commFbo, commFbs, fbs30, commCard, comm: commFbo * (1 - fbs30) + commFbs * fbs30, logi, direct, ret: ret ?? direct, acq, other,

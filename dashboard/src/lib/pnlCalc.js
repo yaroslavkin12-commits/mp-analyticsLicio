@@ -3,8 +3,8 @@
 // без артикула — по доле расхода кабинета, реклама за дни, которые Ozon ещё не
 // провёл, — из рекламного кабинета; налог — по дням от оплаты покупателя;
 // себестоимость — без самовыкупов.
-const B = ['sale', 'return', 'commission', 'acquiring', 'logistics', 'storage', 'promo', 'other', 'ads'];
-const COST_KEYS = ['commission', 'logistics', 'acquiring', 'storage', 'promo', 'other'];
+export const FINANCE_COST_KEYS = ['commission', 'logistics', 'acquiring', 'storage', 'promo', 'other', 'adjustment'];
+const B = ['sale', 'return', ...FINANCE_COST_KEYS, 'ads'];
 const SEP = ' / ';
 
 export function pnlTotals(data, { tax = 6, shareAt = null, groupOf = null, withDays = false, dailyAds = false } = {}) {
@@ -24,7 +24,7 @@ export function pnlTotals(data, { tax = 6, shareAt = null, groupOf = null, withD
   const get = ai => per[ai] || (per[ai] = { b: B.map(() => new Float64Array(n)), qty: new Float64Array(n), ads: new Float64Array(n), self: new Float64Array(n), taxBase: new Float64Array(n) });
   for (const [ai, d, bi, a, q] of data.rows) {
     const x = get(ai), k = data.buckets[bi], j = B.indexOf(k);
-    x.b[j < 0 ? 7 : j][d] += a;
+    x.b[j < 0 ? B.indexOf('other') : j][d] += a;
     if (k === 'sale') x.qty[d] += Math.abs(q); else if (k === 'return') x.qty[d] -= Math.abs(q);
   }
   for (const [ai, d, v] of data.ads) get(ai).ads[d] += v;
@@ -84,7 +84,7 @@ export function pnlTotals(data, { tax = 6, shareAt = null, groupOf = null, withD
     for (let i = 0; i < n; i++) {
       if (data.financeSource === 'wb' && ((dailyAds && (!data.available?.mn || !data.available?.mx)) || data.dates[i] < data.available.mn || data.dates[i] > data.available.mx)) { if(withDays) T.days.push({date:data.dates[i],qty:null,payout:null,revenue:null,profit:null,ozonX:null,ads:null,cost:null,tax:null}); continue; }
       const rev = v.sale[i] + v.return[i];
-      const ozX = COST_KEYS.reduce((s, k) => s + v[k][i], 0);
+      const ozX = FINANCE_COST_KEYS.reduce((s, k) => s + v[k][i], 0);
       const ad = useAdStats(i) ? -v.adsRaw[i] : v.ads[i];
       const t = v.taxBase[i] > 0 ? -v.taxBase[i] * tax / 100 : 0;
       T.revenue += rev; T.ozonX += ozX; T.ads += ad; T.cost -= v.costRaw[i]; T.tax += t; T.qty += v.qty[i];

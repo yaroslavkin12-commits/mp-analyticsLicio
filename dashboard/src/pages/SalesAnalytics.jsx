@@ -1,3 +1,4 @@
+import { FINANCE_COST_KEYS } from '../lib/pnlCalc';
 import { useReadOnly } from '../lib/AccessContext';
 import { accessStorage } from '../lib/accessClient';
 import { sumAvailable } from '../lib/availableSum';
@@ -659,7 +660,7 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
   }, [cabinet, dateFrom, dateTo]);
   const finPerOf = pnl => {
     if (!pnl) return null;
-    const OZ = ['commission', 'logistics', 'acquiring', 'storage', 'promo', 'other', 'ads'];
+    const OZ = [...FINANCE_COST_KEYS, 'ads'];
     // Удержания без артикула (хранение, подписки, реклама без SKU) делим по
     // дням пропорционально выручке дня — так же, как в «P&L» и «Среднем чеке».
     const nd = pnl.dates.length;

@@ -225,17 +225,15 @@ export default function Calculator({ cabinet }) {
     const S = [[bOwn, 'из карточки товара'], [bCat, catLabel], [bAll, 'весь кабинет']];
     const SF = [[bOwn, 'факт товара за 30 дн'], [bCat, `факт ${catLabel}`], [bAll, 'факт кабинета']];
     const SL = [[bOwn, 'факт товара: списания / отправки'], [bVol, `факт похожих по объёму (${volN} арт.)`], [bCat, `факт, ${catLabel}`], [bAll, 'факт кабинета']];
-    // Комиссия: FBO — из карточки (одна ставка). FBS — зависит от скорости
-    // отгрузки: по отчёту Ozon у одного товара бывает 44, 45 или 47%. По
-    // умолчанию берём фактическую среднюю FBS за 30 дней, можно выбрать время.
+    // Для цены продавца используем предельный тариф карточки.
     const commOf = () => {
-      if (scheme === 'fbs' && ship === 'fact') {
+      if (!data.preferCardCommission && scheme === 'fbs' && ship === 'fact') {
         const f = pick('commFact', [[bOwn, 'факт FBS товара за 30 дн'], [bCat, `факт FBS, ${catLabel}`], [bAll, 'факт FBS кабинета']]);
         if (f[0] !== null && f[0] !== undefined) return f;
       }
       const c = pick('commCard', S);
       const adj = scheme === 'fbs' ? (SHIP.find(x => x[0] === ship)?.[2] || 0) : 0;
-      return [c[0] + adj, c[1] + (adj ? ` ${adj > 0 ? '+' : '−'}${Math.abs(adj)} п.п. за время отгрузки` : '')];
+      return [(c[0] ?? DEFAULTS.commission) + adj, c[1] + (adj ? ` ${adj > 0 ? '+' : '−'}${Math.abs(adj)} п.п. за время отгрузки` : '')];
     };
     const out = {
       price: own && own[36] && own[1] ? [own[1], `цена в кабинете (проверена ${own[36].slice(8, 10)}.${own[36].slice(5, 7)})`] : pick('price', S), spp: pick('spp', S), cost: pick('cost', S), buyout: pick('buyout', SF),
@@ -251,7 +249,7 @@ export default function Calculator({ cabinet }) {
       const SRC = { own: 'товара', cat: 'категории', all: 'кабинета', def: 'по умолчанию' };
       const lbl = (src, what) => `${what} ${SRC[src] || ''}`.trim();
       out.buyout = [Math.round(k.buyout * 1000) / 10, lbl(k.src.buyout, 'выкуп за 90 дн (без последней недели),')];
-      if (ship === 'fact') out.commission = [Math.round((scheme === 'fbs' ? k.commFbs : k.commFbo) * 1000) / 10, scheme === 'fbs' ? 'факт FBS (единая модель)' : 'из карточки (единая модель)'];
+      if (ship === 'fact') out.commission = [Math.round((scheme === 'fbs' ? k.commFbs : k.commFbo) * 1000) / 10, scheme === 'fbs' ? k.src.commFbs : k.src.commFbo];
       out.acquiring = [Math.round(k.acq * 1000) / 10, lbl(k.src.acq, 'факт за 30 дн,')];
       out.other = [Math.round(k.other * 1000) / 10, 'факт за 30 дн + общие расходы кабинета'];
       if (k.direct !== null && k.direct !== undefined) {
@@ -427,9 +425,9 @@ export default function Calculator({ cabinet }) {
                   <label className="k-field">
                     <span className="k-lbl">Время отгрузки FBS (влияет на комиссию)</span>
                     <span className="k-inp"><select value={ship} onChange={e => { setShip(e.target.value); reset('commission'); }}>
-                      {SHIP.map(([k, l, a]) => <option key={k} value={k}>{l}{k !== 'fact' ? ` (${a > 0 ? '+' : a < 0 ? '−' : '±'}${Math.abs(a)} п.п.)` : ''}</option>)}
+                      {SHIP.map(([k, l, a]) => <option key={k} value={k}>{k === 'fact' && data.preferCardCommission ? 'тариф по карточке' : l}{k !== 'fact' ? ` (${a > 0 ? '+' : a < 0 ? '−' : '±'}${Math.abs(a)} п.п.)` : ''}</option>)}
                     </select></span>
-                    <span className="k-src">от карточки {pct1(base?.bOwn?.commCard ?? base?.bCat?.commCard)}; по отчёту Ozon у FBS бывает 44 / 45 / 47%</span>
+                    <span className="k-src">Тариф по карточке {pct1(base?.bOwn?.commCard ?? base?.bCat?.commCard)}. Время отгрузки можно задать для сценария.</span>
                   </label>
                 ) : field('acquiring')}
                 {scheme === 'fbs' && field('acquiring')}
@@ -539,7 +537,7 @@ function BaseTable({ data, arts, leafCats, tops, scheme, setScheme, onPick }) {
         <table className="a-t s-slice">
           <thead><tr>
             <th>Категория</th><th className="r">Арт.</th><th className="r">Цена (медиана)</th><th className="r">Комиссия</th><th className="r">Выкуп</th><th className="r">СПП</th>
-            <th className="r">Комиссия факт</th><th className="r">Логистика / отправка</th><th className="r">Обратная / возврат</th><th className="r">Логистика / заказ</th><th className="r">Эквайринг</th><th className="r">Хранение и пр.</th><th className="r">ДРР</th><th className="r">Объём, л</th><th className="r">Заказов 30 дн</th>
+            <th className="r">{data?.preferCardCommission ? 'Комиссия до 1 декабря' : 'Комиссия факт'}</th><th className="r">Логистика / отправка</th><th className="r">Обратная / возврат</th><th className="r">Логистика / заказ</th><th className="r">Эквайринг</th><th className="r">Хранение и пр.</th><th className="r">ДРР</th><th className="r">Объём, л</th><th className="r">Заказов 30 дн</th>
           </tr></thead>
           <tbody>
             {rows.map(({ c, b }) => {

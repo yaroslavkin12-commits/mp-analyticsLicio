@@ -233,7 +233,9 @@ export default function Margin({ cabinet }) {
       const scheme = x[13] > 0 && x[14] / x[13] > 0.5 ? 'fbs' : 'fbo';
       const own = baseOf([x], scheme), cb = catBase(a.cat, scheme), ab = allBase[scheme];
       const pick = (k, minOwn) => { for (const b of [own, cb, ab]) if (b && b[k] !== null && b[k] !== undefined && (b !== own || !minOwn || minOwn(b))) return b[k]; return DEFAULTS[k] ?? 0; };
-      const commission = scheme === 'fbs' ? (own.commFact ?? cb?.commFact ?? own.commCard ?? pick('commCard')) : (own.commCard ?? pick('commCard'));
+      const commission = scheme === 'fbs' && !data.preferCardCommission
+        ? (own.commFact ?? cb?.commFact ?? own.commCard ?? pick('commCard'))
+        : (own.commCard ?? pick('commCard'));
       const k = K?.get(a.o);
       const v = k ? {
         // Единая модель (как в «Юнит-экономике»): выкуп, комиссия в доле FBO/FBS, логистика на
