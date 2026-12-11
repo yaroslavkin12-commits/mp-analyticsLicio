@@ -97,6 +97,16 @@ ALTER TABLE accounts ADD COLUMN bulk_handoff_ready INTEGER NOT NULL DEFAULT 0;
 PRAGMA user_version=4;
 `
 
+const returnReviews = `
+ALTER TABLE returns ADD COLUMN destination TEXT;
+CREATE TABLE return_review_resolutions (
+ item INTEGER PRIMARY KEY REFERENCES items,
+ outcome TEXT NOT NULL CHECK(outcome IN ('retained','received','fbo')),
+ note TEXT NOT NULL, created TEXT NOT NULL
+);
+PRAGMA user_version=5;
+`
+
 export function openStore(directory, demo = false) {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const file = join(directory, demo ? 'demo.sqlite' : 'fbs.sqlite')
@@ -122,7 +132,8 @@ export function openStore(directory, demo = false) {
   if (version < 2) transaction(() => db.exec(detailChecks))
   if (version < 3) transaction(() => db.exec(reconciledBatches))
   if (version < 4) transaction(() => db.exec(bulkHandoffs))
-  if (version > 4) throw new Error('Версия базы новее версии приложения.')
+  if (version < 5) transaction(() => db.exec(returnReviews))
+  if (version > 5) throw new Error('Версия базы новее версии приложения.')
   async function snapshot() {
     const base = demo ? 'demo' : 'fbs'
     const destination = join(directory, base + '-backup-' + new Date().toISOString().replaceAll(':', '-') + '.sqlite')

@@ -1,4 +1,4 @@
-import { addDays, cancelledStatuses, control, local, shiftFor, shiftOn, toUtc, unresolved } from './shifts.js'
+import { cancelledStatuses, control, local, nextWorkingShift, shiftFor, shiftOn, unresolved } from './shifts.js'
 import { InputError, nowUtc } from './store.js'
 
 export const reasons = ['Причина неизвестна', 'Нет товара в наличии', 'Ошибка остатков',
@@ -91,11 +91,15 @@ export function savePosting(store, account, data, now = nowUtc()) {
 
 export function rowsFor(store, warehouse, day, now = nowUtc(), account = null) {
   const rows = store.all(`SELECT postings.*,items.id AS item,items.sku,items.offer,items.name,items.qty,items.price,items.active,
-    returns.status AS return_status,
+    returns.status AS return_status,returns.destination AS return_destination,
+    resolution.outcome AS return_review_outcome,
+    EXISTS(SELECT 1 FROM events WHERE posting=postings.id
+      AND status IN ('cancelled','cancelled_from_split_pending')) AS had_cancellation,
     batches.status AS accounting,batches.id AS batch,notes.comment,notes.reason,notes.reply,notes.created AS note_at
     FROM postings JOIN items ON items.posting=postings.id
     LEFT JOIN returns ON returns.rowid=(SELECT rowid FROM returns WHERE posting=postings.id
       AND (sku IS NULL OR sku=items.sku) ORDER BY event_at DESC,detected_at DESC LIMIT 1)
+    LEFT JOIN return_review_resolutions resolution ON resolution.item=items.id
     LEFT JOIN item_locks ON item_locks.item=items.id LEFT JOIN batches ON batches.id=item_locks.batch
     LEFT JOIN notes ON notes.id=(SELECT id FROM notes WHERE posting=postings.id ORDER BY id DESC LIMIT 1)
     WHERE postings.warehouse=? AND (items.active=1 OR batches.id IS NOT NULL)`, warehouse)
@@ -106,10 +110,12 @@ export function rowsFor(store, warehouse, day, now = nowUtc(), account = null) {
     const receiptDay = row.received ? local(row.received, zone).slice(0, 10) : null
     const earliestDay = actualDay ?? receiptDay
     const legacyCandidate = Boolean(row.handed && (!account?.start_day || !earliestDay || earliestDay < account.start_day))
-    const couldShip = row.active && row.handed && !row.return_status && !cancelledStatuses.has(row.status)
+    const cancellationAfterHandoff = (row.had_cancellation || cancelledStatuses.has(row.status)) && (row.handed || row.cancel_after)
+    const returnReview = Boolean(cancellationAfterHandoff && !row.return_review_outcome && (!legacyCandidate || row.accounting))
+    const couldShip = row.active && row.handed && !row.return_status && !cancelledStatuses.has(row.status) && !cancellationAfterHandoff
     const accountingAction = couldShip && !row.accounting && !actualDay ? 'Уточнить время передачи' : action
     const exportable = Boolean(couldShip && actualDay && row.price != null && row.offer && account?.price_verified && !row.accounting)
-    return { ...row, controlId, statusLabel, action: accountingAction, actualDay, legacyCandidate,
+    return { ...row, controlId, statusLabel, action: accountingAction, actualDay, legacyCandidate, returnReview,
       eligible: exportable && !legacyCandidate,
       reconcileEligible: exportable && Boolean(account?.start_day) && actualDay < account.start_day,
       forAccounting: Boolean(couldShip && !['confirmed', 'legacy'].includes(row.accounting)),
@@ -134,8 +140,7 @@ export function viewRows(store, warehouse, account, day, now = nowUtc()) {
   const schedules = schedulesFor(store, warehouse)
   const currentZone = schedules.findLast(rule => rule.effective <= day)?.zone
   const rows = rowsFor(store, warehouse, day, now, { ...account, warehouseZone: currentZone })
-  const following = schedules.length
-    ? shiftFor(localShiftStart(addDays(day, 1), schedules), schedules)?.day : null
+  const following = nextWorkingShift(day,schedules)?.day ?? null
   const plan = row => row.shift_day === day && row.controlId !== 'early'
     && !['cancel', 'cancelAfter'].includes(row.controlId)
   const actual = row => row.actualDay === day
@@ -187,16 +192,36 @@ export function viewRows(store, warehouse, account, day, now = nowUtc()) {
   ])) }
 }
 
-function localShiftStart(day, schedules) {
-  const schedule = schedules.findLast(rule => rule.effective <= day) ?? schedules[0]
-  return toUtc(day, '00:00', schedule.zone)
-}
 
+const returnOutcomes = new Set(['retained','received','fbo'])
+
+export function resolveReturnReview(store, warehouse, account, item, body) {
+  const itemId = Number(item)
+  const note = typeof body.note === 'string' ? body.note.trim() : ''
+  if (!Number.isSafeInteger(itemId) || itemId < 1 || !returnOutcomes.has(body.outcome) || note.length > 500) {
+    throw new InputError('Укажите результат проверки и комментарий до 500 символов.')
+  }
+  return store.transaction(() => {
+    const now = nowUtc()
+    const schedule = schedulesFor(store, warehouse.id).findLast(rule => rule.effective <= local(now, rule.zone).slice(0, 10))
+    const zone = schedule?.zone ?? 'Asia/Novosibirsk'
+    const row = rowsFor(store, warehouse.id, local(now,zone).slice(0, 10), now, { ...account, warehouseZone:zone })
+      .find(row => row.item === itemId)
+    if (!row) throw new InputError('Позиция не найдена на этом складе.', 404)
+    if (row.return_review_outcome) return { ok: true }
+    if (!row.returnReview) throw new InputError('По этой позиции нет открытой проверки возврата.', 409)
+    store.run('INSERT INTO return_review_resolutions VALUES (?,?,?,?)', itemId, body.outcome, note, now)
+    return { ok: true }
+  })
+}
 
 export function postingDetails(store, warehouse, id) {
   const row = store.get('SELECT * FROM postings WHERE warehouse=? AND id=?', warehouse, Number(id))
   if (!row) throw new InputError('Отправление не найдено.', 404)
   return { row, notes: store.all('SELECT * FROM notes WHERE posting=? ORDER BY id DESC', row.id),
+    returnResolutions: store.all(`SELECT items.offer,items.name,return_review_resolutions.*
+      FROM return_review_resolutions JOIN items ON items.id=return_review_resolutions.item
+      WHERE items.posting=? ORDER BY return_review_resolutions.created DESC`, row.id),
     returns: store.all('SELECT * FROM returns WHERE posting=? ORDER BY event_at DESC', row.id),
     events: store.all('SELECT * FROM events WHERE posting=? ORDER BY id DESC', row.id) }
 }

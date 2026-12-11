@@ -126,6 +126,7 @@ async function syncReturns(store, account, post, now, since) {
       if (!row.id) throw new OzonError('Ozon вернул возврат без идентификатора.')
       updates.set(String(row.id), { number: row.posting_number,
         sku: row.product?.sku ? String(row.product.sku) : null, time,
+        destination: typeof row.target_place?.name === 'string' ? row.target_place.name.trim() || null : null,
         status: row.visual?.status?.display_name || row.return_reason_name || 'Возврат' })
     }
     const result = data.result ?? data
@@ -141,11 +142,14 @@ async function syncReturns(store, account, post, now, since) {
       if (!row) continue
       const previous = store.get('SELECT * FROM returns WHERE posting=? AND return_id=?', row.id, id)
       if (previous?.event_at && (!update.time || previous.event_at > update.time)) continue
-      if (previous?.status === update.status && previous.event_at === update.time) continue
-      store.run(`INSERT INTO returns VALUES (?,?,?,?,?,?) ON CONFLICT(posting,return_id) DO UPDATE SET
-        sku=excluded.sku,status=excluded.status,event_at=excluded.event_at,detected_at=excluded.detected_at`,
-      row.id, id, update.sku, update.status, update.time, now)
-      store.run('INSERT INTO events(posting,status,substatus,event_at,detected_at) VALUES (?,?,?,?,?)',
+      const destination = update.destination ?? previous?.destination ?? null
+      const statusChanged = previous?.status !== update.status || previous.event_at !== update.time
+      if (!statusChanged && previous.destination === destination) continue
+      store.run(`INSERT INTO returns(posting,return_id,sku,status,event_at,detected_at,destination)
+        VALUES (?,?,?,?,?,?,?) ON CONFLICT(posting,return_id) DO UPDATE SET
+        sku=excluded.sku,status=excluded.status,event_at=excluded.event_at,detected_at=excluded.detected_at,
+        destination=excluded.destination`, row.id, id, update.sku, update.status, update.time, now, destination)
+      if (statusChanged) store.run('INSERT INTO events(posting,status,substatus,event_at,detected_at) VALUES (?,?,?,?,?)',
         row.id, 'return', update.status, update.time, now)
     }
   })

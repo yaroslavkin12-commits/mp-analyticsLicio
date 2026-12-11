@@ -49,13 +49,14 @@ export function scheduleError(s) {
   } catch {
     return 'Укажите часовой пояс IANA, например Asia/Vladivostok.'
   }
-  if (!timeValue(s.cutoff) || !timeValue(s.deadline) || s.cutoff >= s.deadline) {
-    return 'Срок отгрузки должен быть позже времени приёма в тот же день.'
-  }
+  const delay = s.dispatchDelay ?? 0
+  if (delay !== 0 && delay !== 1) return 'Выберите день отгрузки.'
+  if (!timeValue(s.cutoff) || !timeValue(s.deadline)) return 'Укажите время приёма и отгрузки.'
+  if (delay === 0 && s.cutoff >= s.deadline) return 'Срок отгрузки должен быть позже времени приёма в тот же день.'
   if (!s.exceptions || Array.isArray(s.exceptions) || typeof s.exceptions !== 'object') return 'Проверьте исключения графика.'
   for (const [day, rule] of Object.entries(s.exceptions)) {
     if (!asDay(day) || (rule !== false && (!rule || !timeValue(rule.cutoff)
-      || !timeValue(rule.deadline) || rule.cutoff >= rule.deadline))) return 'Проверьте дату и часы исключения.'
+      || !timeValue(rule.deadline) || (delay === 0 && rule.cutoff >= rule.deadline)))) return 'Проверьте дату и часы исключения.'
   }
   return null
 }
@@ -68,7 +69,30 @@ export function shiftOn(day, schedules) {
   if (rule === false || (!rule && !s.weekdays.includes(weekday))) return null
   const cutoff = toUtc(day, rule?.cutoff ?? s.cutoff, s.zone)
   const deadline = toUtc(day, rule?.deadline ?? s.deadline, s.zone)
-  return { day, zone: s.zone, cutoff, deadline, revision: s.effective }
+  return { day, zone: s.zone, cutoff, deadline, revision: s.effective, dispatchDelay: s.dispatchDelay ?? 0 }
+}
+
+function adjacentWorkingShift(day, schedules, direction) {
+  for (let offset = 1; offset <= 370; offset++) {
+    const shift = shiftOn(addDays(day,direction * offset),schedules)
+    if (shift) return shift
+    if (direction < 0 && addDays(day,-offset) < schedules[0]?.effective) break
+  }
+  return null
+}
+
+export function nextWorkingShift(day, schedules) {
+  return schedules.length ? adjacentWorkingShift(day,schedules,1) : null
+}
+
+export function dispatchShiftOn(day, schedules) {
+  const shift = shiftOn(day,schedules)
+  if (!shift) return null
+  if (!shift.dispatchDelay) return { ...shift, intakeDay:day, intakeZone:shift.zone }
+  const intake = adjacentWorkingShift(day,schedules,-1)
+  return intake?.dispatchDelay
+    ? { ...shift, cutoff:intake.cutoff, intakeDay:intake.day, intakeZone:intake.zone }
+    : { ...shift, cutoff:null, intakeDay:null, intakeZone:null }
 }
 
 export function shiftFor(received, schedules) {
@@ -89,7 +113,10 @@ export function shiftFor(received, schedules) {
   const start = earliest < first.effective ? first.effective : addDays(earliest, -1)
   for (let day = start, i = 0; i < 740; day = addDays(day, 1), i++) {
     const shift = shiftOn(day, schedules)
-    if (shift && received < shift.cutoff) return shift
+    if (!shift || received >= shift.cutoff) continue
+    if (!shift.dispatchDelay) return shift
+    const shipping = nextWorkingShift(day,schedules)
+    return shipping ? { ...shipping, cutoff:shift.cutoff } : null
   }
   return null
 }

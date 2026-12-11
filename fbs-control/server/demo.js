@@ -52,7 +52,9 @@ export function seedDemo(store) {
       make(5, yesterday, '10:55', 'delivered', 5, 1, { handedAt: at(yesterday, '17:02') })
       make(6, base, '08:03', 'awaiting_packaging', 1, 2)
       make(7, yesterday, '19:50', 'cancelled', 3, 1, { cancelSeller: true, cancelAt: at(base, '07:30'), cancelReason: 'Нет товара' })
-      make(8, base, '05:40', 'cancelled', 2, 1, { handedAt: at(base, '08:58'), cancelAfter: true })
+      const returned = make(8, base, '05:40', 'cancelled', 2, 1, { handedAt: at(base, '08:58'), cancelAfter: true })
+      store.run('INSERT INTO returns(posting,return_id,sku,status,event_at,detected_at,destination) VALUES (?,?,?,?,?,?,?)',
+        returned, 'demo-8', 'demo2', 'Ожидает отправки', at(base, '10:00'), now, label + ' · учебный ПВЗ')
       const multi = make(9, yesterday, '16:07', 'delivered', 0, 1, { handedAt: at(base, '11:21') })
       const row = store.get('SELECT * FROM items WHERE posting=?', multi)
       store.run('UPDATE items SET price=? WHERE id=?', row.price - 22000, row.id)

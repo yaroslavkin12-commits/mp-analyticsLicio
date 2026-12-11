@@ -8,8 +8,8 @@ import { createBatch, fulfillment, getBatch, history, updateBatch } from '../ser
 import { seedDemo } from '../server/demo.js'
 import { financeView, syncFinance } from '../server/finance.js'
 import { connect, endpoints, makeVault, normalizePosting, OzonError } from '../server/ozon.js'
-import { addNote, postingDetails, savePosting, viewRows, warehouseFor } from '../server/postings.js'
-import { control, shiftFor, toUtc } from '../server/shifts.js'
+import { addNote, postingDetails, resolveReturnReview, savePosting, viewRows, warehouseFor } from '../server/postings.js'
+import { control, dispatchShiftOn, scheduleError, shiftFor, toUtc } from '../server/shifts.js'
 import { openStore } from '../server/store.js'
 import { syncService } from '../server/sync.js'
 
@@ -71,6 +71,23 @@ test('Рабочие дни, праздники, особые часы и нов
   const newRule = { ...rule, effective: '2026-12-12', cutoff: '10:00', deadline: '15:00' }
   assert.equal(shiftFor('2026-12-10T20:00:00.000Z', [rule,newRule]).deadline, '2026-12-11T02:00:00.000Z')
   assert.equal(shiftFor('2026-12-11T21:00:00.000Z', [rule,newRule]).deadline, '2026-12-12T05:00:00.000Z')
+})
+
+test('Отгрузка на следующий рабочий день в московском поясе', () => {
+  const moscow = { ...rule, zone:'Europe/Moscow', dispatchDelay:1,
+    cutoff:'18:00', deadline:'12:00', weekdays:[1,2,3,4,5], exceptions:{'2026-12-14':false} }
+  assert.equal(scheduleError(moscow),null)
+  assert.match(scheduleError({ ...moscow,dispatchDelay:0 }),/в тот же день/)
+  const before = shiftFor('2026-12-11T14:59:59.999Z',[moscow])
+  assert.equal(before.cutoff,'2026-12-11T15:00:00.000Z')
+  assert.equal(before.day,'2026-12-15')
+  assert.equal(before.deadline,'2026-12-15T09:00:00.000Z')
+  assert.equal(shiftFor('2026-12-11T15:00:00.000Z',[moscow]).day,'2026-12-16')
+  assert.equal(shiftFor('2026-12-12T08:00:00.000Z',[moscow]).day,'2026-12-16')
+  const view = dispatchShiftOn('2026-12-15',[moscow])
+  assert.equal(view.intakeDay,'2026-12-11')
+  assert.equal(view.cutoff,before.cutoff)
+  assert.equal(dispatchShiftOn('2026-12-14',[moscow]),null)
 })
 
 test('Перенос, исходный срок, поздняя и досрочная передача', t => {
@@ -167,6 +184,36 @@ test('В 1С попадает только фактическая местная
   const undated = laterRows.rows.find(row => row.number === 'UNKNOWN')
   assert.throws(() => createBatch(store, warehouse, account, [late.item,undated.item], { day: tomorrow }), { status:409 })
   assert.equal(createBatch(store, warehouse, account, [late.item], { day: tomorrow }).qty,2)
+})
+
+test('Отмена после передачи ждёт ручной проверки, а подтверждённая 1С сохраняется', t => {
+  const { store } = open(t)
+  const { warehouse, account } = fixtures(store)
+  const sent = shipment({ status:'delivering',handed:true,handedAt:'2026-12-11T03:00:00.000Z' })
+  const posting = savePosting(store,'defly',sent,now)
+  const item = store.get('SELECT id FROM items WHERE posting=?',posting).id
+  const batch = createBatch(store,warehouse,account,[item],{day:cutoffDay})
+  updateBatch(store,warehouse.id,account,batch.id,'confirm')
+  savePosting(store,'defly',{ ...sent,status:'cancelled',cancelAfter:true },now)
+  store.run('INSERT INTO returns(posting,return_id,sku,status,event_at,detected_at,destination) VALUES (?,?,?,?,?,?,?)',
+    posting,'test-return','90001','Ожидает отправки',now,now,'ХАБАРОВСК_335')
+  const before = savePosting(store,'defly',shipment({number:'BEFORE',status:'cancelled'}),now)
+  const list = day => viewRows(store,warehouse.id,account,day,now)
+  const review = list('2026-12-12').rows.find(row=>row.item===item)
+  assert.equal(review.returnReview,true)
+  assert.equal(review.accounting,'confirmed')
+  assert.equal(review.return_status,'Ожидает отправки')
+  assert.equal(review.return_destination,'ХАБАРОВСК_335')
+  assert.equal(review.eligible,false)
+  assert.equal(list(cutoffDay).counts.accounting,0)
+  assert.equal(list(cutoffDay).rows.find(row=>row.id===before).returnReview,false)
+  assert.throws(() => resolveReturnReview(store,{ id:warehouse.id + 1 },account,item,{ outcome:'fbo' }),{status:404})
+  assert.throws(() => resolveReturnReview(store,warehouse,account,item,{ outcome:'unknown' }),{status:400})
+  resolveReturnReview(store,warehouse,account,item,{ outcome:'fbo',note:'Принято, сверено с Ozon' })
+  assert.equal(list('2026-12-13').rows.find(row=>row.item===item).returnReview,false)
+  assert.equal(list(cutoffDay).counts.accounting,0)
+  assert.equal(postingDetails(store,warehouse.id,posting).returnResolutions[0].outcome,'fbo')
+  assert.equal(getBatch(store,warehouse.id,batch.id).status,'confirmed')
 })
 
 test('Остатки за прошлые дни обновляются после выгрузки и подтверждения', t => {
@@ -285,7 +332,7 @@ test('Изменение артикула, возврат или состав п
   assert.throws(() => updateBatch(store, warehouse.id, account, batch.id, 'confirm'),{ status:409 })
   updateBatch(store, warehouse.id, account, batch.id, 'void', 'Обновился артикул')
   const replaced = createBatch(store, warehouse, account, [original.id], { day: '2026-12-10' })
-  store.run('INSERT INTO returns VALUES (?,?,?,?,?,?)',posting,'11',original.sku,'В пункте выдачи',now,now)
+  store.run('INSERT INTO returns(posting,return_id,sku,status,event_at,detected_at) VALUES (?,?,?,?,?,?)',posting,'11',original.sku,'В пункте выдачи',now,now)
   assert.throws(() => updateBatch(store, warehouse.id, account, replaced.id, 'confirm'),{ status:409 })
 })
 
@@ -483,6 +530,35 @@ test('Список появляется до ответа от точечног�
     await job.promise
   }
   assert.equal(store.get('SELECT handed_at FROM postings WHERE id=?',before.id).handed_at,'2026-12-10T02:00:00.000Z')
+})
+
+test('Обновление Ozon дописывает назначение к уже известному статусу возврата', async t => {
+  const { store, dir } = open(t)
+  fixtures(store)
+  const vault = makeVault(dir)
+  store.run("UPDATE accounts SET client='123',secret=? WHERE id='defly'",vault.seal('defly','test-key'))
+  const sample = ozonSample('RETURN', { status:'cancelled', cancellation:{cancelled_after_ship:true},
+    delivering_date:'2026-12-11T01:10:00Z' })
+  let destination
+  const transport = async path => {
+    if (path === endpoints.warehouses) return { warehouses:[{warehouse_id:'1',name:'Хабаровск'}],has_next:false }
+    if (path === endpoints.list) return { postings:[sample],has_next:false }
+    if (path === endpoints.open) return { postings:[],has_next:false }
+    if (path === endpoints.returns) return { returns:[{ id:42,posting_number:'RETURN',schema:'FBS',product:{sku:90001},
+      visual:{status:{display_name:'Ожидает отправки'},change_moment:'2026-12-11T03:00:00Z'},
+      target_place:destination ? { name:destination } : undefined }],has_next:false }
+    if (path === endpoints.rating) return { index:2 }
+    if (path === endpoints.ratingPostings) return { errors:[],has_next:false }
+    if (path === endpoints.accrualTypes) return { accrual_types:[{ id:1,name:'Sale' }] }
+    if (path === endpoints.accruals) return { accruals:[],last_id:'' }
+    throw new Error(path)
+  }
+  assert.equal(await syncService(store,vault,()=>transport).refresh('defly').promise,true)
+  assert.equal(store.get('SELECT destination FROM returns').destination,null)
+  destination = 'ХАБАРОВСК_335'
+  assert.equal(await syncService(store,vault,()=>transport).refresh('defly').promise,true)
+  assert.equal(store.get('SELECT destination FROM returns').destination,destination)
+  assert.equal(store.get("SELECT count(*) AS n FROM events WHERE status='return'").n,1)
 })
 
 test('Штрафы берутся из операций, сборы суммируются отдельно и остаются на уровне кабинета', async t => {

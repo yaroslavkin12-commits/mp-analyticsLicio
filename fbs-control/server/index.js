@@ -6,8 +6,8 @@ import { createBatch, fulfillment, getBatch, history, updateBatch } from './acco
 import { seedDemo } from './demo.js'
 import { financeView } from './finance.js'
 import { makeVault } from './ozon.js'
-import { addNote, getWarehouse, postingDetails, reasons, schedulesFor, viewRows } from './postings.js'
-import { addDays, asDay, local, scheduleError, shiftFor, shiftOn } from './shifts.js'
+import { addNote, getWarehouse, postingDetails, reasons, resolveReturnReview, schedulesFor, viewRows } from './postings.js'
+import { addDays, asDay, dispatchShiftOn, local, scheduleError, shiftFor } from './shifts.js'
 import { InputError, nowUtc, openStore } from './store.js'
 import { postingSyncInterval, syncService } from './sync.js'
 
@@ -86,8 +86,8 @@ function updateAccount(store, account, body, vault, sync) {
 function saveSchedule(store, warehouse, body) {
   const current = schedulesFor(store, warehouse.id)
   if (body.rule) {
-    const { effective, zone, cutoff, deadline, weekdays, exceptions } = body.rule
-    const rule = { effective, zone, cutoff, deadline, weekdays, exceptions }
+    const { effective, zone, cutoff, deadline, weekdays, exceptions, dispatchDelay = 0 } = body.rule
+    const rule = { effective, zone, cutoff, deadline, weekdays, exceptions, dispatchDelay }
     const error = scheduleError(rule)
     if (error) throw new InputError(error)
     const old = current.find(x => x.effective === effective)
@@ -204,12 +204,15 @@ export function startServer({ directory = process.env.FBS_CONTROL_DATA || join(r
     if (action === 'postings' && method === 'GET' && day) {
       const now = nowUtc()
       return json(res, { ...viewRows(store, warehouse.id, account, day, now),
-        shift: shiftOn(day, schedulesFor(store, warehouse.id)) })
+        shift: dispatchShiftOn(day, schedulesFor(store, warehouse.id)) })
     }
     if (action === 'posting' && method === 'GET') return json(res, postingDetails(store, warehouse.id, arg))
     if (action === 'posting' && method === 'POST') {
       addNote(store, warehouse.id, arg, await bodyOf(req))
       return json(res, { ok: true })
+    }
+    if (action === 'return-review' && method === 'POST') {
+      return json(res, resolveReturnReview(store, warehouse, account, arg, await bodyOf(req)))
     }
     if (action === 'fulfillment' && method === 'GET' && day) {
       const statuses = url.searchParams.has('status') ? url.searchParams.getAll('status') : undefined

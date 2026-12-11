@@ -49,6 +49,17 @@ function timeOffset(value, zone) {
   return parts.find(part => part.type === 'timeZoneName').value.replace('GMT', 'UTC')
 }
 
+const returnOutcomes = {
+  retained: 'Товар остался у фулфилмента',
+  received: 'Товар вернули фулфилменту',
+  fbo: 'Товар принят на склад Ozon для FBO',
+}
+const returnAccounting = {
+  confirmed: 'Внесено в 1С',
+  legacy: 'Учтено ранее',
+  pending: 'Файл выгружен · проверить в 1С',
+}
+
 const accountStatus = row => accountingLabels[row.accounting] ?? (row.forAccounting
   ? row.legacyCandidate ? 'На сверке' : row.actualDay ? 'Не внесено' : 'Дата неизвестна' : '—')
 const visibleAction = row => row.forAccounting && row.legacyCandidate && !row.accounting ? 'Сверить с 1С' : row.action
@@ -489,9 +500,14 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
         <input aria-label="Дата смены" type="date" value={day} onChange={e => setDate(e.target.value)}/></div></label>
       <button className="button today" onClick={() => setDate(warehouse.today)}>Сегодня</button>
       <div className="shift-schedule"><Clock3 size={18}/><div><b>{data?.shift ? 'График смены' : 'График склада'}</b>
-        <span>{data?.shift ? 'На складе · приём до ' + timeText(data.shift.cutoff, zone, false) + ' · отгрузка до ' + timeText(data.shift.deadline, zone, false)
-          : 'Смена по графику не открыта'}</span>
-        {data?.shift && zone !== NOVOSIBIRSK && <span>В Новосибирске · приём до {timeText(data.shift.cutoff, NOVOSIBIRSK, false)} · отгрузка до {timeText(data.shift.deadline, NOVOSIBIRSK, false)}</span>}</div></div>
+        {data?.shift ? <>
+          {data.shift.cutoff && <span>Приём до {data.shift.intakeDay !== day && dateText(data.shift.intakeDay) + ' '}
+            {timeText(data.shift.cutoff,data.shift.intakeZone,false)} · отгрузка до {timeText(data.shift.deadline,zone,false)}</span>}
+          {!data.shift.cutoff && <span>Отгрузка до {timeText(data.shift.deadline,zone,false)}</span>}
+          {zone !== NOVOSIBIRSK && <span>В Новосибирске · {data.shift.cutoff &&
+            'приём до ' + (data.shift.intakeDay !== day ? dateText(warehouseDay(data.shift.cutoff,NOVOSIBIRSK)) + ' ' : '') +
+            timeText(data.shift.cutoff,NOVOSIBIRSK,false) + ' · '}отгрузка до {timeText(data.shift.deadline,NOVOSIBIRSK,false)}</span>}
+        </> : <span>Смена по графику не открыта</span>}</div></div>
       <div className="shift-time"><div><b>{timeText(now, warehouse.zone, false)}</b><span>Склад · {timeOffset(now, warehouse.zone)}</span></div>
         <div><b>{timeText(now, NOVOSIBIRSK, false)}</b><span>Новосибирск · {timeOffset(now, NOVOSIBIRSK)}</span></div></div>
     </div>
@@ -554,6 +570,9 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
         {!account.price_verified && mode === 'real' ? 'Подтвердите сверку цены в настройках.' :
           'Просроченная позиция появится в списке в день фактической передачи.'}</span>
         <button className="text-button" onClick={() => setView('reconcile')}>Начальная сверка <ArrowRight size={14}/></button></div>}
+      {filter === 'accounting' && data && <ReturnReviews rows={rows.filter(row => row.returnReview)}
+        openPosting={setOpen} working={working} resolveReview={(item, outcome, note, done) =>
+          mutate(base + '/return-review/' + item + scope, { outcome, note }, 'Проверка возврата подтверждена', done)}/>}
       {filter === 'accounting' && data && <PastAccounting
         days={(data.accountingDays ?? []).filter(entry => entry.day < warehouse.today)} day={day} working={working}
         openHistory={openHistory}
@@ -607,6 +626,48 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
     </section>
     {open && <PostingDetail key={open} path={base + '/posting/' + open + scope} revision={revision}
       close={() => setOpen(null)} reasons={reasons} mutate={mutate} working={working} zone={zone}/>}
+  </>
+}
+
+function ReturnReviews({ rows, working, resolveReview, openPosting }) {
+  const [selected, setSelected] = useState(null)
+  const [outcome, setOutcome] = useState('')
+  const [note, setNote] = useState('')
+  const total = rows.reduce((sum,row) => sum + row.qty,0)
+  return <>
+    <details className="past-accounting return-reviews" open>
+      <summary>Проверить возврат <span>{number(total)} шт.</span></summary>
+      {rows.length ? <div className="past-accounting-table"><table aria-label="Проверить возврат">
+        <thead><tr>{['Отправление','Артикул','Кол-во','Статус возврата Ozon','Назначение по данным Ozon',
+          'Учёт в 1С','Действие'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+        <tbody>{rows.map(row => <tr key={row.item}>
+          <td><button className="posting-link" onClick={() => openPosting(row.id)}>{row.number}<ChevronRight size={14}/></button></td>
+          <td title={row.name}>{row.offer}</td><td>{number(row.qty)}</td>
+          <td><span className="badge warn">{row.return_status ?? 'Отменён после отгрузки'}</span></td>
+          <td>{row.return_destination ?? 'Ozon пока не указал'}</td>
+          <td>{returnAccounting[row.accounting] ?? 'Нет отметки о внесении'}</td>
+          <td><button className="button small" onClick={() => {
+            setOutcome('')
+            setNote('')
+            setSelected(row)
+          }}>Подтвердить результат</button></td>
+        </tr>)}</tbody>
+      </table></div> : <p>Нет открытых проверок возврата.</p>}
+    </details>
+    {selected && <Modal title={'Проверить возврат · ' + selected.number} close={() => !working && setSelected(null)}>
+      <p>{selected.name} · {number(selected.qty)} шт.</p>
+      <form className="note-form" onSubmit={event => {
+        event.preventDefault()
+        if (outcome && !working) resolveReview(selected.item,outcome,note,() => setSelected(null))
+      }}>
+        <label>Результат проверки<select required value={outcome} onChange={event => setOutcome(event.target.value)}>
+          <option value="">Выберите подтверждённый результат</option>
+          {Object.entries(returnOutcomes).map(([id,label]) => <option key={id} value={id}>{label}</option>)}
+        </select></label>
+        <label>Комментарий<textarea maxLength={500} value={note} onChange={event => setNote(event.target.value)}/></label>
+        <button className="button primary" disabled={!outcome || working}>Подтвердить результат</button>
+      </form>
+    </Modal>}
   </>
 }
 
@@ -680,7 +741,8 @@ function PostingDetail({ path, revision, close, reasons, mutate, working, zone }
         <div><dt>Фактическая передача</dt><dd>{row.handed_at ? timeText(row.handed_at, row.shift_zone ?? zone) : 'Время неизвестно'}</dd></div>
         <div><dt>Передача обнаружена</dt><dd>{timeText(row.detected_at, row.shift_zone ?? zone)}</dd></div>
         {row.cancel_reason && <div><dt>Отмена Ozon</dt><dd>{row.cancel_reason}</dd></div>}
-        {data.returns.length > 0 && <div><dt>Возвраты Ozon</dt><dd>{data.returns.map(r => r.status).join(`, `)}</dd></div>}
+        {data.returns.length > 0 && <div><dt>Возвраты Ozon</dt><dd>{data.returns.map(r =>
+          r.status + (r.destination ? ' · ' + r.destination : '')).join(', ')}</dd></div>}
       </dl>
       <form className="note-form" onSubmit={e => { e.preventDefault(); mutate(path, note, 'Комментарий сохранён', () => setDraft(null)) }}>
         <label>Причина<select value={note.reason} onChange={e => setDraft({ ...note, reason:e.target.value })}>
@@ -689,6 +751,9 @@ function PostingDetail({ path, revision, close, reasons, mutate, working, zone }
         <label>Ответ фулфилмента<textarea maxLength={2000} value={note.reply} onChange={e => setDraft({ ...note, reply:e.target.value })}/></label>
         <button className="button primary" disabled={working || !draft}>Сохранить комментарий</button>
       </form>
+      {data.returnResolutions?.length > 0 && <details className="audit" open><summary>Подтверждённые возвраты</summary>
+        {data.returnResolutions.map(r => <p key={r.item}><b>{r.offer} · {returnOutcomes[r.outcome]}</b>
+          <br/>{timeText(r.created,zone)}{r.note && ' · ' + r.note}</p>)}</details>}
       <details className="audit"><summary>История комментариев · {data.notes.length}</summary>{data.notes.map(n => <p key={n.id}>
         <b>{timeText(n.created, zone)} · {n.reason}</b><br/>{n.comment || '—'}{n.reply && <><br/>Ответ: {n.reply}</>}</p>)}</details>
       <details className="audit"><summary>История статусов · {data.events.length}</summary>{data.events.map(ev => <p key={ev.id}>
@@ -897,13 +962,29 @@ function SettingsPage({ account, warehouses, base, mode, working, mutate }) {
 }
 
 const weekdayNames = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс']
+const zoneChoices = [
+  ['Europe/Kaliningrad','Калининград'], ['Europe/Moscow','Москва'],
+  ['Europe/Samara','Самара'], ['Asia/Yekaterinburg','Екатеринбург'], ['Asia/Omsk','Омск'],
+  ['Asia/Novosibirsk','Новосибирск'], ['Asia/Irkutsk','Иркутск'], ['Asia/Yakutsk','Якутск'],
+  ['Asia/Vladivostok','Хабаровск / Владивосток'], ['Asia/Magadan','Магадан'], ['Asia/Kamchatka','Камчатка'],
+]
+function warehouseZoneDefault(label) {
+  if (/хабаров|владивосток/i.test(label)) return 'Asia/Vladivostok'
+  if (/видное|москв|казан/i.test(label)) return 'Europe/Moscow'
+  if (/новосибир/i.test(label)) return 'Asia/Novosibirsk'
+  return ''
+}
+
 function WarehouseForm({ warehouse, account, base, working, mutate }) {
   const latest = warehouse.schedules.at(-1)
   const khabarovsk = account.id === 'defly' && /хабаров/i.test(warehouse.label)
+  const initialZone = latest?.zone ?? warehouseZoneDefault(warehouse.label)
+  const [customZone, setCustomZone] = useState(Boolean(initialZone && !zoneChoices.some(([id]) => id === initialZone)))
   const [enabled, setEnabled] = useState(Boolean(warehouse.enabled))
   const [rule, setRule] = useState({
     effective: latest ? offsetDay(warehouse.today, 1) : offsetDay(warehouse.today, -30),
-    zone: latest?.zone ?? (khabarovsk ? 'Asia/Vladivostok' : ''),
+    zone: initialZone,
+    dispatchDelay: latest?.dispatchDelay ?? 0,
     cutoff: latest?.cutoff ?? (khabarovsk ? '08:00' : ''),
     deadline: latest?.deadline ?? (khabarovsk ? '12:00' : ''),
     weekdays: latest?.weekdays ?? [], exceptions: latest?.exceptions ?? {},
@@ -928,12 +1009,28 @@ function WarehouseForm({ warehouse, account, base, working, mutate }) {
         mutate(path, { enabled }, 'Мониторинг обновлён')}>Сохранить</button></div>
     {warehouse.schedules.length > 0 && <details className="audit"><summary>Версии графика · {warehouse.schedules.length}</summary>
       {warehouse.schedules.map(v => <p key={v.effective}>{dateText(v.effective)} · {v.zone} · {v.cutoff}–{v.deadline}<br/>
-        {v.weekdays.map(d => weekdayNames[d-1]).join(', ')}</p>)}</details>}
+        {v.weekdays.map(d => weekdayNames[d-1]).join(', ')} · {v.dispatchDelay ? 'Отгрузка на следующий рабочий день' : 'Отгрузка в день приёма'}</p>)}</details>}
     <form className="settings-form" onSubmit={e => { e.preventDefault(); mutate(path, { enabled, rule }, 'График сохранён') }}>
-      <div className="form-grid"><label>Часовой пояс IANA<input required value={rule.zone} placeholder="Asia/Vladivostok" onChange={e => set('zone',e.target.value)}/></label>
+      <div className="form-grid">
+        <label>Часовой пояс<select required value={customZone ? 'custom' : rule.zone} onChange={event => {
+          const value = event.target.value
+          setCustomZone(value === 'custom')
+          set('zone',value === 'custom' ? '' : value)
+        }}>
+          <option value="">Выберите часовой пояс</option>
+          {zoneChoices.map(([id,label]) => <option key={id} value={id}>{label} ({timeOffset(Date.now(),id)})</option>)}
+          <option value="custom">Другой часовой пояс</option>
+        </select></label>
         <label>Дата начала действия<input required type="date" value={rule.effective} onChange={e => set('effective',e.target.value)}/></label>
+        {customZone && <label>Часовой пояс IANA<input required value={rule.zone} placeholder="Europe/Moscow" onChange={e => set('zone',e.target.value)}/></label>}
+        <label>День отгрузки<select value={rule.dispatchDelay} onChange={event => set('dispatchDelay',Number(event.target.value))}>
+          <option value={0}>В день приёма</option>
+          <option value={1}>На следующий рабочий день</option>
+        </select></label>
         <label>Окончание приёма<input required type="time" value={rule.cutoff} onChange={e => set('cutoff',e.target.value)}/></label>
-        <label>Крайнее время отгрузки<input required type="time" value={rule.deadline} onChange={e => set('deadline',e.target.value)}/></label></div>
+        <label>Крайнее время отгрузки<input required type="time" value={rule.deadline} onChange={e => set('deadline',e.target.value)}/></label>
+      </div>
+      {rule.dispatchDelay === 1 && <p>Заказы, принятые до окончания приёма, планируются на следующий рабочий день. Выходные и праздники пропускаются.</p>}
       <label>Рабочие дни</label>
       <div className="weekdays">{weekdayNames.map((day,i) => <button key={day} type="button"
         aria-pressed={rule.weekdays.includes(i+1)} className={rule.weekdays.includes(i+1) ? 'active' : ''} onClick={() => set('weekdays',
