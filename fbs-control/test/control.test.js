@@ -298,6 +298,43 @@ test('Фактическая цена, время передачи и стату
   assert.equal(normalizePosting({ ...source, delivery_schema:'rFBS' }, now),null)
 })
 
+test('Время из списка применяется к подтверждённой отгрузке и не заменяет точное время', t => {
+  const { store } = open(t)
+  const { warehouse, account } = fixtures(store)
+  const listed = ozonSample('BULK', { status:'delivering', delivering_date:'2026-12-11T01:15:00Z' })
+  const bulk = normalizePosting(listed, now, { useListHandoff:true })
+  assert.equal(bulk.handedAt,'2026-12-11T01:15:00.000Z')
+  assert.equal(bulk.handedSource,'list')
+  assert.equal(normalizePosting({ ...listed,status:'awaiting_deliver' },now,{ useListHandoff:true }).handedAt,null)
+  assert.equal(normalizePosting({ ...listed,status:'cancelled' },now,{ useListHandoff:true }).handedAt,null)
+  savePosting(store,'defly',bulk,now)
+  const exact = normalizePosting({ ...listed,fact_delivery_date:'2026-12-11T01:15:00.235Z' }, now)
+  savePosting(store,'defly',exact,now)
+  savePosting(store,'defly',bulk,now)
+  const { counts,breakdown,rows } = viewRows(store,warehouse.id,account,cutoffDay,now)
+  assert.equal(rows[0].handed_at,'2026-12-11T01:15:00.235Z')
+  assert.equal(rows[0].handed_source,'detail')
+  assert.equal(counts.actual,1)
+  assert.equal(breakdown.byDeadline,1)
+  assert.equal(breakdown.afterDeadline,0)
+})
+
+test('Около полуночи и конца смены требуется точное время', t => {
+  const { store } = open(t)
+  fixtures(store)
+  const cases = [
+    { status:'delivering',posting_number:'CUTOFF',delivering_date:'2026-12-11T02:00:00Z' },
+    { status:'delivering',posting_number:'MIDNIGHT',delivering_date:'2026-12-10T14:00:00Z' },
+  ]
+  for (const sample of cases) {
+    const posting = normalizePosting(ozonSample(sample.posting_number,sample), now,{ useListHandoff:true })
+    const id = savePosting(store,'defly',posting,now)
+    const row = store.get('SELECT handed,handed_at FROM postings WHERE id=?',id)
+    assert.equal(row.handed,1)
+    assert.equal(row.handed_at,null)
+  }
+})
+
 test('Временные ошибки Ozon, Retry-After, ограничения и безопасная обработка ответа', async () => {
   let tries = 0
   const pauses = []
@@ -326,6 +363,7 @@ test('Повторная синхронизация, пагинация и ст�
   store.run("UPDATE accounts SET client='123',secret=? WHERE id='defly'",encrypted)
   let fail = false
   let detailCalls = 0
+  let openCalls = 0
   const transport = async (path, body) => {
     if (path === endpoints.warehouses) return { warehouses:[{warehouse_id:'1',name:'Хабаровск'}],has_next:false }
     if (path === endpoints.list) {
@@ -333,7 +371,10 @@ test('Повторная синхронизация, пагинация и ст�
       return body.cursor ? { postings:[ozonSample('NEW-2')],has_next:false }
         : { postings:[ozonSample('NEW-1')],has_next:true,cursor:'page2' }
     }
-    if (path === endpoints.open) return { postings:[],has_next:false }
+    if (path === endpoints.open) {
+      openCalls++
+      return { postings:[],has_next:false }
+    }
     if (path === endpoints.detail) {
       detailCalls++
       return { result:ozonSample(body.posting_number) }
@@ -354,6 +395,8 @@ test('Повторная синхронизация, пагинация и ст�
   assert.equal(cabinet(store).rating,2.4)
   assert.equal(cabinet(store).rating_error,null)
   assert.equal(detailCalls,1)
+  assert.equal(openCalls,1)
+  assert.equal(cabinet(store).bulk_handoff_ready,1)
   const before = cabinet(store).last_sync
   fail = true
   assert.equal(await service.refresh('defly').promise,false)

@@ -1,4 +1,4 @@
-import { addDays, cancelledStatuses, control, local, shiftFor, toUtc, unresolved } from './shifts.js'
+import { addDays, cancelledStatuses, control, local, shiftFor, shiftOn, toUtc, unresolved } from './shifts.js'
 import { InputError, nowUtc } from './store.js'
 
 export const reasons = ['Причина неизвестна', 'Нет товара в наличии', 'Ошибка остатков',
@@ -29,26 +29,42 @@ export function savePosting(store, account, data, now = nowUtc()) {
     day: prev.shift_day, zone: prev.shift_zone, cutoff: prev.cutoff, deadline: prev.deadline, revision: prev.revision,
   } : shiftFor(data.received ?? prev?.received, schedulesFor(store, warehouse.id))
   const handed = Number(Boolean(data.handed || prev?.handed))
-  const handedAt = data.handedAt ?? prev?.handed_at ?? null
+  let handedAt = data.handedAt ?? prev?.handed_at ?? null
+  let handedSource = data.handedAt ? data.handedSource ?? 'detail' : prev?.handed_source ?? null
+  if (data.handedSource === 'list') {
+    // The list is rounded to seconds. Get exact details near local midnight or the warehouse deadline.
+    const ms = Date.parse(data.handedAt)
+    const previousExact = prev?.handed_at && prev.handed_source !== 'list'
+    const zone = shift?.zone ?? 'Asia/Novosibirsk'
+    const localDelivery = local(ms, zone)
+    const closeToMidnight = /T(00:00:00|23:59:59)$/.test(localDelivery)
+    const actualCutoff = ms % 60_000 < 1000 && !previousExact
+      ? shiftOn(localDelivery.slice(0, 10), schedulesFor(store, warehouse.id))?.deadline : null
+    const closeToDeadline = [shift?.deadline, actualCutoff].some(time => time && Math.abs(ms - Date.parse(time)) < 1000)
+    if (previousExact || closeToMidnight || closeToDeadline) {
+      handedAt = prev?.handed_at ?? null
+      handedSource = prev?.handed_source ?? null
+    }
+  }
   const detectedAt = prev?.detected_at ?? (handed ? now : null)
   const quality = cancelledStatuses.has(data.status) ? store.get(`SELECT occurred FROM quality_errors
     WHERE account=? AND number=? AND kind='SELLER_CANCELLATION' ORDER BY occurred DESC LIMIT 1`, account, data.number) : null
   const cancelAt = data.cancelAt ?? quality?.occurred ?? prev?.cancel_at ?? null
   const saved = store.get(`INSERT INTO postings
     (warehouse,account,number,received,ozon_due,ozon_no_delay,status,substatus,cancel_after,cancel_seller,
-    cancel_reason,cancel_at,handed,handed_at,detected_at,updated_at,shift_day,shift_zone,cutoff,deadline,revision)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    cancel_reason,cancel_at,handed,handed_at,handed_source,detected_at,updated_at,shift_day,shift_zone,cutoff,deadline,revision)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(account,number) DO UPDATE SET warehouse=excluded.warehouse, received=excluded.received,
     ozon_due=excluded.ozon_due, ozon_no_delay=excluded.ozon_no_delay, status=excluded.status,
     substatus=excluded.substatus,cancel_after=excluded.cancel_after,cancel_seller=excluded.cancel_seller,
     cancel_reason=excluded.cancel_reason,cancel_at=excluded.cancel_at,handed=excluded.handed,
-    handed_at=excluded.handed_at,detected_at=excluded.detected_at,updated_at=excluded.updated_at,
+    handed_at=excluded.handed_at,handed_source=excluded.handed_source,detected_at=excluded.detected_at,updated_at=excluded.updated_at,
     shift_day=excluded.shift_day,shift_zone=excluded.shift_zone,cutoff=excluded.cutoff,
     deadline=excluded.deadline,revision=excluded.revision RETURNING id`,
     warehouse.id, account, data.number, data.received ?? prev?.received ?? null, data.ozonDue ?? prev?.ozon_due ?? null,
     data.ozonNoDelay ?? prev?.ozon_no_delay ?? null, data.status, data.substatus ?? null,
     Number(Boolean(data.cancelAfter)), quality ? 1 : data.cancelSeller == null ? prev?.cancel_seller ?? null : Number(data.cancelSeller),
-    data.cancelReason ?? null, cancelAt, handed, handedAt, detectedAt, now,
+    data.cancelReason ?? null, cancelAt, handed, handedAt, handedSource, detectedAt, now,
     shift?.day ?? null, shift?.zone ?? null, shift?.cutoff ?? null, shift?.deadline ?? null, shift?.revision ?? null)
   if (!prev || prev.status !== data.status || prev.substatus !== (data.substatus ?? null)
       || prev.handed_at !== handedAt || prev.handed !== handed) {
@@ -112,9 +128,10 @@ export function viewRows(store, warehouse, account, day, now = nowUtc()) {
   const plan = row => row.shift_day === day && row.controlId !== 'early'
     && !['cancel', 'cancelAfter'].includes(row.controlId)
   const actual = row => row.actualDay === day
+  const shiftDeadline = shiftOn(day, schedules)?.deadline
   const accountingDays = new Map()
   const breakdown = { inPlan: 0, earlier: 0, later: 0, cancelled: 0, unplanned: 0,
-    planPending: 0, planUnknown: 0, planOtherDay: 0 }
+    planPending: 0, planUnknown: 0, planOtherDay: 0, byDeadline: 0, afterDeadline: 0 }
   for (const row of rows) {
     const orderDay = row.received ? local(row.received, row.shift_zone ?? schedules.at(-1)?.zone ?? 'Asia/Novosibirsk').slice(0, 10) : null
     row.tags = []
@@ -129,6 +146,7 @@ export function viewRows(store, warehouse, account, day, now = nowUtc()) {
       const bucket = row.tags.includes('plan') ? 'inPlan' : cancelledStatuses.has(row.status) ? 'cancelled'
         : !row.shift_day ? 'unplanned' : row.shift_day < day ? 'earlier' : 'later'
       breakdown[bucket] += row.qty
+      if (shiftDeadline) breakdown[row.handed_at <= shiftDeadline ? 'byDeadline' : 'afterDeadline'] += row.qty
     }
     if (row.problem) row.tags.push('problem')
     if (row.forAccounting && row.actualDay && !row.legacyCandidate) {

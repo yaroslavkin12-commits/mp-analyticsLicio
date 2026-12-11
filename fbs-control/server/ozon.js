@@ -140,7 +140,7 @@ export function money(value, currency) {
   return Number.isSafeInteger(cents) ? cents : null
 }
 
-export function normalizePosting(p, observed) {
+export function normalizePosting(p, observed, { useListHandoff = false } = {}) {
   const delivery = p.delivery_method
   if (p.delivery_schema && p.delivery_schema.toLowerCase() !== 'fbs') return null
   if (!delivery?.warehouse_id || !p.posting_number || !p.status || !Array.isArray(p.products)) {
@@ -154,7 +154,10 @@ export function normalizePosting(p, observed) {
   const cancelAfter = cancelled && cancellation?.cancelled_after_ship === true
   const handed = handOffStatuses.has(status) || cancelAfter || Boolean(fact &&
     ['arbitration', 'client_arbitration', 'sent_by_seller'].includes(status))
-  const handedAt = handed && fact && fact <= observed && (!received || fact >= received) ? fact : null
+  const listed = useListHandoff && handed ? iso(p.delivering_date) : null
+  const valid = value => Boolean(handed && value && value <= observed && (!received || value >= received))
+  const handedAt = valid(fact) ? fact : valid(listed) ? listed : null
+  const handedSource = handedAt ? (handedAt === fact ? 'detail' : 'list') : null
   const items = new Map()
   for (const product of p.products) {
     const sku = String(product.sku ?? '')
@@ -174,7 +177,7 @@ export function normalizePosting(p, observed) {
   }
   const type = cancellation?.cancellation_type?.toLowerCase()
   return { number: p.posting_number, warehouse: String(delivery.warehouse_id),
-    warehouseLabel: delivery.warehouse || 'Склад ' + delivery.warehouse_id, received, handed, handedAt,
+    warehouseLabel: delivery.warehouse || 'Склад ' + delivery.warehouse_id, received, handed, handedAt, handedSource,
     ozonDue: iso(p.shipment_date), ozonNoDelay: iso(p.shipment_date_without_delay), cancelAfter,
     cancelSeller: cancelled && (type === 'seller' || Boolean(type && cancellation?.affect_cancellation_rating === false))
       ? type === 'seller' : null,

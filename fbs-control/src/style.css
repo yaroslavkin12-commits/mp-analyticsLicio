@@ -212,3 +212,4 @@ tbody tr:hover td { background: #f6f9ff; }
 .past-accounting-table table { width: auto; min-width: min(100%, 790px); }
 .past-accounting-table th { position: sticky; top: 0; z-index: 1; }
 .past-accounting-table td { padding-block: 4px; white-space: nowrap; }
+.deadline-breakdown { padding-left: 12px; border-left: 1px solid var(--line); }

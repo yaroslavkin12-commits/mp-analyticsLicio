@@ -4,6 +4,8 @@ import { savePosting, warehouseFor } from './postings.js'
 import { syncFinance } from './finance.js'
 import { InputError, nowUtc } from './store.js'
 
+export const postingSyncInterval = 60_000
+const supportingSyncInterval = 5 * postingSyncInterval
 const msDay = 86_400_000
 const withFinancial = { financial_data: true }
 const dateBefore = (now, days) => new Date(Date.parse(now) - msDay * days).toISOString()
@@ -24,20 +26,24 @@ function saveWarehouses(store, account, warehouses) {
 const warehousePending = ['awaiting_registration', 'acceptance_in_progress', 'awaiting_approve',
   'awaiting_packaging', 'awaiting_deliver', 'arbitration', 'client_arbitration', 'not_accepted']
 
-async function downloadPostings(store, account, post, now, progress) {
+async function downloadPostings(store, account, post, now, progress, checkOpen) {
   const minimum = dateBefore(now, 364)
-  const requested = account.last_sync ? dateBefore(account.last_sync, 1)
-    : account.start_day && account.start_day < dateBefore(now, 30).slice(0, 10)
-      ? account.start_day + 'T00:00:00.000Z' : dateBefore(now, 30)
+  const sinceLastSync = account.last_sync
+    ? new Date(Date.parse(account.last_sync) - 15 * postingSyncInterval).toISOString()
+    : null
+  const historyStart = account.start_day && account.start_day < dateBefore(now, 30).slice(0, 10)
+    ? account.start_day + 'T00:00:00.000Z' : dateBefore(now, 30)
+  const requested = account.bulk_handoff_ready && sinceLastSync ? sinceLastSync : historyStart
   const start = requested < minimum ? minimum : requested < now ? requested : dateBefore(now, 1)
   const seen = new Set()
   let loaded = 0
 
   function savePage(rows) {
-    const postings = rows.map(row => normalizePosting(row, now)).filter(Boolean)
+    const observed = nowUtc()
+    const postings = rows.map(row => normalizePosting(row, observed, { useListHandoff: true })).filter(Boolean)
     store.transaction(() => {
       for (const posting of postings) {
-        savePosting(store, account.id, posting, now)
+        savePosting(store, account.id, posting, observed)
         if (!seen.has(posting.number)) loaded++
         seen.add(posting.number)
       }
@@ -45,7 +51,7 @@ async function downloadPostings(store, account, post, now, progress) {
   }
   async function load(path, filter, label) {
     progress({ label, done: loaded })
-    await collectCursor(post, path, { filter, limit: 100, sort_dir: 'ASC', with: withFinancial }, 'postings', rows => {
+    await collectCursor(post, path, { filter, limit: 100, sort_dir: 'DESC', with: withFinancial }, 'postings', rows => {
       savePage(rows)
       progress({ label, done: loaded })
     })
@@ -55,11 +61,11 @@ async function downloadPostings(store, account, post, now, progress) {
     await load(endpoints.list, { since, to }, 'Загружаем отправления')
     since = to
   }
-  if (account.last_sync && start > minimum) {
-    await load(endpoints.list, { since: minimum, to: start, last_changed_status_date: { from: start, to: now } },
+  if (sinceLastSync && start > minimum) {
+    await load(endpoints.list, { since: minimum, to: start, last_changed_status_date: { from: sinceLastSync < minimum ? minimum : sinceLastSync, to: now } },
       'Проверяем изменившиеся статусы')
   }
-  await load(endpoints.open, {
+  if (checkOpen) await load(endpoints.open, {
     cutoff_from: minimum, cutoff_to: new Date(Date.parse(now) + 2 * msDay).toISOString(),
     statuses: warehousePending,
   }, 'Проверяем открытые отправления')
@@ -189,6 +195,7 @@ async function syncRating(store, account, post, now) {
 
 export function syncService(store, vault, makePost = connect) {
   const jobs = new Map()
+  const supportingAt = new Map()
   const accountFor = id => store.get('SELECT * FROM accounts WHERE id=?', id)
   function postFor(account) {
     if (!account?.secret) throw new InputError('Сначала сохраните данные подключения.')
@@ -223,20 +230,26 @@ export function syncService(store, vault, makePost = connect) {
   function refresh(id) {
     return run(id, 'sync', async (account, post, progress) => {
       const now = nowUtc()
-      const warehouses = await collectWarehouses(post)
-      store.transaction(() => saveWarehouses(store, id, warehouses))
-      await downloadPostings(store, account, post, now, progress)
-      const completed = nowUtc()
-      store.run('UPDATE accounts SET last_sync=?,checked_at=?,error=NULL WHERE id=?', completed, completed, id)
-      await refreshDetails(store, account, post, now, progress)
-      progress({ label: 'Проверяем возвраты' })
-      try {
-        await syncReturns(store, id, post, now, dateBefore(now, 30))
-        store.run('UPDATE accounts SET returns_error=NULL WHERE id=?', id)
-      } catch (error) {
-        store.run('UPDATE accounts SET returns_error=? WHERE id=?', userError(error), id)
+      const supportingDue = !supportingAt.has(id) || Date.parse(now) - supportingAt.get(id) >= supportingSyncInterval
+      if (supportingDue) {
+        const warehouses = await collectWarehouses(post)
+        store.transaction(() => saveWarehouses(store, id, warehouses))
       }
-      if (account.rating_error || !account.rating_at || Date.parse(now) - Date.parse(account.rating_at) > 30 * 60_000) {
+      await downloadPostings(store, account, post, now, progress, supportingDue)
+      const completed = nowUtc()
+      store.run('UPDATE accounts SET last_sync=?,checked_at=?,error=NULL,bulk_handoff_ready=1 WHERE id=?', completed, completed, id)
+      await refreshDetails(store, account, post, now, progress)
+      if (supportingDue) {
+        supportingAt.set(id, Date.parse(now))
+        progress({ label: 'Проверяем возвраты' })
+        try {
+          await syncReturns(store, id, post, now, dateBefore(now, 30))
+          store.run('UPDATE accounts SET returns_error=NULL WHERE id=?', id)
+        } catch (error) {
+          store.run('UPDATE accounts SET returns_error=? WHERE id=?', userError(error), id)
+        }
+      }
+      if (supportingDue && (account.rating_error || !account.rating_at || Date.parse(now) - Date.parse(account.rating_at) > 30 * postingSyncInterval)) {
         progress({ label: 'Обновляем индекс ошибок' })
         await syncRating(store, id, post, now)
       }

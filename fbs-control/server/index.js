@@ -9,7 +9,7 @@ import { makeVault } from './ozon.js'
 import { addNote, getWarehouse, postingDetails, reasons, schedulesFor, viewRows } from './postings.js'
 import { addDays, asDay, local, scheduleError, shiftFor, shiftOn } from './shifts.js'
 import { InputError, nowUtc, openStore } from './store.js'
-import { syncService } from './sync.js'
+import { postingSyncInterval, syncService } from './sync.js'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css',
@@ -119,7 +119,7 @@ export function startServer({ directory = process.env.FBS_CONTROL_DATA || join(r
   seedDemo(demo)
   const vault = makeVault(directory)
   const sync = syncService(real, vault)
-  const interval = auto ? setInterval(sync.refreshDue, 5 * 60_000) : null
+  const interval = auto ? setInterval(sync.refreshDue, postingSyncInterval) : null
 
   async function handle(req, res) {
     res.setHeader('Cache-Control', 'no-store')

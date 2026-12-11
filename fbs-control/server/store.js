@@ -91,6 +91,12 @@ ALTER TABLE batches ADD COLUMN reconciled_day TEXT;
 PRAGMA user_version=3;
 `
 
+const bulkHandoffs = `
+ALTER TABLE postings ADD COLUMN handed_source TEXT;
+ALTER TABLE accounts ADD COLUMN bulk_handoff_ready INTEGER NOT NULL DEFAULT 0;
+PRAGMA user_version=4;
+`
+
 export function openStore(directory, demo = false) {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const file = join(directory, demo ? 'demo.sqlite' : 'fbs.sqlite')
@@ -115,7 +121,8 @@ export function openStore(directory, demo = false) {
   if (version === 0) transaction(() => db.exec(schema))
   if (version < 2) transaction(() => db.exec(detailChecks))
   if (version < 3) transaction(() => db.exec(reconciledBatches))
-  if (version > 3) throw new Error('Версия базы новее версии приложения.')
+  if (version < 4) transaction(() => db.exec(bulkHandoffs))
+  if (version > 4) throw new Error('Версия базы новее версии приложения.')
   async function snapshot() {
     const base = demo ? 'demo' : 'fbs'
     const destination = join(directory, base + '-backup-' + new Date().toISOString().replaceAll(':', '-') + '.sqlite')

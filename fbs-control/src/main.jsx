@@ -145,9 +145,16 @@ function App() {
   const meta = useData(base, revision)
   const refresh = () => setRevision(x => x + 1)
   useEffect(() => {
-    const timer = setInterval(() => setRevision(x => x + 1), meta.data?.account.busy ? 2000 : 15000)
+    const timer = setInterval(() => setRevision(x => x + 1), meta.data?.account.busy ? 2000 : 10000)
     return () => clearInterval(timer)
   }, [meta.data?.account.busy])
+  useEffect(() => {
+    const refreshVisible = () => {
+      if (!document.hidden) setRevision(x => x + 1)
+    }
+    document.addEventListener('visibilitychange', refreshVisible)
+    return () => document.removeEventListener('visibilitychange', refreshVisible)
+  }, [])
   useEffect(() => {
     if (!message) return
     const timer = setTimeout(() => setMessage(null), 6500)
@@ -191,7 +198,7 @@ function App() {
     openHistory: () => setTab('history'), openSettings: () => setTab('settings'), now: meta.data?.now,
     reasons: meta.data?.reasons ?? [], moscowDay: meta.data?.moscowDay }
   const last = account?.last_sync
-  const stale = last && Date.now() - new Date(last).valueOf() > 12 * 60_000
+  const stale = last && Date.now() - new Date(last).valueOf() > 3 * 60_000
   return <>
     <header className="top">
       <div className="brand"><div className="brand-icon"><Package size={22} strokeWidth={2}/></div><b>FBS Control</b><span className="ozon">Ozon</span></div>
@@ -403,7 +410,7 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
           })}>Выгрузить невнесённые{ids.length ? ' · ' + ids.length : ''}</IconButton>
         </div>}
       </div>
-      {data && ['plan','actual'].includes(filter) && <ShipmentBreakdown filter={filter} breakdown={data.breakdown}/>}
+      {data && ['plan','actual'].includes(filter) && <ShipmentBreakdown filter={filter} breakdown={data.breakdown} cutoff={timeText(data.shift?.deadline, zone, false)}/>}
       {filter === 'accounting' && <div className="accounting-help"><span>
         <b>Дата передачи {dateText(day)} по времени склада.</b>{' '}
         {!account.price_verified && mode === 'real' ? 'Подтвердите сверку цены в настройках.' :
@@ -498,7 +505,7 @@ function PastAccounting({ days, day, working, openHistory, openDay, exportDay })
   </details>
 }
 
-function ShipmentBreakdown({ filter, breakdown }) {
+function ShipmentBreakdown({ filter, breakdown, cutoff }) {
   const values = filter === 'plan' ? [
     ['Из плана отгружено за эту дату', breakdown.inPlan], ['Ещё не передано', breakdown.planPending],
     ['Передано без точной даты', breakdown.planUnknown], ['Передано в другую дату', breakdown.planOtherDay],
@@ -510,6 +517,10 @@ function ShipmentBreakdown({ filter, breakdown }) {
   return <div className="shipment-breakdown">
     {values.filter(([, count], i) => count || i === 0)
       .map(([text, count]) => <span key={text}>{text} <b>{number(count)} шт.</b></span>)}
+    {filter === 'actual' && cutoff !== '—' && <span className="deadline-breakdown">
+      К {cutoff} <b>{number(breakdown.byDeadline ?? 0)} шт.</b>
+      {' · '}позже <b>{number(breakdown.afterDeadline ?? 0)} шт.</b>
+    </span>}
   </div>
 }
 
