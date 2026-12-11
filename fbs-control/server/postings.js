@@ -92,8 +92,10 @@ export function rowsFor(store, warehouse, day, now = nowUtc(), account = null) {
     const legacyCandidate = Boolean(row.handed && (!account?.start_day || !earliestDay || earliestDay < account.start_day))
     const couldShip = row.active && row.handed && !row.return_status && !cancelledStatuses.has(row.status)
     const accountingAction = couldShip && !row.accounting && !actualDay ? 'Уточнить время передачи' : action
+    const exportable = Boolean(couldShip && actualDay && row.price != null && row.offer && account?.price_verified && !row.accounting)
     return { ...row, controlId, statusLabel, action: accountingAction, actualDay, legacyCandidate,
-      eligible: Boolean(couldShip && actualDay && !legacyCandidate && row.price != null && row.offer && account?.price_verified && !row.accounting),
+      eligible: exportable && !legacyCandidate,
+      reconcileEligible: exportable && Boolean(account?.start_day) && actualDay < account.start_day,
       forAccounting: Boolean(couldShip && !['confirmed', 'legacy'].includes(row.accounting)),
       problem: unresolved.has(controlId) && row.shift_day <= day,
     }

@@ -86,6 +86,11 @@ CREATE TABLE posting_detail_checks (
 PRAGMA user_version=2;
 `
 
+const reconciledBatches = `
+ALTER TABLE batches ADD COLUMN reconciled_day TEXT;
+PRAGMA user_version=3;
+`
+
 export function openStore(directory, demo = false) {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const file = join(directory, demo ? 'demo.sqlite' : 'fbs.sqlite')
@@ -109,7 +114,8 @@ export function openStore(directory, demo = false) {
   }
   if (version === 0) transaction(() => db.exec(schema))
   if (version < 2) transaction(() => db.exec(detailChecks))
-  if (version > 2) throw new Error('Версия базы новее версии приложения.')
+  if (version < 3) transaction(() => db.exec(reconciledBatches))
+  if (version > 3) throw new Error('Версия базы новее версии приложения.')
   async function snapshot() {
     const base = demo ? 'demo' : 'fbs'
     const destination = join(directory, base + '-backup-' + new Date().toISOString().replaceAll(':', '-') + '.sqlite')

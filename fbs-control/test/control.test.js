@@ -157,6 +157,42 @@ test('Остатки за прошлые дни обновляются посл�
   assert.deepEqual(balance().map(entry => entry.day), [cutoffDay, earlier])
 })
 
+test('Сверенные позиции до начала учёта выгружаются отдельно без смены даты', t => {
+  const { store } = open(t)
+  const { warehouse } = fixtures(store)
+  store.run('UPDATE accounts SET start_day=? WHERE id=?', cutoffDay, 'defly')
+  const account = cabinet(store)
+  const previous = '2026-12-10'
+  const first = savePosting(store, 'defly', shipment({
+    status:'delivered', handed:true, handedAt:previous+'T02:05:00.000Z',
+  }), now)
+  const already = savePosting(store, 'defly', shipment({
+    number:'ALREADY', status:'delivered', handed:true, handedAt:previous+'T02:15:00.000Z',
+  }), now)
+  const otherDay = savePosting(store, 'defly', shipment({
+    number:'OTHER', status:'delivered', handed:true, handedAt:'2026-12-12T02:00:00.000Z',
+  }), now)
+  const itemFor = id => store.get('SELECT id FROM items WHERE posting=?', id).id
+  const toExport = itemFor(first)
+  const marked = itemFor(already)
+  const normal = itemFor(otherDay)
+  assert.equal(viewRows(store, warehouse.id, account, previous, now).counts.accounting,0)
+  assert.throws(() => createBatch(store, warehouse, account, [toExport], { day:previous }), { status:409 })
+  assert.throws(() => createBatch(store, warehouse, account, [toExport,normal], { day:previous,reconciled:true }), { status:409 })
+  assert.throws(() => createBatch(store, warehouse, { ...account,price_verified:0 }, [toExport], { day:previous,reconciled:true }), { status:409 })
+  createBatch(store, warehouse, account, [marked], { legacy:true,reason:'Сверено с 1С' })
+  assert.throws(() => createBatch(store, warehouse, account, [marked], { day:previous,reconciled:true }), { status:409 })
+  const batch = createBatch(store, warehouse, account, [toExport], { day:previous,reconciled:true })
+  assert.equal(batch.reconciled_day,previous)
+  assert.equal(batch.qty,2)
+  assert.deepEqual(cells(batch.file)[1],['001','Чехол',2,250.05])
+  assert.equal(createBatch(store, warehouse, account, [toExport], { day:previous,reconciled:true }).id,batch.id)
+  updateBatch(store, warehouse.id, account, batch.id, 'confirm')
+  assert.throws(() => createBatch(store, warehouse, account, [toExport], { day:previous,reconciled:true }), { status:409 })
+  assert.equal(cabinet(store).start_day,cutoffDay)
+  assert.deepEqual(history(store, warehouse.id)[0].events.map(e => e.action),['reconciled_export','confirmed'])
+})
+
 test('Два кабинета, одинаковые номера и разделение учебной базы', t => {
   const dir = directory(t)
   const real = openStore(dir)

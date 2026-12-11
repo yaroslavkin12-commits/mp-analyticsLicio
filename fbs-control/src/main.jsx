@@ -20,7 +20,7 @@ const statusLabels = {
   sent_by_seller: 'Отправлено продавцом', cancelled_from_split_pending: 'Разделено', last_mile: 'Последняя миля', return: 'Возврат',
 }
 const batchLabels = { pending: 'Ожидает подтверждения', confirmed: 'Внесена в 1С', legacy: 'Учтено ранее',
-  reversed: 'Подтверждение отменено', void: 'Выгрузка отменена', created: 'Создана' }
+  reversed: 'Подтверждение отменено', void: 'Выгрузка отменена', created: 'Создана', reconciled_export: 'Создана после начальной сверки' }
 const accountingLabels = { pending: 'Выгружено', confirmed: 'Внесено в 1С', legacy: 'Учтено ранее' }
 const NOVOSIBIRSK = 'Asia/Novosibirsk'
 const number = value => new Intl.NumberFormat('ru-RU').format(value)
@@ -282,7 +282,10 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
   const activeColumns = Object.values(columnFilters).filter(value => value.trim()).length
   const selectable = row => filter === 'reconcile' ? row.legacyCandidate && !row.accounting : row.eligible
   const eligible = shown.filter(selectable)
-  const ids = eligible.filter(row => selection.has(row.item)).map(row => row.item)
+  const selected = eligible.filter(row => selection.has(row.item))
+  const ids = selected.map(row => row.item)
+  const reconcileDate = selected[0]?.actualDay
+  const canExportReconciled = Boolean(reconcileDate && selected.every(row => row.reconcileEligible && row.actualDay === reconcileDate))
   const groups = new Map()
   for (const row of eligible) {
     if (!groups.has(row.id)) groups.set(row.id, [])
@@ -339,8 +342,8 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
       return next
     })
   }
-  function create({ legacy = false, reason, exportDay = day, items = ids } = {}) {
-    return mutate(base + '/batch' + scope + '&day=' + exportDay, { items, legacy, reason }, result => 'Запись ' + result.number + ' сохранена', result => {
+  function create({ legacy = false, reconciled = false, reason, exportDay = day, items = ids } = {}) {
+    return mutate(base + '/batch' + scope + '&day=' + exportDay, { items, legacy, reconciled, reason }, result => 'Запись ' + result.number + ' сохранена', result => {
       setSelection(new Set())
       if (result.filename) {
         const a = document.createElement('a')
@@ -388,10 +391,17 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
           <button className="button" onClick={openHistory}>Подтвердить внесение в 1С{pending.length ? ' · ' + pending.length : ''}</button>
           <IconButton icon={ArrowDownToLine} className="primary" disabled={!ids.length || working} onClick={() => create()}>
             Выгрузить для 1С{ids.length ? ' · ' + ids.length : ''}</IconButton></div>}
-        {filter === 'reconcile' && <button className="button primary" disabled={!ids.length || working} onClick={() => ask({
-          title: 'Отметить ранее внесённые позиции', text: 'Продолжайте после сверки выбранных позиций с 1С.',
-          button: 'Подтвердить сверку', reason: true, run: reason => create({ legacy: true, reason }),
-        })}>Уже внесено в 1С{ids.length ? ' · ' + ids.length : ''}</button>}
+        {filter === 'reconcile' && <div className="row-actions">
+          <button className="button" disabled={!ids.length || working} onClick={() => ask({
+            title: 'Отметить ранее внесённые позиции', text: 'Продолжайте после сверки выбранных позиций с 1С.',
+            button: 'Подтвердить сверку', reason: true, run: reason => create({ legacy: true, reason }),
+          })}>Уже внесено в 1С{ids.length ? ' · ' + ids.length : ''}</button>
+          <IconButton icon={ArrowDownToLine} className="primary" disabled={!canExportReconciled || working} onClick={() => ask({
+            title: 'Выгрузка после сверки · ' + dateText(reconcileDate),
+            text: 'Подтвердите, что выбранные товары ещё не внесены в 1С.',
+            button: 'Выгрузить Excel', run: () => create({ reconciled: true, exportDay: reconcileDate }),
+          })}>Выгрузить невнесённые{ids.length ? ' · ' + ids.length : ''}</IconButton>
+        </div>}
       </div>
       {data && ['plan','actual'].includes(filter) && <ShipmentBreakdown filter={filter} breakdown={data.breakdown}/>}
       {filter === 'accounting' && <div className="accounting-help"><span>
@@ -404,7 +414,11 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
         openHistory={openHistory}
         openDay={date => { setDate(date); setFind(''); setColumnFilters({}) }}
         exportDay={date => create({ exportDay: date, items: rows.filter(row => row.eligible && row.actualDay === date).map(row => row.item) })}/>}
-      {filter === 'reconcile' && <div className="accounting-help">Здесь позиции до даты начала учёта и отгрузки без подтверждённого времени. Сверьте их с 1С.</div>}
+      {filter === 'reconcile' && <div className="accounting-help"><span>
+        Для выгрузки выберите невнесённые позиции с одной датой фактической передачи.
+        {' '}{!account.price_verified ? 'Сначала подтвердите сверку цены в настройках.' :
+          ids.length > 0 && !canExportReconciled ? 'Проверьте даты передачи и цены выбранных позиций.' : ''}
+      </span></div>}
       <div className="table-scroll">
         <table className="post-table">
           <thead><tr>{selectableView && <th><input type="checkbox" aria-label="Выбрать все товары"
@@ -581,7 +595,8 @@ function HistoryPage({ base, warehouse, enabled, chooseWarehouse, account, revis
       {data && !data.batches.length && <Empty>Для этого склада ещё нет выгрузок и сверок.</Empty>}
     </section>
     {current && <Modal title={'Выгрузка ' + current.number} close={() => setDetail(null)}>
-      <p>{account.label} · {warehouse.label} · {batchLabels[current.status]}</p>
+      <p>{account.label} · {warehouse.label} · {batchLabels[current.status]}
+        {current.reconciled_day && ' · Начальная сверка за ' + dateText(current.reconciled_day)}</p>
       <div className="table-scroll"><table><thead><tr>{['Отправление','Артикул','Наименование','Кол-во','Цена'].map(x => <th key={x}>{x}</th>)}</tr></thead>
         <tbody>{current.items.map(item => <tr key={item.item}><td>{item.posting_number}</td><td>{item.offer}</td>
           <td>{item.name}</td><td>{item.qty}</td><td>{rub(item.price)}</td></tr>)}</tbody></table></div>

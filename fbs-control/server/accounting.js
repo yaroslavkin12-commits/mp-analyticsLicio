@@ -54,17 +54,18 @@ function saveEvent(store, batch, action, reason = null) {
 }
 
 export function history(store, warehouse) {
-  return store.all(`SELECT id,number,created,confirmed,status,qty,total,filename FROM batches
+  return store.all(`SELECT id,number,created,confirmed,status,qty,total,filename,reconciled_day FROM batches
     WHERE warehouse=? ORDER BY id DESC`, warehouse).map(batch => ({
     ...batch, items: store.all('SELECT * FROM batch_items WHERE batch=? ORDER BY posting_number,item', batch.id),
     events: store.all('SELECT * FROM batch_events WHERE batch=? ORDER BY id', batch.id),
   }))
 }
 
-export function createBatch(store, warehouse, account, ids, { day, legacy = false, reason = '' } = {}) {
+export function createBatch(store, warehouse, account, ids, { day, legacy = false, reconciled = false, reason = '' } = {}) {
   if (!Array.isArray(ids) || !ids.length || ids.some(id => !Number.isSafeInteger(id) || id < 1)) {
     throw new InputError('Выберите товарные позиции.')
   }
+  if (legacy && reconciled) throw new InputError('Выберите одно действие для начальной сверки.')
   if (!legacy && !asDay(day)) throw new InputError('Выберите дату фактической отгрузки для выгрузки 1С.')
   if (legacy && !String(reason).trim()) throw new InputError('Укажите основание предыдущего учёта.')
   return store.transaction(() => {
@@ -79,9 +80,10 @@ export function createBatch(store, warehouse, account, ids, { day, legacy = fals
     if (!legacy && items.every(row => row.accounting === 'pending' && row.batch === items[0].batch)) {
       const current = getBatch(store, warehouse.id, items[0].batch)
       const size = store.get('SELECT count(*) AS n FROM batch_items WHERE batch=?', current.id).n
-      if (items.length === size) return current
+      if (items.length === size && current.reconciled_day === (reconciled ? day : null)) return current
     }
-    const allowed = legacy ? row => !row.accounting && row.handed && row.legacyCandidate : row => row.eligible
+    const allowed = legacy ? row => !row.accounting && row.handed && row.legacyCandidate
+      : reconciled ? row => row.reconcileEligible : row => row.eligible
     if (!items.every(allowed)) throw new InputError('Часть позиций уже в учёте или требует сверки. Обновите список.', 409)
     const number = (legacy ? 'СВ-' : '1С-') + randomUUID().slice(0, 8).toUpperCase()
     const filename = legacy ? null : safeName(account.label + ' — ' + warehouse.label + ' — ' + displayDay(day) + ' — ' + number) + '.xlsx'
@@ -89,13 +91,13 @@ export function createBatch(store, warehouse, account, ids, { day, legacy = fals
     const total = items.some(row => row.price == null) ? null : items.reduce((sum, row) => sum + row.qty * row.price, 0)
     const file = legacy ? null : makeFile(items)
     const { lastInsertRowid: id } = store.run(`INSERT INTO batches
-      (warehouse,number,created,confirmed,status,qty,total,filename,file) VALUES (?,?,?,?,?,?,?,?,?)`,
-    warehouse.id, number, now, legacy ? now : null, legacy ? 'legacy' : 'pending', qty, total, filename, file)
+      (warehouse,number,created,confirmed,status,qty,total,filename,file,reconciled_day) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+    warehouse.id, number, now, legacy ? now : null, legacy ? 'legacy' : 'pending', qty, total, filename, file, reconciled ? day : null)
     for (const row of items) {
       store.run('INSERT INTO batch_items VALUES (?,?,?,?,?,?,?)', id, row.item, row.number, row.offer, row.name, row.qty, row.price)
       store.run('INSERT INTO item_locks VALUES (?,?)', row.item, id)
     }
-    saveEvent(store, id, legacy ? 'legacy' : 'created', legacy ? String(reason).trim().slice(0, 500) : null)
+    saveEvent(store, id, legacy ? 'legacy' : reconciled ? 'reconciled_export' : 'created', legacy ? String(reason).trim().slice(0, 500) : null)
     return getBatch(store, warehouse.id, id)
   })
 }
@@ -110,7 +112,10 @@ export function updateBatch(store, warehouse, account, id, operation, reason) {
       const snapshot = store.all('SELECT * FROM batch_items WHERE batch=?', batch.id)
       if (!account.price_verified || snapshot.some(item => {
         const row = current.get(item.item)
-        return !row || row.batch !== batch.id || !row.forAccounting || row.legacyCandidate
+        if (!row || row.batch !== batch.id || !row.forAccounting) return true
+        const dateChanged = batch.reconciled_day
+          ? row.actualDay !== batch.reconciled_day || !row.legacyCandidate : row.legacyCandidate
+        return dateChanged
           || row.qty !== item.qty || row.price !== item.price || row.name !== item.name || row.offer !== item.offer
       })) throw new InputError('Данные выгрузки изменились. Сверьте файл с 1С и отмените выгрузку перед заменой.', 409)
       store.run("UPDATE batches SET status='confirmed',confirmed=? WHERE id=?", now, batch.id)
