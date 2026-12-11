@@ -32,21 +32,21 @@ export function records(value, field) {
 
 export function connect(client, key, fetcher = fetch, delay = wait) {
   let lastCall = 0
-  return async function post(path, body) {
+  return async function post(path, body, { attempts = 4, timeout = 25_000 } = {}) {
     if (!Object.values(endpoints).includes(path)) throw new OzonError('Неизвестный метод чтения Ozon.')
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
       const pause = lastCall + 180 - Date.now()
       if (pause > 0) await delay(pause)
       lastCall = Date.now()
       let response
       try {
         response = await fetcher('https://api-seller.ozon.ru' + path, {
-          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(25_000),
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeout),
           headers: { 'Client-Id': client, 'Api-Key': key, 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         })
       } catch {
-        if (attempt === 3) throw new OzonError('Ozon недоступен. Проверьте подключение к интернету.')
+        if (attempt === attempts - 1) throw new OzonError('Ozon недоступен. Проверьте подключение к интернету.')
       }
       if (response?.ok) {
         try {
@@ -57,7 +57,7 @@ export function connect(client, key, fetcher = fetch, delay = wait) {
           throw new OzonError('Ozon вернул ответ без JSON.')
         }
       }
-      if (response && (![429, 408].includes(response.status) && response.status < 500 || attempt === 3)) {
+      if (response && (![429, 408].includes(response.status) && response.status < 500 || attempt === attempts - 1)) {
         const s = response.status
         throw new OzonError([401, 403].includes(s) ? 'Ozon отклонил ключ или его права (' + s + ').'
           : 'Ошибка Ozon ' + s + ' при чтении ' + path + '.', s)
@@ -108,14 +108,16 @@ export function makeVault(directory) {
   }
 }
 
-export async function collectCursor(post, endpoint, body, field) {
+export async function collectCursor(post, endpoint, body, field, onPage) {
   const out = []
   const seen = new Set()
   let cursor = ''
   while (true) {
     const response = await post(endpoint, { ...body, cursor })
     const shape = response.result ?? response
-    out.push(...records(response, field))
+    const rows = records(response, field)
+    if (onPage) await onPage(rows)
+    else out.push(...rows)
     if (typeof shape.has_next !== 'boolean') throw new OzonError('Ozon не указал наличие следующей страницы.')
     if (!shape.has_next) return out
     cursor = shape.cursor

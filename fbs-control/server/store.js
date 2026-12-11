@@ -79,6 +79,13 @@ INSERT INTO accounts(id,label) VALUES ('defly','DeFly'),('lisivo','Lisivo');
 PRAGMA user_version=1;
 `
 
+const detailChecks = `
+CREATE TABLE posting_detail_checks (
+ posting INTEGER PRIMARY KEY REFERENCES postings, checked_at TEXT NOT NULL
+);
+PRAGMA user_version=2;
+`
+
 export function openStore(directory, demo = false) {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const file = join(directory, demo ? 'demo.sqlite' : 'fbs.sqlite')
@@ -101,7 +108,8 @@ export function openStore(directory, demo = false) {
     }
   }
   if (version === 0) transaction(() => db.exec(schema))
-  if (version > 1) throw new Error('Версия базы новее версии приложения.')
+  if (version < 2) transaction(() => db.exec(detailChecks))
+  if (version > 2) throw new Error('Версия базы новее версии приложения.')
   async function snapshot() {
     const base = demo ? 'demo' : 'fbs'
     const destination = join(directory, base + '-backup-' + new Date().toISOString().replaceAll(':', '-') + '.sqlite')

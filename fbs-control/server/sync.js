@@ -21,57 +21,87 @@ function saveWarehouses(store, account, warehouses) {
   }
 }
 
-async function downloadPostings(store, account, post, now) {
+const warehousePending = ['awaiting_registration', 'acceptance_in_progress', 'awaiting_approve',
+  'awaiting_packaging', 'awaiting_deliver', 'arbitration', 'client_arbitration', 'not_accepted']
+
+async function downloadPostings(store, account, post, now, progress) {
   const minimum = dateBefore(now, 364)
   const requested = account.last_sync ? dateBefore(account.last_sync, 1)
     : account.start_day && account.start_day < dateBefore(now, 30).slice(0, 10)
       ? account.start_day + 'T00:00:00.000Z' : dateBefore(now, 30)
   const start = requested < minimum ? minimum : requested < now ? requested : dateBefore(now, 1)
-  const byNumber = new Map()
-  const append = list => {
-    for (const p of list) {
-      if (!p.posting_number) throw new OzonError('Ozon вернул отправление без номера.')
-      const previous = byNumber.get(p.posting_number)
-      byNumber.set(p.posting_number, { ...previous, ...p,
-        financial_data: p.financial_data ?? previous?.financial_data })
-    }
+  const seen = new Set()
+  let loaded = 0
+
+  function savePage(rows) {
+    const postings = rows.map(row => normalizePosting(row, now)).filter(Boolean)
+    store.transaction(() => {
+      for (const posting of postings) {
+        savePosting(store, account.id, posting, now)
+        if (!seen.has(posting.number)) loaded++
+        seen.add(posting.number)
+      }
+    })
+  }
+  async function load(path, filter, label) {
+    progress({ label, done: loaded })
+    await collectCursor(post, path, { filter, limit: 100, sort_dir: 'ASC', with: withFinancial }, 'postings', rows => {
+      savePage(rows)
+      progress({ label, done: loaded })
+    })
   }
   for (let since = start; since < now;) {
     const to = new Date(Math.min(Date.parse(since) + 30 * msDay, Date.parse(now))).toISOString()
-    append(await collectCursor(post, endpoints.list, {
-      filter: { since, to }, limit: 100, sort_dir: 'ASC', with: withFinancial,
-    }, 'postings'))
+    await load(endpoints.list, { since, to }, 'Загружаем отправления')
     since = to
   }
   if (account.last_sync && start > minimum) {
-    append(await collectCursor(post, endpoints.list, {
-      filter: { since: minimum, to: start, last_changed_status_date: { from: start, to: now } },
-      limit: 100, sort_dir: 'ASC', with: withFinancial,
-    }, 'postings'))
+    await load(endpoints.list, { since: minimum, to: start, last_changed_status_date: { from: start, to: now } },
+      'Проверяем изменившиеся статусы')
   }
-  append(await collectCursor(post, endpoints.open, {
-    filter: { cutoff_from: minimum, cutoff_to: new Date(Date.parse(now) + 2 * msDay).toISOString() },
-    limit: 100, sort_dir: 'ASC', with: withFinancial,
-  }, 'postings'))
-  const details = new Set()
-  const known = store.all('SELECT number,status,handed,handed_at FROM postings WHERE account=?', account.id)
-  for (const row of known) {
-    if (!byNumber.has(row.number) && row.status !== 'delivered' && !cancelledStatuses.has(row.status)) details.add(row.number)
+  await load(endpoints.open, {
+    cutoff_from: minimum, cutoff_to: new Date(Date.parse(now) + 2 * msDay).toISOString(),
+    statuses: warehousePending,
+  }, 'Проверяем открытые отправления')
+  return loaded
+}
+
+async function refreshDetails(store, account, post, now, progress) {
+  const retryOpenBefore = new Date(Date.parse(now) - 15 * 60_000).toISOString()
+  const details = store.all(`SELECT postings.id,number FROM postings LEFT JOIN posting_detail_checks
+    ON posting_detail_checks.posting=postings.id
+    WHERE account=? AND (
+      (handed=1 AND handed_at IS NULL AND (checked_at IS NULL OR checked_at<?))
+      OR (status NOT IN ('delivered','cancelled','cancelled_from_split_pending')
+        AND updated_at<? AND (checked_at IS NULL OR checked_at<?))
+    )
+    ORDER BY COALESCE(checked_at,''), received DESC, postings.id
+    LIMIT 60`, account.id, dateBefore(now, 1), retryOpenBefore, retryOpenBefore)
+  const until = Date.now() + 22_000
+  let done = 0
+  for (const row of details) {
+    if (Date.now() >= until) break
+    progress({ label: 'Уточняем время передачи', done })
+    try {
+      const response = await post(endpoints.detail, {
+        posting_number: row.number, with: withFinancial,
+      }, { attempts: 1, timeout: 8000 })
+      if (response.result?.posting_number !== row.number) break
+      const posting = normalizePosting(response.result, nowUtc())
+      if (!posting) continue
+      store.transaction(() => {
+        savePosting(store, account.id, posting, nowUtc())
+        store.run(`INSERT INTO posting_detail_checks VALUES (?,?) ON CONFLICT(posting)
+          DO UPDATE SET checked_at=excluded.checked_at`, row.id, nowUtc())
+      })
+      done++
+    } catch (error) {
+      // A separate detail can disappear after a split; the rest of the list stays usable.
+      if (!(error instanceof OzonError) || ![400,404].includes(error.statusCode)) break
+      store.run(`INSERT INTO posting_detail_checks VALUES (?,?) ON CONFLICT(posting)
+        DO UPDATE SET checked_at=excluded.checked_at`, row.id, nowUtc())
+    }
   }
-  const old = new Map(known.map(row => [row.number, row]))
-  for (const [number, raw] of byNumber) {
-    const item = normalizePosting(raw, now)
-    if (!item) continue
-    if (item.handed && !item.handedAt && !old.get(number)?.handed_at) details.add(number)
-    if (cancelledStatuses.has(item.status) && !cancelledStatuses.has(old.get(number)?.status)
-        && item.cancelAfter && !item.handedAt) details.add(number)
-  }
-  for (const number of details) {
-    const data = await post(endpoints.detail, { posting_number: number, with: withFinancial })
-    if (data.result?.posting_number !== number) throw new OzonError('Ozon вернул другое отправление при точном запросе.')
-    append([data.result])
-  }
-  return [...byNumber.values()].map(raw => normalizePosting(raw, now)).filter(Boolean)
 }
 
 async function syncReturns(store, account, post, now, since) {
@@ -166,9 +196,9 @@ export function syncService(store, vault, makePost = connect) {
     if (jobs.has(id)) throw new InputError('Кабинет уже обновляется.', 409)
     const account = accountFor(id)
     const post = postFor(account)
-    const job = { kind, error: null }
+    const job = { kind, error: null, progress: { label: 'Проверяем подключение' } }
     jobs.set(id, job)
-    job.promise = Promise.resolve().then(() => work(account, post)).catch(error => {
+    job.promise = Promise.resolve().then(() => work(account, post, value => { job.progress = value })).catch(error => {
       job.error = userError(error)
       if (kind !== 'finance') store.run('UPDATE accounts SET error=? WHERE id=?', job.error, id)
       return false
@@ -188,16 +218,15 @@ export function syncService(store, vault, makePost = connect) {
   }
 
   function refresh(id) {
-    return run(id, 'sync', async (account, post) => {
+    return run(id, 'sync', async (account, post, progress) => {
       const now = nowUtc()
       const warehouses = await collectWarehouses(post)
-      const postings = await downloadPostings(store, account, post, now)
-      store.transaction(() => {
-        for (const posting of postings) savePosting(store, id, posting, now)
-        saveWarehouses(store, id, warehouses)
-        const completed = nowUtc()
-        store.run('UPDATE accounts SET last_sync=?,checked_at=?,error=NULL WHERE id=?', completed, completed, id)
-      })
+      store.transaction(() => saveWarehouses(store, id, warehouses))
+      await downloadPostings(store, account, post, now, progress)
+      const completed = nowUtc()
+      store.run('UPDATE accounts SET last_sync=?,checked_at=?,error=NULL WHERE id=?', completed, completed, id)
+      await refreshDetails(store, account, post, now, progress)
+      progress({ label: 'Проверяем возвраты' })
       try {
         await syncReturns(store, id, post, now, dateBefore(now, 30))
         store.run('UPDATE accounts SET returns_error=NULL WHERE id=?', id)
@@ -205,6 +234,7 @@ export function syncService(store, vault, makePost = connect) {
         store.run('UPDATE accounts SET returns_error=? WHERE id=?', userError(error), id)
       }
       if (!account.rating_at || Date.parse(now) - Date.parse(account.rating_at) > 30 * 60_000) {
+        progress({ label: 'Обновляем индекс ошибок' })
         await syncRating(store, id, post, now)
       }
       return true
@@ -230,6 +260,6 @@ export function syncService(store, vault, makePost = connect) {
     }
   }
 
-  return { check, refresh, finance, refreshDue, busy: id => jobs.get(id)?.kind ?? null,
+  return { check, refresh, finance, refreshDue, busy: id => jobs.get(id)?.kind ?? null, progress: id => jobs.get(id)?.progress ?? null,
     todayMoscow: () => local(Date.now(), 'Europe/Moscow').slice(0, 10) }
 }

@@ -158,7 +158,9 @@ function App() {
           }}>{a.label}</button>)}
       </div>
       <div className="sync"><span className={'dot ' + (last && !stale && !account?.error ? 'green' : '')}/>
-        <span>{account?.busy ? 'Обновление…' : last ? 'Обновлено в ' + timeText(last, NOVOSIBIRSK, false) : 'Ожидает обновления'}</span>
+        <span aria-live="polite">{account?.busy
+          ? (account.progress?.label ?? 'Обновление') + (account.progress?.done == null ? '…' : ' · ' + number(account.progress.done))
+          : last ? 'Обновлено в ' + timeText(last, NOVOSIBIRSK, false) : 'Ожидает обновления'}</span>
         <IconButton icon={RefreshCw} disabled={working || Boolean(account?.busy) || (!account?.hasKey && mode === 'real')}
           onClick={() => mutate(base + '/sync', {}, mode === 'demo' ? 'Демонстрационные данные обновлены' : 'Запущено обновление')}>Обновить</IconButton>
       </div>

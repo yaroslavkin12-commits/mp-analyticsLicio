@@ -54,7 +54,7 @@ function publicAccount(account, sync, demo) {
   const { id, label, start_day, last_sync, checked_at, error, price_verified, returns_error } = account
   return { id, label, start_day, last_sync, checked_at, error, price_verified, returns_error,
     hasKey: Boolean(account.secret), connected: demo || Boolean(checked_at && !error),
-    busy: demo ? null : sync.busy(id) }
+    busy: demo ? null : sync.busy(id), progress: demo ? null : sync.progress(id) }
 }
 
 function updateAccount(store, account, body, vault, sync) {

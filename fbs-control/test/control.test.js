@@ -256,12 +256,53 @@ test('Повторная синхронизация, пагинация и ст�
   assert.equal(await service.refresh('defly').promise,true)
   assert.equal(store.get('SELECT count(*) AS n FROM postings').n,3)
   assert.equal(cabinet(store).rating,2.4)
-  assert.ok(detailCalls >= 2)
+  assert.equal(detailCalls,1)
   const before = cabinet(store).last_sync
   fail = true
   assert.equal(await service.refresh('defly').promise,false)
   assert.equal(cabinet(store).last_sync,before)
   assert.equal(store.get('SELECT count(*) AS n FROM postings').n,3)
+})
+
+test('Список появляется до ответа от точечного запроса Ozon', async t => {
+  const { store, dir } = open(t)
+  const { warehouse } = fixtures(store)
+  const vault = makeVault(dir)
+  store.run("UPDATE accounts SET client='123',secret=? WHERE id='defly'", vault.seal('defly','test-key'))
+  let started
+  const awaitingDetail = new Promise(resolve => { started = resolve })
+  let finish
+  const detail = new Promise(resolve => { finish = resolve })
+  const handed = ozonSample('FO-SLOW', { status:'delivering' })
+  const transport = async path => {
+    if (path === endpoints.warehouses) return { warehouses:[{warehouse_id:'1',name:'Хабаровск'}],has_next:false }
+    if (path === endpoints.list) return { postings:[handed],has_next:false }
+    if (path === endpoints.open) return { postings:[],has_next:false }
+    if (path === endpoints.detail) {
+      started()
+      return detail
+    }
+    if (path === endpoints.rating) return { index:2 }
+    if (path === endpoints.ratingPostings) return { errors:[],has_next:false }
+    if (path === endpoints.returns) return { returns:[],has_next:false }
+    throw new Error(path)
+  }
+  const service = syncService(store,vault, () => transport)
+  const job = service.refresh('defly')
+  let before
+  try {
+    await awaitingDetail
+    before = viewRows(store,warehouse.id,cabinet(store),cutoffDay,now).rows[0]
+    assert.equal(before.number,'FO-SLOW')
+    assert.equal(before.handed,1)
+    assert.equal(before.handed_at,null)
+    assert.ok(cabinet(store).last_sync)
+    assert.equal(service.progress('defly').label,'Уточняем время передачи')
+  } finally {
+    finish({ result:{ ...handed, fact_delivery_date:'2026-12-10T02:00:00Z' } })
+    await job.promise
+  }
+  assert.equal(store.get('SELECT handed_at FROM postings WHERE id=?',before.id).handed_at,'2026-12-10T02:00:00.000Z')
 })
 
 test('Штрафы берутся из операций, сборы суммируются отдельно и остаются на уровне кабинета', async t => {
