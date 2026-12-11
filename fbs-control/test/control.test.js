@@ -247,7 +247,11 @@ test('Повторная синхронизация, пагинация и ст�
       return { result:ozonSample(body.posting_number) }
     }
     if (path === endpoints.rating) return { index:2.4,period_from:'2026-11-27',period_to:'2026-12-10' }
-    if (path === endpoints.ratingPostings) return { errors:[],has_next:false }
+    if (path === endpoints.ratingPostings) {
+      assert.equal(body.filter.date_from,'2026-11-26T21:00:00.000Z')
+      assert.equal(body.filter.date_to,'2026-12-10T20:59:59.999Z')
+      return { errors:[],has_next:false }
+    }
     if (path === endpoints.returns) return { returns:[],has_next:false }
     throw new Error(path)
   }
@@ -256,6 +260,7 @@ test('Повторная синхронизация, пагинация и ст�
   assert.equal(await service.refresh('defly').promise,true)
   assert.equal(store.get('SELECT count(*) AS n FROM postings').n,3)
   assert.equal(cabinet(store).rating,2.4)
+  assert.equal(cabinet(store).rating_error,null)
   assert.equal(detailCalls,1)
   const before = cabinet(store).last_sync
   fail = true

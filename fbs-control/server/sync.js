@@ -1,4 +1,4 @@
-import { addDays, asDay, cancelledStatuses, local } from './shifts.js'
+import { addDays, asDay, cancelledStatuses, local, toUtc } from './shifts.js'
 import { collectCursor, connect, endpoints, iso, normalizePosting, OzonError, records } from './ozon.js'
 import { savePosting, warehouseFor } from './postings.js'
 import { syncFinance } from './finance.js'
@@ -146,8 +146,11 @@ async function syncReturns(store, account, post, now, since) {
 }
 
 async function syncQualityPostings(store, account, post, from, to) {
+  const dateFrom = toUtc(from, '00:00', 'Europe/Moscow')
+  const after = toUtc(addDays(to, 1), '00:00', 'Europe/Moscow')
+  const dateTo = new Date(Date.parse(after) - 1).toISOString()
   const rows = await collectCursor(post, endpoints.ratingPostings,
-    { filter: { date_from: from, date_to: to }, limit: 100 }, 'errors')
+    { filter: { date_from: dateFrom, date_to: dateTo }, limit: 100 }, 'errors')
   store.transaction(() => {
     for (const row of rows) {
       const time = iso(row.error_at)
@@ -233,7 +236,7 @@ export function syncService(store, vault, makePost = connect) {
       } catch (error) {
         store.run('UPDATE accounts SET returns_error=? WHERE id=?', userError(error), id)
       }
-      if (!account.rating_at || Date.parse(now) - Date.parse(account.rating_at) > 30 * 60_000) {
+      if (account.rating_error || !account.rating_at || Date.parse(now) - Date.parse(account.rating_at) > 30 * 60_000) {
         progress({ label: 'Обновляем индекс ошибок' })
         await syncRating(store, id, post, now)
       }
