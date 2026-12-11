@@ -133,6 +133,30 @@ test('В 1С попадает только фактическая местная
   assert.equal(createBatch(store, warehouse, account, [late.item], { day: tomorrow }).qty,2)
 })
 
+test('Остатки за прошлые дни обновляются после выгрузки и подтверждения', t => {
+  const { store } = open(t)
+  const { warehouse, account } = fixtures(store)
+  const previous = '2026-12-10'
+  const earlier = '2026-12-09'
+  const add = (number, handedAt, overrides = {}) => savePosting(store, 'defly', shipment({
+    number, status: 'delivered', handed: true, handedAt,
+    received: '2026-12-08T00:00:00.000Z', ...overrides,
+  }), now)
+  const previousPosting = add('PREVIOUS', previous + 'T02:00:00.000Z')
+  add('EARLIER', earlier + 'T02:00:00.000Z')
+  add('TODAY', cutoffDay + 'T02:00:00.000Z')
+  add('UNKNOWN', null)
+  add('CANCELLED', previous + 'T02:00:00.000Z', { status: 'cancelled', cancelAfter: true })
+  const balance = () => viewRows(store, warehouse.id, account, cutoffDay, now).accountingDays
+  assert.deepEqual(balance(), [cutoffDay, previous, earlier].map(day => ({ day, qty: 2, readyQty: 2, pendingQty: 0 })))
+  const item = store.get('SELECT id FROM items WHERE posting=?', previousPosting).id
+  const batch = createBatch(store, warehouse, account, [item], { day: previous })
+  assert.match(batch.filename, /10\.12\.2026/)
+  assert.deepEqual(balance()[1], { day: previous, qty: 2, readyQty: 0, pendingQty: 2 })
+  updateBatch(store, warehouse.id, account, batch.id, 'confirm')
+  assert.deepEqual(balance().map(entry => entry.day), [cutoffDay, earlier])
+})
+
 test('Два кабинета, одинаковые номера и разделение учебной базы', t => {
   const dir = directory(t)
   const real = openStore(dir)

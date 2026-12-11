@@ -84,7 +84,7 @@ export function createBatch(store, warehouse, account, ids, { day, legacy = fals
     const allowed = legacy ? row => !row.accounting && row.handed && row.legacyCandidate : row => row.eligible
     if (!items.every(allowed)) throw new InputError('Часть позиций уже в учёте или требует сверки. Обновите список.', 409)
     const number = (legacy ? 'СВ-' : '1С-') + randomUUID().slice(0, 8).toUpperCase()
-    const filename = legacy ? null : safeName(account.label + ' — ' + warehouse.label + ' — ' + number) + '.xlsx'
+    const filename = legacy ? null : safeName(account.label + ' — ' + warehouse.label + ' — ' + displayDay(day) + ' — ' + number) + '.xlsx'
     const qty = items.reduce((sum, row) => sum + row.qty, 0)
     const total = items.some(row => row.price == null) ? null : items.reduce((sum, row) => sum + row.qty * row.price, 0)
     const file = legacy ? null : makeFile(items)

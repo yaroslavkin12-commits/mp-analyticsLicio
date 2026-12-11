@@ -339,8 +339,8 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
       return next
     })
   }
-  function create(legacy, reason) {
-    return mutate(base + '/batch' + scope + '&day=' + day, { items: ids, legacy, reason }, result => 'Запись ' + result.number + ' сохранена', result => {
+  function create({ legacy = false, reason, exportDay = day, items = ids } = {}) {
+    return mutate(base + '/batch' + scope + '&day=' + exportDay, { items, legacy, reason }, result => 'Запись ' + result.number + ' сохранена', result => {
       setSelection(new Set())
       if (result.filename) {
         const a = document.createElement('a')
@@ -386,11 +386,11 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
           <ArrowDownToLine size={16}/> Выгрузить для фулфилмента</a>}
         {filter === 'accounting' && <div className="row-actions">
           <button className="button" onClick={openHistory}>Подтвердить внесение в 1С{pending.length ? ' · ' + pending.length : ''}</button>
-          <IconButton icon={ArrowDownToLine} className="primary" disabled={!ids.length || working} onClick={() => create(false)}>
+          <IconButton icon={ArrowDownToLine} className="primary" disabled={!ids.length || working} onClick={() => create()}>
             Выгрузить для 1С{ids.length ? ' · ' + ids.length : ''}</IconButton></div>}
         {filter === 'reconcile' && <button className="button primary" disabled={!ids.length || working} onClick={() => ask({
           title: 'Отметить ранее внесённые позиции', text: 'Продолжайте после сверки выбранных позиций с 1С.',
-          button: 'Подтвердить сверку', reason: true, run: reason => create(true, reason),
+          button: 'Подтвердить сверку', reason: true, run: reason => create({ legacy: true, reason }),
         })}>Уже внесено в 1С{ids.length ? ' · ' + ids.length : ''}</button>}
       </div>
       {data && ['plan','actual'].includes(filter) && <ShipmentBreakdown filter={filter} breakdown={data.breakdown}/>}
@@ -399,6 +399,11 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
         {!account.price_verified && mode === 'real' ? 'Подтвердите сверку цены в настройках.' :
           'Просроченная позиция появится в списке в день фактической передачи.'}</span>
         <button className="text-button" onClick={() => setView('reconcile')}>Начальная сверка <ArrowRight size={14}/></button></div>}
+      {filter === 'accounting' && data && <PastAccounting
+        days={(data.accountingDays ?? []).filter(entry => entry.day < warehouse.today)} day={day} working={working}
+        openHistory={openHistory}
+        openDay={date => { setDate(date); setFind(''); setColumnFilters({}) }}
+        exportDay={date => create({ exportDay: date, items: rows.filter(row => row.eligible && row.actualDay === date).map(row => row.item) })}/>}
       {filter === 'reconcile' && <div className="accounting-help">Здесь позиции до даты начала учёта и отгрузки без подтверждённого времени. Сверьте их с 1С.</div>}
       <div className="table-scroll">
         <table className="post-table">
@@ -451,6 +456,32 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
     {open && <PostingDetail key={open} path={base + '/posting/' + open + scope} revision={revision}
       close={() => setOpen(null)} reasons={reasons} mutate={mutate} working={working} zone={zone}/>}
   </>
+}
+
+function PastAccounting({ days, day, working, openHistory, openDay, exportDay }) {
+  const total = days.reduce((sum, entry) => sum + entry.qty, 0)
+  return <details className="past-accounting" open>
+    <summary>Не внесено за прошлые дни <span>{number(total)} шт.</span></summary>
+    {days.length ? <div className="past-accounting-table">
+      <table aria-label="Не внесено за прошлые дни"><thead><tr>
+        <th>Дата передачи</th><th className="numeric">Осталось</th><th className="numeric">К выгрузке</th>
+        <th className="numeric">Выгружено, ждёт подтверждения</th><th className="numeric">Требует сверки</th><th>Выгрузка</th>
+      </tr></thead><tbody>
+        {days.map(entry => <tr key={entry.day}>
+          <td><button className="text-button" aria-current={day === entry.day ? 'date' : undefined}
+            aria-label={'Открыть ' + dateText(entry.day)} onClick={() => openDay(entry.day)}>{dateText(entry.day)} <ChevronRight size={14}/></button></td>
+          <td className="numeric"><b>{number(entry.qty)} шт.</b></td>
+          <td className="numeric">{number(entry.readyQty)}</td>
+          <td className="numeric">{entry.pendingQty
+            ? <button className="text-button" onClick={openHistory} aria-label={'История 1С, ' + dateText(entry.day)}>{number(entry.pendingQty)}</button>
+            : '—'}</td>
+          <td className="numeric">{number(entry.qty - entry.readyQty - entry.pendingQty)}</td>
+          <td><IconButton icon={ArrowDownToLine} className="small" disabled={!entry.readyQty || working}
+            aria-label={'Выгрузить за ' + dateText(entry.day)} onClick={() => exportDay(entry.day)}>Выгрузить за день</IconButton></td>
+        </tr>)}
+      </tbody></table>
+    </div> : <p>За прошлые дни нет позиций к учёту.</p>}
+  </details>
 }
 
 function ShipmentBreakdown({ filter, breakdown }) {

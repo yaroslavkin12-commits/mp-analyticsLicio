@@ -110,6 +110,7 @@ export function viewRows(store, warehouse, account, day, now = nowUtc()) {
   const plan = row => row.shift_day === day && row.controlId !== 'early'
     && !['cancel', 'cancelAfter'].includes(row.controlId)
   const actual = row => row.actualDay === day
+  const accountingDays = new Map()
   const breakdown = { inPlan: 0, earlier: 0, later: 0, cancelled: 0, unplanned: 0,
     planPending: 0, planUnknown: 0, planOtherDay: 0 }
   for (const row of rows) {
@@ -128,14 +129,24 @@ export function viewRows(store, warehouse, account, day, now = nowUtc()) {
       breakdown[bucket] += row.qty
     }
     if (row.problem) row.tags.push('problem')
-    if (row.forAccounting && row.actualDay === day && !row.legacyCandidate) row.tags.push('accounting')
+    if (row.forAccounting && row.actualDay && !row.legacyCandidate) {
+      if (actual(row)) row.tags.push('accounting')
+      if (!accountingDays.has(row.actualDay)) {
+        accountingDays.set(row.actualDay, { day: row.actualDay, qty: 0, readyQty: 0, pendingQty: 0 })
+      }
+      const balance = accountingDays.get(row.actualDay)
+      balance.qty += row.qty
+      if (row.eligible) balance.readyQty += row.qty
+      if (row.accounting === 'pending') balance.pendingQty += row.qty
+    }
     if (['confirmed', 'legacy'].includes(row.accounting)) row.tags.push('tracked')
     if (following && !row.handed && row.shift_day === following && row.controlId === 'next') row.tags.push('next')
     if (cancelledStatuses.has(row.status)) row.tags.push('cancel')
     if (row.shift_day === day || actual(row) || row.problem || row.tags.includes('next')
         || (!row.shift_day && (orderDay === day || (!row.handed && !cancelledStatuses.has(row.status))))) row.tags.push('all')
   }
-  return { rows, breakdown, counts: Object.fromEntries(['plan', 'actual', 'problem', 'accounting'].map(tag => [
+  return { rows, breakdown, accountingDays: [...accountingDays.values()].sort((a, b) => b.day.localeCompare(a.day)),
+    counts: Object.fromEntries(['plan', 'actual', 'problem', 'accounting'].map(tag => [
     tag, rows.filter(row => row.tags.includes(tag)).reduce((sum, row) => sum + row.qty, 0),
   ])) }
 }

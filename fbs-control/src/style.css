@@ -204,3 +204,11 @@ tbody tr:hover td { background: #f6f9ff; }
 }
 .column-filters select { max-width: 118px; }
 .column-filters input[type="date"] { min-width: 103px; max-width: 115px; }
+.past-accounting { border-top: 1px solid var(--line); background: #f8faff; }
+.past-accounting summary { padding: 9px 16px; font-size: 13px; font-weight: 690; }
+.past-accounting summary span { margin-left: 6px; color: var(--blue); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.past-accounting p { padding: 0 16px 9px; font-size: 12px; }
+.past-accounting-table { max-height: 249px; overflow: auto; background: #fff; }
+.past-accounting-table table { width: auto; min-width: min(100%, 790px); }
+.past-accounting-table th { position: sticky; top: 0; z-index: 1; }
+.past-accounting-table td { padding-block: 4px; white-space: nowrap; }
