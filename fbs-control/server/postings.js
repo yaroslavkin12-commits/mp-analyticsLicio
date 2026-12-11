@@ -1,0 +1,153 @@
+import { addDays, cancelledStatuses, control, local, shiftFor, toUtc, unresolved } from './shifts.js'
+import { InputError, nowUtc } from './store.js'
+
+export const reasons = ['Причина неизвестна', 'Нет товара в наличии', 'Ошибка остатков',
+  'Не успели собрать', 'Не успели отгрузить', 'Ошибка маркировки', 'Другая причина']
+
+export const schedulesFor = (store, warehouse) =>
+  store.all('SELECT rule FROM schedules WHERE warehouse=? ORDER BY effective', warehouse)
+    .map(row => JSON.parse(row.rule))
+
+export function getWarehouse(store, account, id) {
+  const warehouse = store.get('SELECT * FROM warehouses WHERE id=? AND account=?', Number(id), account)
+  if (!warehouse) throw new InputError('Склад не найден.', 404)
+  return warehouse
+}
+
+export function warehouseFor(store, account, id, label) {
+  store.run(`INSERT INTO warehouses(account,ozon_id,label) VALUES (?,?,?)
+    ON CONFLICT(account,ozon_id) DO UPDATE SET label=excluded.label`, account, id, label)
+  return store.get('SELECT * FROM warehouses WHERE account=? AND ozon_id=?', account, id)
+}
+
+export function savePosting(store, account, data, now = nowUtc()) {
+  const warehouse = warehouseFor(store, account, data.warehouse, data.warehouseLabel)
+  const prev = store.get('SELECT * FROM postings WHERE account=? AND number=?', account, data.number)
+  // Preserve the original plan for completed/overdue shifts, including orders carried forward.
+  const frozen = prev?.deadline && (prev.deadline <= now || prev.handed || cancelledStatuses.has(prev.status))
+  const shift = frozen ? {
+    day: prev.shift_day, zone: prev.shift_zone, cutoff: prev.cutoff, deadline: prev.deadline, revision: prev.revision,
+  } : shiftFor(data.received ?? prev?.received, schedulesFor(store, warehouse.id))
+  const handed = Number(Boolean(data.handed || prev?.handed))
+  const handedAt = data.handedAt ?? prev?.handed_at ?? null
+  const detectedAt = prev?.detected_at ?? (handed ? now : null)
+  const quality = cancelledStatuses.has(data.status) ? store.get(`SELECT occurred FROM quality_errors
+    WHERE account=? AND number=? AND kind='SELLER_CANCELLATION' ORDER BY occurred DESC LIMIT 1`, account, data.number) : null
+  const cancelAt = data.cancelAt ?? quality?.occurred ?? prev?.cancel_at ?? null
+  const saved = store.get(`INSERT INTO postings
+    (warehouse,account,number,received,ozon_due,ozon_no_delay,status,substatus,cancel_after,cancel_seller,
+    cancel_reason,cancel_at,handed,handed_at,detected_at,updated_at,shift_day,shift_zone,cutoff,deadline,revision)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(account,number) DO UPDATE SET warehouse=excluded.warehouse, received=excluded.received,
+    ozon_due=excluded.ozon_due, ozon_no_delay=excluded.ozon_no_delay, status=excluded.status,
+    substatus=excluded.substatus,cancel_after=excluded.cancel_after,cancel_seller=excluded.cancel_seller,
+    cancel_reason=excluded.cancel_reason,cancel_at=excluded.cancel_at,handed=excluded.handed,
+    handed_at=excluded.handed_at,detected_at=excluded.detected_at,updated_at=excluded.updated_at,
+    shift_day=excluded.shift_day,shift_zone=excluded.shift_zone,cutoff=excluded.cutoff,
+    deadline=excluded.deadline,revision=excluded.revision RETURNING id`,
+    warehouse.id, account, data.number, data.received ?? prev?.received ?? null, data.ozonDue ?? prev?.ozon_due ?? null,
+    data.ozonNoDelay ?? prev?.ozon_no_delay ?? null, data.status, data.substatus ?? null,
+    Number(Boolean(data.cancelAfter)), quality ? 1 : data.cancelSeller == null ? prev?.cancel_seller ?? null : Number(data.cancelSeller),
+    data.cancelReason ?? null, cancelAt, handed, handedAt, detectedAt, now,
+    shift?.day ?? null, shift?.zone ?? null, shift?.cutoff ?? null, shift?.deadline ?? null, shift?.revision ?? null)
+  if (!prev || prev.status !== data.status || prev.substatus !== (data.substatus ?? null)
+      || prev.handed_at !== handedAt || prev.handed !== handed) {
+    const eventAt = handedAt && prev?.handed_at !== handedAt ? handedAt : cancelledStatuses.has(data.status) ? cancelAt : null
+    store.run('INSERT INTO events(posting,status,substatus,event_at,detected_at) VALUES (?,?,?,?,?)',
+      saved.id, data.status, data.substatus ?? null, eventAt, now)
+  }
+  if (data.items.length) {
+    store.run('UPDATE items SET active=0 WHERE posting=?', saved.id)
+    for (const item of data.items) {
+      const current = item.sku
+        ? store.get("SELECT id,price FROM items WHERE posting=? AND (sku=? OR (sku='' AND offer=?)) ORDER BY sku<>'' DESC LIMIT 1",
+          saved.id, item.sku, item.offer)
+        : store.get('SELECT id,price FROM items WHERE posting=? AND offer=? LIMIT 1', saved.id, item.offer)
+      const price = item.price ?? (item.priceObserved ? null : current?.price ?? null)
+      if (current) store.run('UPDATE items SET sku=?,offer=?,name=?,qty=?,price=?,active=1 WHERE id=?',
+        item.sku, item.offer, item.name, item.qty, price, current.id)
+      else store.run('INSERT INTO items(posting,sku,offer,name,qty,price) VALUES (?,?,?,?,?,?)',
+        saved.id, item.sku, item.offer, item.name, item.qty, price)
+    }
+  }
+  return saved.id
+}
+
+export function rowsFor(store, warehouse, day, now = nowUtc(), account = null) {
+  const rows = store.all(`SELECT postings.*,items.id AS item,items.sku,items.offer,items.name,items.qty,items.price,items.active,
+    returns.status AS return_status,
+    batches.status AS accounting,batches.id AS batch,notes.comment,notes.reason,notes.reply,notes.created AS note_at
+    FROM postings JOIN items ON items.posting=postings.id
+    LEFT JOIN returns ON returns.rowid=(SELECT rowid FROM returns WHERE posting=postings.id
+      AND (sku IS NULL OR sku=items.sku) ORDER BY event_at DESC,detected_at DESC LIMIT 1)
+    LEFT JOIN item_locks ON item_locks.item=items.id LEFT JOIN batches ON batches.id=item_locks.batch
+    LEFT JOIN notes ON notes.id=(SELECT id FROM notes WHERE posting=postings.id ORDER BY id DESC LIMIT 1)
+    WHERE postings.warehouse=? AND (items.active=1 OR batches.id IS NOT NULL)`, warehouse)
+  return rows.map(row => {
+    const [controlId, statusLabel, action] = control(row, day, now)
+    const zone = row.shift_zone ?? account?.warehouseZone ?? 'Asia/Novosibirsk'
+    const actualDay = row.handed_at ? local(row.handed_at, zone).slice(0, 10) : null
+    const receiptDay = row.received ? local(row.received, zone).slice(0, 10) : null
+    const earliestDay = actualDay ?? receiptDay
+    const legacyCandidate = Boolean(row.handed && (!account?.start_day || !earliestDay || earliestDay < account.start_day))
+    const couldShip = row.active && row.handed && !row.return_status && !cancelledStatuses.has(row.status)
+    return { ...row, controlId, statusLabel, action, actualDay, legacyCandidate,
+      eligible: Boolean(couldShip && !legacyCandidate && row.price != null && row.offer && account?.price_verified && !row.accounting),
+      forAccounting: Boolean(couldShip && !['confirmed', 'legacy'].includes(row.accounting)),
+      problem: unresolved.has(controlId) && row.shift_day <= day,
+    }
+  }).sort((a, b) => Number(b.controlId === 'carry') - Number(a.controlId === 'carry')
+    || (a.deadline ?? 'z').localeCompare(b.deadline ?? 'z') || a.number.localeCompare(b.number) || a.item - b.item)
+}
+
+export function viewRows(store, warehouse, account, day, now = nowUtc()) {
+  const schedules = schedulesFor(store, warehouse)
+  const currentZone = schedules.findLast(rule => rule.effective <= day)?.zone
+  const rows = rowsFor(store, warehouse, day, now, { ...account, warehouseZone: currentZone })
+  const following = schedules.length
+    ? shiftFor(localShiftStart(addDays(day, 1), schedules), schedules)?.day : null
+  const plan = row => row.shift_day === day && row.controlId !== 'early'
+    && !['cancel', 'cancelAfter'].includes(row.controlId)
+  const actual = row => row.actualDay === day
+  for (const row of rows) {
+    const orderDay = row.received ? local(row.received, row.shift_zone ?? schedules.at(-1)?.zone ?? 'Asia/Novosibirsk').slice(0, 10) : null
+    row.tags = []
+    if (row.active && plan(row)) row.tags.push('plan')
+    if (row.active && actual(row)) row.tags.push('actual')
+    if (row.problem) row.tags.push('problem')
+    if (row.forAccounting) row.tags.push('accounting')
+    if (['confirmed', 'legacy'].includes(row.accounting)) row.tags.push('tracked')
+    if (following && !row.handed && row.shift_day === following && row.controlId === 'next') row.tags.push('next')
+    if (cancelledStatuses.has(row.status)) row.tags.push('cancel')
+    if (row.shift_day === day || actual(row) || row.problem || row.tags.includes('next')
+        || (!row.shift_day && (orderDay === day || (!row.handed && !cancelledStatuses.has(row.status))))) row.tags.push('all')
+  }
+  return { rows, counts: Object.fromEntries(['plan', 'actual', 'problem', 'accounting'].map(tag => [
+    tag, rows.filter(row => row.tags.includes(tag)).reduce((sum, row) => sum + row.qty, 0),
+  ])) }
+}
+
+function localShiftStart(day, schedules) {
+  const schedule = schedules.findLast(rule => rule.effective <= day) ?? schedules[0]
+  return toUtc(day, '00:00', schedule.zone)
+}
+
+
+export function postingDetails(store, warehouse, id) {
+  const row = store.get('SELECT * FROM postings WHERE warehouse=? AND id=?', warehouse, Number(id))
+  if (!row) throw new InputError('Отправление не найдено.', 404)
+  return { row, notes: store.all('SELECT * FROM notes WHERE posting=? ORDER BY id DESC', row.id),
+    returns: store.all('SELECT * FROM returns WHERE posting=? ORDER BY event_at DESC', row.id),
+    events: store.all('SELECT * FROM events WHERE posting=? ORDER BY id DESC', row.id) }
+}
+
+export function addNote(store, warehouse, id, body) {
+  const { row } = postingDetails(store, warehouse, id)
+  const comment = typeof body.comment === 'string' ? body.comment.trim() : ''
+  const reply = typeof body.reply === 'string' ? body.reply.trim() : ''
+  if (!reasons.includes(body.reason) || comment.length > 2000 || reply.length > 2000) {
+    throw new InputError('Проверьте причину и длину комментария (до 2000 символов).')
+  }
+  store.run('INSERT INTO notes(posting,reason,comment,reply,created) VALUES (?,?,?,?,?)',
+    row.id, body.reason, comment, reply, nowUtc())
+}
