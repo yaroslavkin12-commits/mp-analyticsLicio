@@ -101,6 +101,38 @@ test('Перенос, исходный срок, поздняя и досроч�
   assert.equal(result.counts.actual, 4)
 })
 
+test('В 1С попадает только фактическая местная дата передачи', t => {
+  const { store } = open(t)
+  const { warehouse, account } = fixtures(store)
+  const tomorrow = '2026-12-12'
+  const passedMidnight = '2026-12-11T14:30:00.000Z'
+  const originallyLate = shipment({ number:'LATE' })
+  const before = savePosting(store, 'defly', originallyLate, now)
+  savePosting(store, 'defly', shipment({ number:'TODAY', status:'delivered', handed:true,
+    handedAt:'2026-12-11T02:05:00.000Z' }), now)
+  savePosting(store, 'defly', shipment({ number:'UNKNOWN', status:'delivered', handed:true }), now)
+  savePosting(store, 'defly', shipment({ number:'CANCELLED', status:'cancelled', cancelAfter:true, handed:true,
+    handedAt:'2026-12-11T02:05:00.000Z' }), now)
+  const todayRows = viewRows(store, warehouse.id, account, cutoffDay, now)
+  assert.equal(todayRows.counts.actual,4)
+  assert.equal(todayRows.counts.accounting,2)
+  assert.equal(todayRows.breakdown.cancelled,2)
+  assert.equal(todayRows.rows.find(row => row.number === 'LATE').problem,true)
+  const nowLater = '2026-12-12T02:00:00.000Z'
+  savePosting(store, 'defly', { ...originallyLate,status:'delivering',handed:true,handedAt:passedMidnight }, nowLater)
+  const laterRows = viewRows(store, warehouse.id, account, tomorrow, nowLater)
+  const late = laterRows.rows.find(row => row.id===before)
+  assert.equal(late.controlId,'late')
+  assert.equal(late.actualDay,tomorrow)
+  assert.equal(late.problem,false)
+  assert.equal(laterRows.counts.accounting,2)
+  assert.equal(laterRows.breakdown.earlier,2)
+  assert.throws(() => createBatch(store, warehouse, account, [late.item], { day: cutoffDay }), { status:409 })
+  const undated = laterRows.rows.find(row => row.number === 'UNKNOWN')
+  assert.throws(() => createBatch(store, warehouse, account, [late.item,undated.item], { day: tomorrow }), { status:409 })
+  assert.equal(createBatch(store, warehouse, account, [late.item], { day: tomorrow }).qty,2)
+})
+
 test('Два кабинета, одинаковые номера и разделение учебной базы', t => {
   const dir = directory(t)
   const real = openStore(dir)
@@ -127,20 +159,20 @@ test('Файл 1С, совпадение цены и названия, резе�
     items: [{ sku:'90001', offer:'001', name:'Чехол', qty:1, price:30000 },
       { sku:'90002', offer:'001', name:'Другой чехол', qty:1, price:25005 }] }), now)
   const ids = store.all('SELECT id FROM items').map(x => x.id)
-  const batch = createBatch(store, warehouse, account, ids)
+  const batch = createBatch(store, warehouse, account, ids, { day: '2026-12-10' })
   assert.deepEqual(cells(batch.file), [
     ['Артикул','Наименование','Количество','Цена'], ['001','Чехол',4,250.05],
     ['001','Чехол',1,300], ['001','Другой чехол',1,250.05],
   ])
-  assert.equal(createBatch(store, warehouse, account, [...ids].reverse()).id, batch.id)
+  assert.equal(createBatch(store, warehouse, account, [...ids].reverse(), { day: '2026-12-10' }).id, batch.id)
   assert.deepEqual(getBatch(store, warehouse.id, batch.id).file, batch.file)
-  assert.throws(() => createBatch(store, warehouse, account, [ids[0]]), { status:409 })
+  assert.throws(() => createBatch(store, warehouse, account, [ids[0]], { day: '2026-12-10' }), { status:409 })
   updateBatch(store, warehouse.id, account, batch.id, 'confirm')
   assert.throws(() => updateBatch(store, warehouse.id, account, batch.id, 'confirm'), { status:409 })
-  assert.throws(() => createBatch(store, warehouse, account, ids), { status:409 })
+  assert.throws(() => createBatch(store, warehouse, account, ids, { day: '2026-12-10' }), { status:409 })
   assert.throws(() => updateBatch(store, warehouse.id, account, batch.id, 'reverse', ''), { status:400 })
   updateBatch(store, warehouse.id, account, batch.id, 'reverse', 'Исправлено в 1С')
-  const replacement = createBatch(store, warehouse, account, ids)
+  const replacement = createBatch(store, warehouse, account, ids, { day: '2026-12-10' })
   assert.notEqual(replacement.id, batch.id)
   assert.equal(history(store, warehouse.id)[1].events.at(-1).reason, 'Исправлено в 1С')
 })
@@ -151,12 +183,12 @@ test('Изменение артикула, возврат или состав п
   const handed = { status:'delivered', handed:true, handedAt:'2026-12-10T01:00:00.000Z' }
   const posting = savePosting(store, 'defly', shipment(handed), now)
   const original = store.get('SELECT * FROM items WHERE posting=?', posting)
-  const batch = createBatch(store, warehouse, account, [original.id])
+  const batch = createBatch(store, warehouse, account, [original.id], { day: '2026-12-10' })
   savePosting(store, 'defly', shipment({ ...handed, items:[{ ...original, offer:'001-new' }] }), now)
   assert.deepEqual(store.all('SELECT id FROM items WHERE posting=?',posting).map(r => r.id),[original.id])
   assert.throws(() => updateBatch(store, warehouse.id, account, batch.id, 'confirm'),{ status:409 })
   updateBatch(store, warehouse.id, account, batch.id, 'void', 'Обновился артикул')
-  const replaced = createBatch(store, warehouse, account, [original.id])
+  const replaced = createBatch(store, warehouse, account, [original.id], { day: '2026-12-10' })
   store.run('INSERT INTO returns VALUES (?,?,?,?,?,?)',posting,'11',original.sku,'В пункте выдачи',now,now)
   assert.throws(() => updateBatch(store, warehouse.id, account, replaced.id, 'confirm'),{ status:409 })
 })

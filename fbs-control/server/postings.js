@@ -91,8 +91,9 @@ export function rowsFor(store, warehouse, day, now = nowUtc(), account = null) {
     const earliestDay = actualDay ?? receiptDay
     const legacyCandidate = Boolean(row.handed && (!account?.start_day || !earliestDay || earliestDay < account.start_day))
     const couldShip = row.active && row.handed && !row.return_status && !cancelledStatuses.has(row.status)
-    return { ...row, controlId, statusLabel, action, actualDay, legacyCandidate,
-      eligible: Boolean(couldShip && !legacyCandidate && row.price != null && row.offer && account?.price_verified && !row.accounting),
+    const accountingAction = couldShip && !row.accounting && !actualDay ? 'Уточнить время передачи' : action
+    return { ...row, controlId, statusLabel, action: accountingAction, actualDay, legacyCandidate,
+      eligible: Boolean(couldShip && actualDay && !legacyCandidate && row.price != null && row.offer && account?.price_verified && !row.accounting),
       forAccounting: Boolean(couldShip && !['confirmed', 'legacy'].includes(row.accounting)),
       problem: unresolved.has(controlId) && row.shift_day <= day,
     }
@@ -109,20 +110,32 @@ export function viewRows(store, warehouse, account, day, now = nowUtc()) {
   const plan = row => row.shift_day === day && row.controlId !== 'early'
     && !['cancel', 'cancelAfter'].includes(row.controlId)
   const actual = row => row.actualDay === day
+  const breakdown = { inPlan: 0, earlier: 0, later: 0, cancelled: 0, unplanned: 0,
+    planPending: 0, planUnknown: 0, planOtherDay: 0 }
   for (const row of rows) {
     const orderDay = row.received ? local(row.received, row.shift_zone ?? schedules.at(-1)?.zone ?? 'Asia/Novosibirsk').slice(0, 10) : null
     row.tags = []
-    if (row.active && plan(row)) row.tags.push('plan')
-    if (row.active && actual(row)) row.tags.push('actual')
+    if (row.active && plan(row)) {
+      row.tags.push('plan')
+      if (!row.handed) breakdown.planPending += row.qty
+      else if (!row.actualDay) breakdown.planUnknown += row.qty
+      else if (!actual(row)) breakdown.planOtherDay += row.qty
+    }
+    if (row.active && actual(row)) {
+      row.tags.push('actual')
+      const bucket = row.tags.includes('plan') ? 'inPlan' : cancelledStatuses.has(row.status) ? 'cancelled'
+        : !row.shift_day ? 'unplanned' : row.shift_day < day ? 'earlier' : 'later'
+      breakdown[bucket] += row.qty
+    }
     if (row.problem) row.tags.push('problem')
-    if (row.forAccounting) row.tags.push('accounting')
+    if (row.forAccounting && row.actualDay === day && !row.legacyCandidate) row.tags.push('accounting')
     if (['confirmed', 'legacy'].includes(row.accounting)) row.tags.push('tracked')
     if (following && !row.handed && row.shift_day === following && row.controlId === 'next') row.tags.push('next')
     if (cancelledStatuses.has(row.status)) row.tags.push('cancel')
     if (row.shift_day === day || actual(row) || row.problem || row.tags.includes('next')
         || (!row.shift_day && (orderDay === day || (!row.handed && !cancelledStatuses.has(row.status))))) row.tags.push('all')
   }
-  return { rows, counts: Object.fromEntries(['plan', 'actual', 'problem', 'accounting'].map(tag => [
+  return { rows, breakdown, counts: Object.fromEntries(['plan', 'actual', 'problem', 'accounting'].map(tag => [
     tag, rows.filter(row => row.tags.includes(tag)).reduce((sum, row) => sum + row.qty, 0),
   ])) }
 }

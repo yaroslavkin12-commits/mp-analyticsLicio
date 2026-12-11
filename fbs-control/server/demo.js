@@ -67,7 +67,7 @@ export function seedDemo(store) {
       const cabinet = store.get('SELECT * FROM accounts WHERE id=?', account)
       // The seed runs in a transaction, and stores the same workbook and audit data as a real export.
       const views = { ...store, transaction: fn => fn() }
-      const entry = createBatch(views, { id: warehouse, label }, cabinet, [trackedItem.id])
+      const entry = createBatch(views, { id: warehouse, label }, cabinet, [trackedItem.id], { day: base })
       updateBatch(views, warehouse, cabinet, entry.id, 'confirm')
       store.run('INSERT INTO finance_days VALUES (?,?,?)', account, base, now)
       const posting = store.get('SELECT number FROM postings WHERE id=?', late)

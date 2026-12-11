@@ -217,7 +217,7 @@ export function startServer({ directory = process.env.FBS_CONTROL_DATA || join(r
     if (action === 'batch' && method === 'POST') {
       const body = await bodyOf(req)
       if (arg) return json(res, updateBatch(store, warehouse.id, account, arg, operation, body.reason))
-      const batch = createBatch(store, warehouse, account, body.items, body.legacy === true, body.reason)
+      const batch = createBatch(store, warehouse, account, body.items, { day, legacy: body.legacy === true, reason: body.reason })
       return json(res, { id: batch.id, number: batch.number, filename: batch.filename })
     }
     throw new InputError('Действие не найдено.', 404)

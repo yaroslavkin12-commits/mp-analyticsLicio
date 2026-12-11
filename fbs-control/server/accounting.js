@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import XLSX from 'xlsx'
 import { rowsFor, schedulesFor } from './postings.js'
-import { local } from './shifts.js'
+import { asDay, local } from './shifts.js'
 import { InputError, nowUtc } from './store.js'
 
 function workbook(rows, widths, name) {
@@ -61,10 +61,11 @@ export function history(store, warehouse) {
   }))
 }
 
-export function createBatch(store, warehouse, account, ids, legacy = false, reason = '') {
+export function createBatch(store, warehouse, account, ids, { day, legacy = false, reason = '' } = {}) {
   if (!Array.isArray(ids) || !ids.length || ids.some(id => !Number.isSafeInteger(id) || id < 1)) {
     throw new InputError('Выберите товарные позиции.')
   }
+  if (!legacy && !asDay(day)) throw new InputError('Выберите дату фактической отгрузки для выгрузки 1С.')
   if (legacy && !String(reason).trim()) throw new InputError('Укажите основание предыдущего учёта.')
   return store.transaction(() => {
     const now = nowUtc()
@@ -72,6 +73,9 @@ export function createBatch(store, warehouse, account, ids, legacy = false, reas
     const selected = new Set(ids)
     const items = rows.filter(row => selected.has(row.item))
     if (items.length !== selected.size) throw new InputError('Некоторые позиции больше недоступны.', 409)
+    if (!legacy && items.some(row => row.actualDay !== day)) {
+      throw new InputError('В одну выгрузку входят только позиции, отгруженные в выбранную дату.', 409)
+    }
     if (!legacy && items.every(row => row.accounting === 'pending' && row.batch === items[0].batch)) {
       const current = getBatch(store, warehouse.id, items[0].batch)
       const size = store.get('SELECT count(*) AS n FROM batch_items WHERE batch=?', current.id).n

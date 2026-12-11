@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowDownToLine, ArrowLeft, ArrowRight, CalendarDays, Check, ChevronRight,
   CircleAlert, ClipboardList, Clock3, DatabaseBackup, FlaskConical, History, ListChecks, Package, RefreshCw,
-  Search, Settings, ShieldAlert, Truck, Warehouse, X } from 'lucide-react'
+  Search, Settings, SlidersHorizontal, ShieldAlert, Truck, Warehouse, X } from 'lucide-react'
 import './style.css'
 
 const tabs = [
@@ -33,6 +33,52 @@ const timeText = (value, zone = NOVOSIBIRSK, date = true) => value ? new Intl.Da
   timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   ...(date ? { day: '2-digit', month: '2-digit', year: 'numeric' } : {}),
 }).format(new Date(value)).replace(',', '') : '—'
+
+const columnDays = new Map()
+function warehouseDay(value, zone) {
+  if (!value) return ''
+  if (!columnDays.has(zone)) columnDays.set(zone, new Intl.DateTimeFormat('sv-SE', {
+    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+  }))
+  return columnDays.get(zone).format(new Date(value))
+}
+
+function timeOffset(value, zone) {
+  if (!value) return ''
+  const parts = new Intl.DateTimeFormat('en', { timeZone: zone, timeZoneName: 'shortOffset' }).formatToParts(new Date(value))
+  return parts.find(part => part.type === 'timeZoneName').value.replace('GMT', 'UTC')
+}
+
+const accountStatus = row => accountingLabels[row.accounting] ?? (row.forAccounting
+  ? row.legacyCandidate ? 'На сверке' : row.actualDay ? 'Не внесено' : 'Дата неизвестна' : '—')
+const visibleAction = row => row.forAccounting && row.legacyCandidate && !row.accounting ? 'Сверить с 1С' : row.action
+const postingColumns = [
+  { label: 'Номер отправления', type: 'text', value: row => row.number },
+  { label: 'Артикул', type: 'text', value: row => row.offer },
+  { label: 'Наименование товара', type: 'text', value: row => row.name },
+  { label: 'Кол-во', type: 'number', value: row => row.qty },
+  { label: 'Цена за ед.', type: 'number', value: row => row.price == null ? null : row.price / 100 },
+  { label: 'Заказ поступил', type: 'date', value: (row, zone) => warehouseDay(row.received, row.shift_zone ?? zone) },
+  { label: 'План отгрузки', type: 'date', value: (row, zone) => warehouseDay(row.deadline, row.shift_zone ?? zone) },
+  { label: 'Факт отгрузки', type: 'date', value: (row, zone) => warehouseDay(row.handed_at, row.shift_zone ?? zone) },
+  { label: 'Статус Ozon', type: 'select', value: row => statusLabels[row.status] ?? row.status },
+  { label: 'Статус контроля', type: 'select', value: row => row.statusLabel },
+  { label: 'Учёт в 1С', type: 'select', value: accountStatus },
+  { label: 'Действие', type: 'select', value: visibleAction },
+  { label: 'Комментарий', type: 'text', value: row => row.comment },
+]
+
+function matchesColumns(row, fields, zone) {
+  return Object.entries(fields).every(([i, setting]) => {
+    const term = setting.trim()
+    if (!term) return true
+    const column = postingColumns[i]
+    const value = column.value(row, zone)
+    if (column.type === 'number') return value === Number(term.replace(',', '.'))
+    if (column.type === 'text') return String(value ?? '').toLocaleLowerCase('ru').includes(term.toLocaleLowerCase('ru'))
+    return value === term
+  })
+}
 
 async function request(path, data) {
   const res = await fetch(path, data === undefined ? undefined : {
@@ -219,6 +265,8 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
   const [day, setDay] = useState(warehouse.today)
   const [filter, setFilter] = useState('all')
   const [find, setFind] = useState('')
+  const [columnsOpen, setColumnsOpen] = useState(false)
+  const [columnFilters, setColumnFilters] = useState({})
   const [selection, setSelection] = useState(new Set())
   const [open, setOpen] = useState(null)
   const [page, setPage] = useState(1)
@@ -227,8 +275,11 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
   const data = state.data
   const rows = data?.rows ?? []
   const q = find.trim().toLocaleLowerCase('ru')
-  const shown = rows.filter(r => (filter === 'reconcile' ? r.legacyCandidate && !r.accounting : r.tags.includes(filter))
-    && (!q || [r.offer, r.name, r.number].some(s => s.toLocaleLowerCase('ru').includes(q))))
+  const zone = data?.shift?.zone ?? warehouse.zone
+  const slice = rows.filter(r => filter === 'reconcile' ? r.legacyCandidate && !r.accounting : r.tags.includes(filter))
+  const shown = slice.filter(r => (!q || [r.offer, r.name, r.number].some(s => s.toLocaleLowerCase('ru').includes(q)))
+    && matchesColumns(r, columnFilters, zone))
+  const activeColumns = Object.values(columnFilters).filter(value => value.trim()).length
   const selectable = row => filter === 'reconcile' ? row.legacyCandidate && !row.accounting : row.eligible
   const eligible = shown.filter(selectable)
   const ids = eligible.filter(row => selection.has(row.item)).map(row => row.item)
@@ -238,16 +289,16 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
     groups.get(row.id).push(row.item)
   }
   const pending = [...new Set(shown.map(row => row.accounting === 'pending' ? row.batch : null).filter(Boolean))]
-  const zone = data?.shift?.zone ?? warehouse.zone
+  const selectableView = ['accounting','reconcile'].includes(filter)
   const pageSize = 35
   const maxPage = Math.max(1, Math.ceil(shown.length / pageSize))
   const currentPage = Math.min(page, maxPage)
   const from = (currentPage - 1) * pageSize
   const rowsPage = shown.slice(from, from + pageSize)
-  const statKey = [['plan', 'План отгрузки', 'Товары в смене', ClipboardList],
-    ['actual', 'Фактически отгружено', 'По дате передачи в доставку', Truck, 'success'],
+  const statKey = [['plan', 'План отгрузки', 'По назначенной смене', ClipboardList],
+    ['actual', 'Фактически отгружено', 'Все передачи за выбранную дату', Truck, 'success'],
     ['problem', 'Проблемные товары', 'С учётом прошлых смен', CircleAlert, 'danger'],
-    ['accounting', 'Осталось внести в 1С', 'За все смены', DatabaseBackup, 'blue']]
+    ['accounting', 'Осталось внести в 1С', 'Отгружено за выбранную дату', DatabaseBackup, 'blue']]
   function setView(value) {
     setPage(1)
     setSelection(new Set())
@@ -258,6 +309,16 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
     setDay(value)
     setPage(1)
     setSelection(new Set())
+  }
+  function setColumn(index, value) {
+    setColumnFilters(previous => ({ ...previous, [index]: value }))
+    setSelection(new Set())
+    setPage(1)
+  }
+  function clearColumns() {
+    setColumnFilters({})
+    setSelection(new Set())
+    setPage(1)
   }
   function toggleRow(id) {
     setSelection(prev => {
@@ -279,7 +340,7 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
     })
   }
   function create(legacy, reason) {
-    return mutate(base + '/batch' + scope, { items: ids, legacy, reason }, result => 'Запись ' + result.number + ' сохранена', result => {
+    return mutate(base + '/batch' + scope + '&day=' + day, { items: ids, legacy, reason }, result => 'Запись ' + result.number + ' сохранена', result => {
       setSelection(new Set())
       if (result.filename) {
         const a = document.createElement('a')
@@ -298,11 +359,11 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
         <input aria-label="Дата смены" type="date" value={day} onChange={e => setDate(e.target.value)}/></div></label>
       <button className="button today" onClick={() => setDate(warehouse.today)}>Сегодня</button>
       <div className="shift-schedule"><Clock3 size={18}/><div><b>{data?.shift ? 'График смены' : 'График склада'}</b>
-        <span>{data?.shift ? 'Приём до ' + timeText(data.shift.cutoff, zone, false) + ' · отгрузка до ' + timeText(data.shift.deadline, zone, false)
+        <span>{data?.shift ? 'На складе · приём до ' + timeText(data.shift.cutoff, zone, false) + ' · отгрузка до ' + timeText(data.shift.deadline, zone, false)
           : 'Смена по графику не открыта'}</span>
-        {data?.shift && zone !== NOVOSIBIRSK && <span>Новосибирск: {timeText(data.shift.cutoff, NOVOSIBIRSK, false)} / {timeText(data.shift.deadline, NOVOSIBIRSK, false)}</span>}</div></div>
-      <div className="shift-time"><div><b>{timeText(now, zone, false)}</b><span>Время склада</span></div>
-        <div><b>{timeText(now, NOVOSIBIRSK, false)}</b><span>Новосибирск</span></div></div>
+        {data?.shift && zone !== NOVOSIBIRSK && <span>В Новосибирске · приём до {timeText(data.shift.cutoff, NOVOSIBIRSK, false)} · отгрузка до {timeText(data.shift.deadline, NOVOSIBIRSK, false)}</span>}</div></div>
+      <div className="shift-time"><div><b>{timeText(now, warehouse.zone, false)}</b><span>Склад · {timeOffset(now, warehouse.zone)}</span></div>
+        <div><b>{timeText(now, NOVOSIBIRSK, false)}</b><span>Новосибирск · {timeOffset(now, NOVOSIBIRSK)}</span></div></div>
     </div>
     <Stats active={filter} onClick={value => setView(filter === value ? 'all' : value)} stats={statKey.map(([id,label,description,icon,tone]) => ({
       id,label,description,icon,tone,value: data ? number(data.counts[id]) + ' шт.' : '—',
@@ -310,9 +371,12 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
     {state.error && <Banner tone="danger">{state.error}</Banner>}
     <section className="panel worklist">
       <div className="list-title"><div><h2>Список отправлений</h2><p>{data ? number(shown.length) + ' позиций' : 'Загрузка…'}</p></div>
-        <label className="search"><Search size={17}/><input aria-label="Поиск отправлений" placeholder="Поиск по номеру, артикулу или товару"
-          value={find} onChange={e => { setFind(e.target.value); setPage(1) }}/>{find && <button className="icon-only" onClick={() => setFind('')}
-            aria-label="Очистить поиск"><X size={15}/></button>}</label></div>
+        <div className="list-tools"><label className="search"><Search size={17}/><input aria-label="Поиск отправлений" placeholder="Поиск по номеру, артикулу или товару"
+          value={find} onChange={e => { setFind(e.target.value); setPage(1); setSelection(new Set()) }}/>{find && <button className="icon-only" onClick={() => { setFind(''); setSelection(new Set()) }}
+            aria-label="Очистить поиск"><X size={15}/></button>}</label>
+          <IconButton icon={SlidersHorizontal} aria-pressed={columnsOpen} onClick={() => setColumnsOpen(value => !value)}>
+            Фильтры по колонкам{activeColumns ? ' · ' + activeColumns : ''}</IconButton>
+          {activeColumns > 0 && <button className="text-button" onClick={clearColumns}>Сбросить</button>}</div></div>
       <div className="list-filters"><div className="pills">{filters.map(([id, label]) => <button
         key={id} aria-pressed={filter === id} className={filter === id ? 'active' : ''} onClick={() => setView(id)}>{label}
         {id === 'problem' && data?.counts.problem > 0 && <span className="pill-count">{data.counts.problem}</span>}</button>)}
@@ -329,24 +393,39 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
           button: 'Подтвердить сверку', reason: true, run: reason => create(true, reason),
         })}>Уже внесено в 1С{ids.length ? ' · ' + ids.length : ''}</button>}
       </div>
-      {filter === 'accounting' && <div className="accounting-help"><span>{!account.price_verified && mode === 'real'
-        ? 'Сверьте цену покупателя с кабинетом Ozon и подтвердите её в настройках.'
-        : 'Выгрузка ожидает подтверждения, пока товары не внесены в 1С.'}</span>
+      {data && ['plan','actual'].includes(filter) && <ShipmentBreakdown filter={filter} breakdown={data.breakdown}/>}
+      {filter === 'accounting' && <div className="accounting-help"><span>
+        <b>Дата передачи {dateText(day)} по времени склада.</b>{' '}
+        {!account.price_verified && mode === 'real' ? 'Подтвердите сверку цены в настройках.' :
+          'Просроченная позиция появится в списке в день фактической передачи.'}</span>
         <button className="text-button" onClick={() => setView('reconcile')}>Начальная сверка <ArrowRight size={14}/></button></div>}
       {filter === 'reconcile' && <div className="accounting-help">Здесь позиции до даты начала учёта и отгрузки без подтверждённого времени. Сверьте их с 1С.</div>}
       <div className="table-scroll">
         <table className="post-table">
-          <thead><tr>{['accounting','reconcile'].includes(filter) && <th><input type="checkbox" aria-label="Выбрать все товары"
+          <thead><tr>{selectableView && <th><input type="checkbox" aria-label="Выбрать все товары"
             disabled={!eligible.length} checked={eligible.length > 0 && ids.length === eligible.length}
             onChange={() => setSelection(ids.length === eligible.length ? new Set() : new Set(eligible.map(row => row.item)))}/></th>}
-            {['Номер отправления', 'Артикул', 'Наименование товара', 'Кол-во', 'Цена за ед.', 'Заказ поступил',
-              'План отгрузки', 'Факт отгрузки', 'Статус Ozon', 'Статус контроля', 'Учёт в 1С', 'Действие', 'Комментарий'].map(
-                (label, i) => <th key={label} className={i === 3 || i === 4 ? 'numeric' : ''}>{label}</th>)}</tr></thead>
+            {postingColumns.map(column => <th key={column.label}
+              className={column.type === 'number' ? 'numeric' : ''}>{column.label}</th>)}</tr>
+            {columnsOpen && <tr className="column-filters">{selectableView && <th/>}
+              {postingColumns.map((column, i) => <th key={column.label}>
+                {column.type === 'select'
+                  ? <select aria-label={'Фильтр: ' + column.label} value={columnFilters[i] ?? ''} onChange={e => setColumn(i,e.target.value)}>
+                    <option value="">Все</option>
+                    {[...new Set([...slice.map(column.value), columnFilters[i]].filter(Boolean))].sort((a,b) => a.localeCompare(b,'ru'))
+                      .map(value => <option key={value} title={value}>{value}</option>)}
+                  </select>
+                  : <input aria-label={'Фильтр: ' + column.label} type={column.type === 'date' ? 'date' : 'text'}
+                    inputMode={column.type === 'number' ? 'decimal' : undefined}
+                    placeholder={column.type === 'number' ? 'Равно' : 'Поиск'} value={columnFilters[i] ?? ''}
+                    onChange={e => setColumn(i,e.target.value)}/>}
+              </th>)}</tr>}
+          </thead>
           <tbody>{rowsPage.map(r => <tr key={r.item} className={r.problem ? 'problem-row' : ''}>
-            {['accounting','reconcile'].includes(filter) && <td><input type="checkbox" aria-label={'Выбрать ' + r.number + ' ' + r.offer}
+            {selectableView && <td><input type="checkbox" aria-label={'Выбрать ' + r.number + ' ' + r.offer}
               disabled={!selectable(r)} checked={selection.has(r.item) && selectable(r)} onChange={() => toggleRow(r.item)}/></td>}
             <td><button className="posting-link" onClick={() => setOpen(r.id)}>{r.number}<ChevronRight size={13}/></button>
-              {groups.get(r.id)?.length > 1 && groups.get(r.id)[0] === r.item && ['accounting','reconcile'].includes(filter)
+              {groups.get(r.id)?.length > 1 && groups.get(r.id)[0] === r.item && selectableView
                 && <button className="icon-only" aria-label={'Выбрать отправление ' + r.number}
                   aria-pressed={groups.get(r.id).every(item => selection.has(item))}
                   onClick={() => togglePosting(groups.get(r.id))}><ListChecks size={14}/></button>}
@@ -357,13 +436,13 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
               {x ? <><span>{timeText(x, r.shift_zone ?? zone).split(' ')[0]}</span><b>{timeText(x, r.shift_zone ?? zone, false)}</b></> : '—'}</td>)}
             <td>{statusLabels[r.status] ?? r.status}</td><td><ControlBadge row={r}/></td>
             <td><span className={'account-state ' + (r.accounting === 'confirmed' || r.accounting === 'legacy' ? 'good' : '')}>{
-              accountingLabels[r.accounting] ?? (r.forAccounting ? r.legacyCandidate ? 'На сверке' : 'Не внесено' : '—')}</span></td>
-            <td>{r.forAccounting && r.legacyCandidate && !r.accounting ? 'Сверить с 1С' : r.action}</td>
+              accountStatus(r)}</span></td>
+            <td>{visibleAction(r)}</td>
             <td><button className="note-link" onClick={() => setOpen(r.id)}>{r.comment || '—'}</button></td>
           </tr>)}</tbody>
         </table>
       </div>
-      {data && !shown.length && <Empty>{find ? 'По запросу ничего не найдено.' : 'В этой выборке нет отправлений.'}</Empty>}
+      {data && !shown.length && <Empty>{(find || activeColumns) ? 'По фильтрам ничего не найдено.' : 'В этой выборке нет отправлений.'}</Empty>}
       <div className="pagination"><span>{shown.length ? (from + 1) + '–' + Math.min(from + pageSize, shown.length) + ' из ' + number(shown.length) : '0 позиций'}</span>
         <div><button className="icon-only" disabled={currentPage === 1} aria-label="Предыдущая страница" onClick={() => setPage(currentPage - 1)}><ArrowLeft size={16}/></button>
           <span>{currentPage} / {maxPage}</span><button className="icon-only" disabled={currentPage >= maxPage} aria-label="Следующая страница"
@@ -372,6 +451,21 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
     {open && <PostingDetail key={open} path={base + '/posting/' + open + scope} revision={revision}
       close={() => setOpen(null)} reasons={reasons} mutate={mutate} working={working} zone={zone}/>}
   </>
+}
+
+function ShipmentBreakdown({ filter, breakdown }) {
+  const values = filter === 'plan' ? [
+    ['Из плана отгружено за эту дату', breakdown.inPlan], ['Ещё не передано', breakdown.planPending],
+    ['Передано без точной даты', breakdown.planUnknown], ['Передано в другую дату', breakdown.planOtherDay],
+  ] : [
+    ['Из плана этой смены', breakdown.inPlan], ['Из предыдущих смен', breakdown.earlier],
+    ['Досрочно из следующих смен', breakdown.later], ['Отменено после передачи', breakdown.cancelled],
+    ['Без назначенной смены', breakdown.unplanned],
+  ]
+  return <div className="shipment-breakdown">
+    {values.filter(([, count], i) => count || i === 0)
+      .map(([text, count]) => <span key={text}>{text} <b>{number(count)} шт.</b></span>)}
+  </div>
 }
 
 function ControlBadge({ row }) {
