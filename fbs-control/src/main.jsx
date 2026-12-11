@@ -58,9 +58,9 @@ const postingColumns = [
   { label: 'Наименование товара', type: 'text', value: row => row.name },
   { label: 'Кол-во', type: 'number', value: row => row.qty },
   { label: 'Цена за ед.', type: 'number', value: row => row.price == null ? null : row.price / 100 },
-  { label: 'Заказ поступил', type: 'date', value: (row, zone) => warehouseDay(row.received, row.shift_zone ?? zone) },
-  { label: 'План отгрузки', type: 'date', value: (row, zone) => warehouseDay(row.deadline, row.shift_zone ?? zone) },
-  { label: 'Факт отгрузки', type: 'date', value: (row, zone) => warehouseDay(row.handed_at, row.shift_zone ?? zone) },
+  { label: 'Заказ поступил', type: 'date', value: (row, zone) => warehouseDay(row.received, row.shift_zone ?? zone), sortValue: row => row.received },
+  { label: 'План отгрузки', type: 'date', value: (row, zone) => warehouseDay(row.deadline, row.shift_zone ?? zone), sortValue: row => row.deadline },
+  { label: 'Факт отгрузки', type: 'date', value: (row, zone) => warehouseDay(row.handed_at, row.shift_zone ?? zone), sortValue: row => row.handed_at },
   { label: 'Статус Ozon', type: 'select', value: row => statusLabels[row.status] ?? row.status },
   { label: 'Статус контроля', type: 'select', value: row => row.statusLabel },
   { label: 'Учёт в 1С', type: 'select', value: accountStatus },
@@ -68,16 +68,119 @@ const postingColumns = [
   { label: 'Комментарий', type: 'text', value: row => row.comment },
 ]
 
-function matchesColumns(row, fields, zone) {
+function matchesColumns(row, fields, zone, columns) {
   return Object.entries(fields).every(([i, setting]) => {
     const term = setting.trim()
     if (!term) return true
-    const column = postingColumns[i]
+    const column = columns[i]
     const value = column.value(row, zone)
     if (column.type === 'number') return value === Number(term.replace(',', '.'))
     if (column.type === 'text') return String(value ?? '').toLocaleLowerCase('ru').includes(term.toLocaleLowerCase('ru'))
     return value === term
   })
+}
+
+const issueStatusLabels = {
+  carry: 'Просрочен с предыдущих дней',
+  unpacked: 'Не собран',
+  unshipped: 'Не отгружен',
+  late: 'Отгружен с опозданием',
+}
+const defaultFulfillmentStatuses = ['carry', 'unpacked', 'unshipped']
+
+function sortTable(rows, columns, sort, zone) {
+  if (!sort) return rows
+  const column = columns[sort.index]
+  if (!column?.value) return rows
+  const value = column.sortValue ?? column.value
+  return [...rows].sort((a,b) => {
+    const left = value(a,zone)
+    const right = value(b,zone)
+    if (left == null || left === '') return right == null || right === '' ? 0 : 1
+    if (right == null || right === '') return -1
+    const order = typeof left === 'number' && typeof right === 'number' ? left - right
+      : String(left).localeCompare(String(right),'ru',{ numeric:true })
+    return sort.descending ? -order : order
+  })
+}
+
+function nextSort(sort, index) {
+  if (sort?.index !== index) return { index, descending:false }
+  return sort.descending ? null : { index, descending:true }
+}
+
+function TableHeading({ column, index, sort, onSort }) {
+  const active = sort?.index === index
+  return <th className={column.type === 'number' ? 'numeric' : ''}
+    aria-sort={active ? sort.descending ? 'descending' : 'ascending' : undefined}>
+    {column.value ? <button className="column-sort" onClick={() => onSort(index)}
+      aria-label={'Сортировать: ' + column.label}>{column.label}<span aria-hidden="true">{active ? sort.descending ? '↓' : '↑' : '↕'}</span></button>
+      : column.label}
+  </th>
+}
+
+function ColumnFilter({ column, rows, value = '', onChange }) {
+  const name = 'Фильтр: ' + column.label
+  return <th>{column.type === 'select'
+    ? <select aria-label={name} value={value} onChange={event => onChange(event.target.value)}>
+      <option value="">Все</option>
+      {[...new Set([...rows.map(row => column.value(row)),value].filter(Boolean))].sort((a,b) => a.localeCompare(b,'ru'))
+        .map(choice => <option key={choice} title={choice}>{choice}</option>)}
+    </select>
+    : column.type && <input aria-label={name} type={column.type === 'date' ? 'date' : 'text'}
+      inputMode={column.type === 'number' ? 'decimal' : undefined} placeholder={column.type === 'number' ? 'Равно' : 'Поиск'}
+      value={value} onChange={event => onChange(event.target.value)}/>}
+  </th>
+}
+
+function ReportTable({ rows, columns, renderRow, searchLabel, empty, searchText }) {
+  const [query, setQuery] = useState('')
+  const [fields, setFields] = useState({})
+  const [showFilters, setShowFilters] = useState(false)
+  const [sort, setSort] = useState(null)
+  const [page, setPage] = useState(1)
+  const search = query.trim().toLocaleLowerCase('ru')
+  const visible = sortTable(rows.filter(row => (!search || [
+    ...columns.filter(column => column.value).map(column => column.value(row)), searchText?.(row),
+  ].some(value => String(value ?? '').toLocaleLowerCase('ru').includes(search)))
+    && matchesColumns(row, fields, undefined, columns)), columns, sort)
+  const size = 40
+  const pages = Math.max(1, Math.ceil(visible.length / size))
+  const currentPage = Math.min(page,pages)
+  const start = (currentPage - 1) * size
+  return <>
+    <div className="report-tools">
+      <label className="search"><Search size={16}/><input aria-label={searchLabel} placeholder={searchLabel}
+        value={query} onChange={event => { setQuery(event.target.value); setPage(1) }}/></label>
+      <IconButton icon={SlidersHorizontal} aria-pressed={showFilters} onClick={() => setShowFilters(value => !value)}>Фильтры по колонкам</IconButton>
+      {(search || sort || Object.values(fields).some(Boolean)) && <button className="text-button"
+        onClick={() => { setFields({}); setQuery(''); setSort(null); setPage(1) }}>Сбросить</button>}
+    </div>
+    <div className="table-scroll"><table aria-label={searchLabel}>
+      <thead><tr>{columns.map((column,i) => <TableHeading key={column.label} column={column} index={i}
+        sort={sort} onSort={index => { setSort(nextSort(sort,index)); setPage(1) }}/>)}</tr>
+        {showFilters && <tr className="column-filters">{columns.map((column,i) => <ColumnFilter key={column.label}
+          column={column} rows={rows} value={fields[i]} onChange={value => { setFields({ ...fields,[i]:value }); setPage(1) }}/>)}</tr>}
+      </thead>
+      <tbody>{visible.slice(start,start + size).map(renderRow)}</tbody>
+    </table></div>
+    {visible.length > size && <div className="pagination">
+      <span>{start + 1}–{Math.min(start + size,visible.length)} из {number(visible.length)}</span>
+      <div><button className="icon-only" aria-label="Предыдущая страница" disabled={currentPage === 1}
+        onClick={() => setPage(currentPage - 1)}><ArrowLeft size={16}/></button><span>{currentPage} / {pages}</span>
+        <button className="icon-only" aria-label="Следующая страница" disabled={currentPage === pages}
+          onClick={() => setPage(currentPage + 1)}><ArrowRight size={16}/></button></div>
+    </div>}
+    {!visible.length && <Empty>{rows.length ? 'По фильтрам ничего не найдено.' : empty}</Empty>}
+  </>
+}
+
+function PenaltyAmount({ item, posting }) {
+  if (item == null && posting == null) return <span title="Нет подтверждённого начисления с привязкой">—</span>
+  return <div className="penalty-amount">
+    {item != null && <span>{rub(item)} <small>за позицию</small></span>}
+    {posting != null && <span>{rub(posting)} <small>за отправление</small></span>}
+  </div>
 }
 
 async function request(path, data) {
@@ -195,7 +298,7 @@ function App() {
     if (result) setConfirmation(null)
   }
   const scope = { account, warehouse, warehouses, enabled, base, mode, revision, working, mutate, ask,
-    openHistory: () => setTab('history'), openSettings: () => setTab('settings'), now: meta.data?.now,
+    openHistory: () => setTab('history'), openFinance: () => setTab('finance'), openSettings: () => setTab('settings'), now: meta.data?.now,
     reasons: meta.data?.reasons ?? [], moscowDay: meta.data?.moscowDay }
   const last = account?.last_sync
   const stale = last && Date.now() - new Date(last).valueOf() > 3 * 60_000
@@ -268,12 +371,14 @@ function Stats({ stats, active, onClick }) {
   })}</div>
 }
 
-function Postings({ base, warehouse, enabled, account, mode, revision, working, mutate, ask, openHistory, chooseWarehouse, reasons, now }) {
+function Postings({ base, warehouse, enabled, account, mode, revision, working, mutate, ask, openHistory, openFinance, chooseWarehouse, reasons, now }) {
   const [day, setDay] = useState(warehouse.today)
   const [filter, setFilter] = useState('all')
   const [find, setFind] = useState('')
   const [columnsOpen, setColumnsOpen] = useState(false)
   const [columnFilters, setColumnFilters] = useState({})
+  const [sort, setSort] = useState(null)
+  const [fulfillmentStatuses, setFulfillmentStatuses] = useState(defaultFulfillmentStatuses)
   const [selection, setSelection] = useState(new Set())
   const [open, setOpen] = useState(null)
   const [page, setPage] = useState(1)
@@ -283,9 +388,18 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
   const rows = data?.rows ?? []
   const q = find.trim().toLocaleLowerCase('ru')
   const zone = data?.shift?.zone ?? warehouse.zone
+  const columns = [...postingColumns]
+  if (filter === 'cancel') columns.push(
+    { label:'Дата отмены', type:'date', value: row => warehouseDay(row.cancel_at,row.shift_zone ?? zone), sortValue: row => row.cancel_at },
+    { label:'Причина отмены', type:'text', value: row => row.cancel_reason },
+  )
+  if (filter === 'problem') columns.push({ label:'Штраф Ozon, ₽', type:'number', value: row =>
+    row.itemPenalty == null && row.postingPenalty == null ? null : ((row.itemPenalty ?? 0) + (row.postingPenalty ?? 0)) / 100 })
   const slice = rows.filter(r => filter === 'reconcile' ? r.legacyCandidate && !r.accounting : r.tags.includes(filter))
-  const shown = slice.filter(r => (!q || [r.offer, r.name, r.number].some(s => s.toLocaleLowerCase('ru').includes(q)))
-    && matchesColumns(r, columnFilters, zone))
+  const shown = sortTable(slice.filter(r => (!q || [r.offer, r.name, r.number,
+    filter === 'cancel' ? r.cancel_reason : null].some(s => s?.toLocaleLowerCase('ru').includes(q)))
+    && matchesColumns(r, columnFilters, zone, columns)),columns,sort,zone)
+  const exportIssues = filter === 'problem' ? slice.filter(row => fulfillmentStatuses.includes(row.controlId)) : []
   const activeColumns = Object.values(columnFilters).filter(value => value.trim()).length
   const selectable = row => filter === 'reconcile' ? row.legacyCandidate && !row.accounting : row.eligible
   const eligible = shown.filter(selectable)
@@ -305,14 +419,19 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
   const currentPage = Math.min(page, maxPage)
   const from = (currentPage - 1) * pageSize
   const rowsPage = shown.slice(from, from + pageSize)
+  const firstOnPage = new Map()
+  for (const row of rowsPage) if (!firstOnPage.has(row.number)) firstOnPage.set(row.number,row.item)
   const statKey = [['plan', 'План отгрузки', 'По назначенной смене', ClipboardList],
     ['actual', 'Фактически отгружено', 'Все передачи за выбранную дату', Truck, 'success'],
-    ['problem', 'Проблемные товары', 'С учётом прошлых смен', CircleAlert, 'danger'],
+    ['problem', 'Проблемные товары', 'Открытые и отгруженные с опозданием', CircleAlert, 'danger'],
     ['accounting', 'Осталось внести в 1С', 'Отгружено за выбранную дату', DatabaseBackup, 'blue']]
   function setView(value) {
     setPage(1)
     setSelection(new Set())
     setFilter(value)
+    setColumnFilters({})
+    setSort(null)
+    setFind('')
   }
   function setDate(value) {
     if (!value) return
@@ -327,6 +446,7 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
   }
   function clearColumns() {
     setColumnFilters({})
+    setSort(null)
     setSelection(new Set())
     setPage(1)
   }
@@ -392,8 +512,14 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
         {id === 'problem' && data?.counts.problem > 0 && <span className="pill-count">{data.counts.problem}</span>}</button>)}
         {!filters.some(([id]) => id === filter) && <button className="active" aria-pressed="true" onClick={() => setView('all')}>{
           ({ plan: 'План смены', actual: 'Отгружено', reconcile: 'Начальная сверка' })[filter]}</button>}</div>
-        {filter === 'problem' && <a className="button" href={base + '/fulfillment' + scope + '&day=' + day}>
-          <ArrowDownToLine size={16}/> Выгрузить для фулфилмента</a>}
+        {filter === 'problem' && <div className="row-actions">
+          <button className="button" onClick={openFinance}>Начисления Ozon</button>
+          {exportIssues.length > 0
+            ? <a className="button" href={base + '/fulfillment' + scope + '&day=' + day
+              + fulfillmentStatuses.map(status => '&status=' + status).join('')}>
+              <ArrowDownToLine size={16}/> Выгрузить для фулфилмента</a>
+            : <IconButton icon={ArrowDownToLine} disabled>Выгрузить для фулфилмента</IconButton>}
+        </div>}
         {filter === 'accounting' && <div className="row-actions">
           <button className="button" onClick={openHistory}>Подтвердить внесение в 1С{pending.length ? ' · ' + pending.length : ''}</button>
           <IconButton icon={ArrowDownToLine} className="primary" disabled={!ids.length || working} onClick={() => create()}>
@@ -410,6 +536,18 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
           })}>Выгрузить невнесённые{ids.length ? ' · ' + ids.length : ''}</IconButton>
         </div>}
       </div>
+      {filter === 'problem' && <div className="accounting-help issue-tools">
+        <b>Статусы для выгрузки</b>
+        {Object.entries(issueStatusLabels).map(([id,label]) => <label key={id} className="check-label">
+          <input type="checkbox" checked={fulfillmentStatuses.includes(id)} onChange={() =>
+            setFulfillmentStatuses(previous => previous.includes(id) ? previous.filter(value => value !== id) : [...previous,id])}/>
+          {label}
+        </label>)}
+        <span>{exportIssues.length} позиций в файле</span>
+      </div>}
+      {filter === 'next' && data?.nextShiftDay && <div className="accounting-help">
+        Следующая рабочая смена склада · {dateText(data.nextShiftDay)}
+      </div>}
       {data && ['plan','actual'].includes(filter) && <ShipmentBreakdown filter={filter} breakdown={data.breakdown} cutoff={timeText(data.shift?.deadline, zone, false)}/>}
       {filter === 'accounting' && <div className="accounting-help"><span>
         <b>Дата передачи {dateText(day)} по времени склада.</b>{' '}
@@ -431,23 +569,13 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
           <thead><tr>{selectableView && <th><input type="checkbox" aria-label="Выбрать все товары"
             disabled={!eligible.length} checked={eligible.length > 0 && ids.length === eligible.length}
             onChange={() => setSelection(ids.length === eligible.length ? new Set() : new Set(eligible.map(row => row.item)))}/></th>}
-            {postingColumns.map(column => <th key={column.label}
-              className={column.type === 'number' ? 'numeric' : ''}>{column.label}</th>)}</tr>
+            {columns.map((column,i) => <TableHeading key={column.label} column={column} index={i}
+              sort={sort} onSort={index => { setSort(nextSort(sort,index)); setPage(1) }}/>)}</tr>
             {columnsOpen && <tr className="column-filters">{selectableView && <th/>}
-              {postingColumns.map((column, i) => <th key={column.label}>
-                {column.type === 'select'
-                  ? <select aria-label={'Фильтр: ' + column.label} value={columnFilters[i] ?? ''} onChange={e => setColumn(i,e.target.value)}>
-                    <option value="">Все</option>
-                    {[...new Set([...slice.map(column.value), columnFilters[i]].filter(Boolean))].sort((a,b) => a.localeCompare(b,'ru'))
-                      .map(value => <option key={value} title={value}>{value}</option>)}
-                  </select>
-                  : <input aria-label={'Фильтр: ' + column.label} type={column.type === 'date' ? 'date' : 'text'}
-                    inputMode={column.type === 'number' ? 'decimal' : undefined}
-                    placeholder={column.type === 'number' ? 'Равно' : 'Поиск'} value={columnFilters[i] ?? ''}
-                    onChange={e => setColumn(i,e.target.value)}/>}
-              </th>)}</tr>}
+              {columns.map((column,i) => <ColumnFilter key={column.label} column={column} rows={slice}
+                value={columnFilters[i]} onChange={value => setColumn(i,value)}/>)}</tr>}
           </thead>
-          <tbody>{rowsPage.map(r => <tr key={r.item} className={r.problem ? 'problem-row' : ''}>
+          <tbody>{rowsPage.map(r => <tr key={r.item} className={r.tags.includes('problem') ? 'problem-row' : ''}>
             {selectableView && <td><input type="checkbox" aria-label={'Выбрать ' + r.number + ' ' + r.offer}
               disabled={!selectable(r)} checked={selection.has(r.item) && selectable(r)} onChange={() => toggleRow(r.item)}/></td>}
             <td><button className="posting-link" onClick={() => setOpen(r.id)}>{r.number}<ChevronRight size={13}/></button>
@@ -465,6 +593,9 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
               accountStatus(r)}</span></td>
             <td>{visibleAction(r)}</td>
             <td><button className="note-link" onClick={() => setOpen(r.id)}>{r.comment || '—'}</button></td>
+            {filter === 'cancel' && <><td>{timeText(r.cancel_at,r.shift_zone ?? zone)}</td><td>{r.cancel_reason || '—'}</td></>}
+            {filter === 'problem' && <td><PenaltyAmount item={r.itemPenalty}
+              posting={firstOnPage.get(r.number) === r.item ? r.postingPenalty : null}/></td>}
           </tr>)}</tbody>
         </table>
       </div>
@@ -572,6 +703,17 @@ function HistoryPage({ base, warehouse, enabled, chooseWarehouse, account, revis
   const { data, error } = useData(base + '/history' + scope, revision)
   const [detail, setDetail] = useState(null)
   const current = data?.batches.find(b => b.id === detail)
+  const columns = [
+    { label:'Номер выгрузки', type:'text', value:b => b.number },
+    { label:'Кабинет', type:'text', value:() => account.label },
+    { label:'Склад', type:'text', value:() => warehouse.label },
+    { label:'Сформирована', type:'date', value:b => warehouseDay(b.created,warehouse.zone), sortValue:b => b.created },
+    { label:'Подтверждена', type:'date', value:b => warehouseDay(b.confirmed,warehouse.zone), sortValue:b => b.confirmed },
+    { label:'Количество', type:'number', value:b => b.qty },
+    { label:'Стоимость, ₽', type:'number', value:b => b.total == null ? null : b.total / 100 },
+    { label:'Статус', type:'select', value:b => batchLabels[b.status] },
+    { label:'Действия' },
+  ]
   function change(batch, action) {
     const confirm = action === 'confirm'
     ask({
@@ -588,9 +730,10 @@ function HistoryPage({ base, warehouse, enabled, chooseWarehouse, account, revis
       <WarehouseSelect warehouses={enabled} value={warehouse.id} onChange={chooseWarehouse}/></div>
     {error && <Banner tone="danger">{error}</Banner>}
     <section className="panel">
-      <div className="table-scroll"><table><thead><tr>{['Номер выгрузки','Кабинет','Склад','Сформирована','Подтверждена',
-        'Количество','Стоимость','Статус','Действия'].map(x => <th key={x}>{x}</th>)}</tr></thead>
-        <tbody>{data?.batches.map(b => <tr key={b.id}>
+      <ReportTable rows={data?.batches ?? []} columns={columns} searchLabel="Поиск по выгрузкам 1С"
+        searchText={batch => batch.items.map(item => [item.posting_number,item.offer,item.name].join(' ')).join(' ')}
+        empty={data ? 'Для этого склада ещё нет выгрузок и сверок.' : 'Загрузка выгрузок…'}
+        renderRow={b => <tr key={b.id}>
           <td><button className="posting-link" onClick={() => setDetail(b.id)}>{b.number}<ChevronRight size={14}/></button></td>
           <td>{account.label}</td><td>{warehouse.label}</td><td>{timeText(b.created, warehouse.zone)}</td>
           <td>{timeText(b.confirmed, warehouse.zone)}</td><td>{number(b.qty)} шт.</td><td>{rub(b.total)}</td>
@@ -602,8 +745,7 @@ function HistoryPage({ base, warehouse, enabled, chooseWarehouse, account, revis
               <button className="button small" onClick={() => change(b,'void')}>Отменить выгрузку</button></>}
             {['confirmed','legacy'].includes(b.status) && <button className="button small" onClick={() => change(b,'reverse')}>Отменить подтверждение</button>}
           </div></td>
-        </tr>)}</tbody></table></div>
-      {data && !data.batches.length && <Empty>Для этого склада ещё нет выгрузок и сверок.</Empty>}
+        </tr>}/>
     </section>
     {current && <Modal title={'Выгрузка ' + current.number} close={() => setDetail(null)}>
       <p>{account.label} · {warehouse.label} · {batchLabels[current.status]}
@@ -642,6 +784,42 @@ function FinancePage({ base, revision, mode, enabled, working, mutate, moscowDay
     if (rowMatches.get(key) === 1) map.set(key, (map.get(key) ?? 0) - charge.amount)
     return map
   }, new Map())
+  const postingMatches = new Map()
+  for (const row of data?.rows ?? []) postingMatches.set(row.number,(postingMatches.get(row.number) ?? 0) + 1)
+  const wholePosting = new Map()
+  for (const charge of data?.charges ?? []) {
+    if (charge.kind === 'penalty' && charge.posting_number && !charge.sku && postingMatches.get(charge.posting_number) === 1) {
+      wholePosting.set(charge.posting_number,(wholePosting.get(charge.posting_number) ?? 0) - charge.amount)
+    }
+  }
+  const penaltyFor = row => {
+    const item = exact?.get(row.number + '|' + row.sku)
+    const posting = wholePosting.get(row.number)
+    return item == null && posting == null ? null : ((item ?? 0) + (posting ?? 0)) / 100
+  }
+  const violationColumns = [
+    { label:'Дата нарушения', type:'date', value:r => r.violationDay },
+    { label:'Склад', type:'select', value:r => r.warehouse_label },
+    { label:'Номер отправления', type:'text', value:r => r.number },
+    { label:'Артикул', type:'text', value:r => r.offer },
+    { label:'Наименование', type:'text', value:r => r.name },
+    { label:'Кол-во', type:'number', value:r => r.qty },
+    { label:'Тип нарушения', type:'select', value:r => r.violation },
+    { label:'Плановая отгрузка', type:'date', value:r => warehouseDay(r.deadline,r.shift_zone ?? NOVOSIBIRSK), sortValue:r => r.deadline },
+    { label:'Фактическая отгрузка', type:'date', value:r => warehouseDay(r.handed_at,r.shift_zone ?? NOVOSIBIRSK), sortValue:r => r.handed_at },
+    { label:'Фактический штраф, ₽', type:'number', value:penaltyFor },
+    { label:'Причина', type:'text', value:r => r.reason || r.cancel_reason },
+    { label:'Комментарий', type:'text', value:r => r.comment },
+  ]
+  const chargeLabels = { time:'Сбор за время отгрузки', penalty:'Штраф' }
+  const chargeColumns = [
+    { label:'Дата', type:'date', value:c => c.day },
+    { label:'Склад', type:'select', value:c => c.warehouse_label ?? 'По кабинету' },
+    { label:'Отправление', type:'text', value:c => c.posting_number },
+    { label:'Тип', type:'select', value:c => chargeLabels[c.kind] },
+    { label:'Начисление', type:'text', value:c => c.label },
+    { label:'Расход, ₽', type:'number', value:c => -c.amount / 100 },
+  ]
   return <>
     <div className="page-title"><div><h1>Штрафы</h1><p>График склада, индекс ошибок и начисления Ozon</p></div></div>
     <div className="panel filters-bar">
@@ -656,24 +834,22 @@ function FinancePage({ base, revision, mode, enabled, working, mutate, moscowDay
     {data?.ratingError && <Banner>{data.ratingError} {data.ratingAt && 'Последнее полученное значение: ' + timeText(data.ratingAt) + '.'}</Banner>}
     {mode === 'real' && data && data.known < data.days && <Banner>Начисления загружены за {data.known} из {data.days} дней периода. Суммы могут измениться после загрузки.</Banner>}
     {data?.undated > 0 && <Banner>У {data.undated} отмен по вине продавца Ozon не передал точную дату. Они показаны отдельно от итогов периода.</Banner>}
-    <section className="panel"><div className="section-title"><h2>Нарушения</h2><p>Штраф по товару отображается, когда Ozon передал номер отправления и SKU.</p></div>
-      <div className="table-scroll"><table><thead><tr>{['Дата нарушения','Склад','Номер отправления','Артикул','Наименование','Кол-во','Тип нарушения',
-        'Плановая отгрузка','Фактическая отгрузка','Фактический штраф','Причина','Комментарий'].map(x => <th key={x}>{x}</th>)}</tr></thead>
-        <tbody>{data?.rows.map(r => <tr key={r.item + ':' + r.violation}>
+    <section className="panel"><div className="section-title"><h2>Нарушения</h2><p>Штраф отображается по позиции или отправлению, если Ozon передал привязку.</p></div>
+      <ReportTable rows={data?.rows ?? []} columns={violationColumns} searchLabel="Поиск по нарушениям"
+        empty="Для выбранного периода нет подтверждённых нарушений."
+        renderRow={r => <tr key={r.item + ':' + r.violation}>
           <td>{dateText(r.violationDay)}</td><td>{r.warehouse_label}</td><td>{r.number}</td><td>{r.offer}</td>
           <td>{r.name}</td><td>{r.qty}</td><td><span className="badge danger">{r.violation}</span></td>
           <td>{timeText(r.deadline, r.shift_zone ?? NOVOSIBIRSK)}</td><td>{timeText(r.handed_at, r.shift_zone ?? NOVOSIBIRSK)}</td>
-          <td>{rub(exact?.get(r.number + '|' + r.sku))}</td><td>{r.reason || r.cancel_reason || '—'}</td><td>{r.comment || '—'}</td>
-        </tr>)}</tbody></table></div>
-      {data && !data.rows.length && <Empty>Для выбранного периода нет подтверждённых нарушений.</Empty>}
+          <td><PenaltyAmount item={exact?.get(r.number + '|' + r.sku)} posting={wholePosting.get(r.number)}/></td><td>{r.reason || r.cancel_reason || '—'}</td><td>{r.comment || '—'}</td>
+        </tr>}/>
     </section>
     <section className="panel below"><div className="section-title"><h2>Финансовые операции Ozon</h2>
       <p>{warehouse ? 'Начисления без привязки доступны в выборке по всем складам кабинета.' : 'Суммы без привязки остаются на уровне кабинета.'}</p></div>
-      <div className="table-scroll"><table><thead><tr>{['Дата','Склад','Отправление','Тип','Начисление','Расход'].map(x => <th key={x}>{x}</th>)}</tr></thead>
-        <tbody>{data?.charges.map(c => <tr key={c.day + ':' + c.source}><td>{dateText(c.day)}</td><td>{c.warehouse_label ?? 'По кабинету'}</td>
-          <td>{c.posting_number ?? '—'}</td><td>{c.kind === 'time' ? 'Сбор за время отгрузки' : 'Штраф'}</td>
-          <td>{c.label}</td><td>{rub(-c.amount)}</td></tr>)}</tbody></table></div>
-      {data && !data.charges.length && <Empty>В загруженных данных нет распознанных начислений этих типов.</Empty>}
+      <ReportTable rows={data?.charges ?? []} columns={chargeColumns} searchLabel="Поиск по начислениям"
+        empty={data?.known ? 'В загруженных данных нет начислений этих типов.' : 'Начисления за выбранный период ещё не загружены.'}
+        renderRow={c => <tr key={c.day + ':' + c.source}><td>{dateText(c.day)}</td><td>{c.warehouse_label ?? 'По кабинету'}</td>
+          <td>{c.posting_number ?? '—'}</td><td>{chargeLabels[c.kind]}</td><td>{c.label}</td><td>{rub(-c.amount)}</td></tr>}/>
     </section>
   </>
 }

@@ -101,6 +101,42 @@ test('Перенос, исходный срок, поздняя и досроч�
   assert.equal(result.counts.actual, 4)
 })
 
+test('Поздние отгрузки за день, выбранные статусы Excel и подтверждённые штрафы', t => {
+  const { store } = open(t)
+  const { warehouse, account } = fixtures(store)
+  savePosting(store, 'defly', shipment({ number:'OPEN' }), now)
+  savePosting(store, 'defly', shipment({ number:'LATE',status:'delivering',handed:true,
+    handedAt:'2026-12-11T03:00:00.000Z' }), now)
+  savePosting(store, 'defly', shipment({ number:'YESTERDAY',status:'delivering',handed:true,
+    handedAt:'2026-12-10T03:00:00.000Z' }), now)
+  store.run('INSERT INTO charges VALUES (?,?,?,?,?,?,?,?)','defly','2026-12-14','p-1','LATE',null,'penalty','Индекс ошибок',-15999)
+  store.run('INSERT INTO charges VALUES (?,?,?,?,?,?,?,?)','defly','2026-12-14','p-2','LATE','90001','time','Сбор за время',-10000)
+  const { rows, counts } = viewRows(store,warehouse.id,account,cutoffDay,now)
+  assert.equal(counts.problem,4)
+  assert.equal(rows.find(row => row.number === 'LATE').postingPenalty,15999)
+  assert.equal(rows.find(row => row.number === 'LATE').itemPenalty,null)
+  assert.ok(!rows.find(row => row.number === 'YESTERDAY').tags.includes('problem'))
+  const file = cells(fulfillment(store,warehouse,account,cutoffDay,now,['late']).file)
+  assert.equal(file.length,2)
+  assert.equal(file[1][0],'LATE')
+  assert.equal(file[1][6],'Отгружен с опозданием')
+  assert.ok(!file[0].some(label => /штраф|стоимость/i.test(label)))
+  assert.equal(cells(fulfillment(store,warehouse,account,cutoffDay,now,['carry']).file)[1][0],'OPEN')
+  assert.throws(() => fulfillment(store,warehouse,account,cutoffDay,now,['onTime']),{status:400})
+})
+
+test('Следующая рабочая смена после пятницы пропускает выходные', t => {
+  const { store } = open(t)
+  const { warehouse, account } = fixtures(store)
+  const weekdays = { ...rule,effective:'2026-12-12',weekdays:[1,2,3,4,5] }
+  store.run('INSERT INTO schedules VALUES (?,?,?)',warehouse.id,weekdays.effective,JSON.stringify(weekdays))
+  savePosting(store,'defly',shipment({number:'SATURDAY',received:'2026-12-11T00:00:00.000Z'}),now)
+  const result = viewRows(store,warehouse.id,account,cutoffDay,now)
+  assert.equal(result.nextShiftDay,'2026-12-14')
+  assert.equal(result.rows[0].shift_day,'2026-12-14')
+  assert.ok(result.rows[0].tags.includes('next'))
+})
+
 test('В 1С попадает только фактическая местная дата передачи', t => {
   const { store } = open(t)
   const { warehouse, account } = fixtures(store)
@@ -386,6 +422,8 @@ test('Повторная синхронизация, пагинация и ст�
       return { errors:[],has_next:false }
     }
     if (path === endpoints.returns) return { returns:[],has_next:false }
+    if (path === endpoints.accrualTypes) return { accrual_types:[{ id:1,name:'Sale' }] }
+    if (path === endpoints.accruals) return { accruals:[],last_id:'' }
     throw new Error(path)
   }
   const service = syncService(store,vault, () => transport)
@@ -425,6 +463,8 @@ test('Список появляется до ответа от точечног�
     if (path === endpoints.rating) return { index:2 }
     if (path === endpoints.ratingPostings) return { errors:[],has_next:false }
     if (path === endpoints.returns) return { returns:[],has_next:false }
+    if (path === endpoints.accrualTypes) return { accrual_types:[{ id:1,name:'Sale' }] }
+    if (path === endpoints.accruals) return { accruals:[],last_id:'' }
     throw new Error(path)
   }
   const service = syncService(store,vault, () => transport)

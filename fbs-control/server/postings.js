@@ -119,6 +119,17 @@ export function rowsFor(store, warehouse, day, now = nowUtc(), account = null) {
     || (a.deadline ?? 'z').localeCompare(b.deadline ?? 'z') || a.number.localeCompare(b.number) || a.item - b.item)
 }
 
+export const problemForDay = (row, day) => row.active &&
+  (row.problem || (row.controlId === 'late' && row.actualDay === day))
+
+function confirmedPenalties(store, warehouse) {
+  const charges = store.all(`SELECT charges.posting_number,charges.sku,-sum(charges.amount) AS penalty
+    FROM charges JOIN postings ON postings.account=charges.account AND postings.number=charges.posting_number
+    WHERE postings.warehouse=? AND charges.kind='penalty'
+    GROUP BY charges.posting_number,charges.sku`, warehouse)
+  return new Map(charges.map(row => [JSON.stringify([row.posting_number,row.sku]), row.penalty]))
+}
+
 export function viewRows(store, warehouse, account, day, now = nowUtc()) {
   const schedules = schedulesFor(store, warehouse)
   const currentZone = schedules.findLast(rule => rule.effective <= day)?.zone
@@ -130,6 +141,7 @@ export function viewRows(store, warehouse, account, day, now = nowUtc()) {
   const actual = row => row.actualDay === day
   const shiftDeadline = shiftOn(day, schedules)?.deadline
   const accountingDays = new Map()
+  const penalties = confirmedPenalties(store, warehouse)
   const breakdown = { inPlan: 0, earlier: 0, later: 0, cancelled: 0, unplanned: 0,
     planPending: 0, planUnknown: 0, planOtherDay: 0, byDeadline: 0, afterDeadline: 0 }
   for (const row of rows) {
@@ -148,7 +160,11 @@ export function viewRows(store, warehouse, account, day, now = nowUtc()) {
       breakdown[bucket] += row.qty
       if (shiftDeadline) breakdown[row.handed_at <= shiftDeadline ? 'byDeadline' : 'afterDeadline'] += row.qty
     }
-    if (row.problem) row.tags.push('problem')
+    if (problemForDay(row, day)) {
+      row.tags.push('problem')
+      row.postingPenalty = penalties.get(JSON.stringify([row.number,null])) ?? null
+      row.itemPenalty = penalties.get(JSON.stringify([row.number,row.sku])) ?? null
+    }
     if (row.forAccounting && row.actualDay && !row.legacyCandidate) {
       if (actual(row)) row.tags.push('accounting')
       if (!accountingDays.has(row.actualDay)) {
@@ -165,7 +181,7 @@ export function viewRows(store, warehouse, account, day, now = nowUtc()) {
     if (row.shift_day === day || actual(row) || row.problem || row.tags.includes('next')
         || (!row.shift_day && (orderDay === day || (!row.handed && !cancelledStatuses.has(row.status))))) row.tags.push('all')
   }
-  return { rows, breakdown, accountingDays: [...accountingDays.values()].sort((a, b) => b.day.localeCompare(a.day)),
+  return { rows, breakdown, nextShiftDay: following, accountingDays: [...accountingDays.values()].sort((a, b) => b.day.localeCompare(a.day)),
     counts: Object.fromEntries(['plan', 'actual', 'problem', 'accounting'].map(tag => [
     tag, rows.filter(row => row.tags.includes(tag)).reduce((sum, row) => sum + row.qty, 0),
   ])) }

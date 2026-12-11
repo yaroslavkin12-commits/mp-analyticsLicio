@@ -213,3 +213,13 @@ tbody tr:hover td { background: #f6f9ff; }
 .past-accounting-table th { position: sticky; top: 0; z-index: 1; }
 .past-accounting-table td { padding-block: 4px; white-space: nowrap; }
 .deadline-breakdown { padding-left: 12px; border-left: 1px solid var(--line); }
+.column-sort { color: inherit; font: inherit; padding: 0; display: inline-flex; gap: 4px; align-items: center; }
+.column-sort span { color: #64748b; font-size: 11px; }
+th[aria-sort] .column-sort { color: var(--blue); }
+th.numeric .column-sort { justify-content: flex-end; }
+.report-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 16px; }
+.issue-tools { justify-content: flex-start; }
+.issue-tools > span { margin-left: auto; }
+.penalty-amount { white-space: nowrap; }
+.penalty-amount span { display: block; font-weight: 650; color: var(--red); }
+.penalty-amount small { font-weight: 480; }

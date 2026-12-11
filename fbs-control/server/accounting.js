@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import XLSX from 'xlsx'
-import { rowsFor, schedulesFor } from './postings.js'
+import { problemForDay, rowsFor, schedulesFor } from './postings.js'
 import { asDay, local } from './shifts.js'
 import { InputError, nowUtc } from './store.js'
 
@@ -22,8 +22,15 @@ function accountWithZone(store, account, warehouse, now) {
 const displayDay = day => day.split('-').reverse().join('.')
 const safeName = name => name.replace(/[/\\:*?"<>|\u0000-\u001f]/g, ' ').trim()
 
-export function fulfillment(store, warehouse, account, day, now = nowUtc()) {
-  const items = rowsFor(store, warehouse.id, day, now, account).filter(row => row.problem)
+const issueStatuses = ['carry', 'unpacked', 'unshipped', 'late']
+
+export function fulfillment(store, warehouse, account, day, now = nowUtc(), statuses = issueStatuses.slice(0, -1)) {
+  if (!statuses.length || statuses.some(status => !issueStatuses.includes(status))) {
+    throw new InputError('Выберите статусы проблемных отправлений.')
+  }
+  const cabinet = accountWithZone(store, account, warehouse.id, now)
+  const items = rowsFor(store, warehouse.id, day, now, cabinet)
+    .filter(row => problemForDay(row, day) && statuses.includes(row.controlId))
   const rows = [['Номер отправления', 'Артикул', 'Наименование товара', 'Количество',
     'Плановая дата отгрузки', 'Плановое время отгрузки', 'Текущий статус', 'Комментарий сотрудника', 'Ответ фулфилмента']]
   for (const row of items) rows.push([row.number, row.offer, row.name, row.qty, displayDay(row.shift_day),

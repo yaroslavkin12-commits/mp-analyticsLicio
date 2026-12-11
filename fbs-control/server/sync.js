@@ -196,6 +196,7 @@ async function syncRating(store, account, post, now) {
 export function syncService(store, vault, makePost = connect) {
   const jobs = new Map()
   const supportingAt = new Map()
+  const financeAttempt = new Map()
   const accountFor = id => store.get('SELECT * FROM accounts WHERE id=?', id)
   function postFor(account) {
     if (!account?.secret) throw new InputError('Сначала сохраните данные подключения.')
@@ -227,6 +228,24 @@ export function syncService(store, vault, makePost = connect) {
     })
   }
 
+  async function refreshRecentCharges(id, post, now, progress) {
+    const hourAgo = new Date(Date.parse(now) - 60 * postingSyncInterval).toISOString()
+    if (financeAttempt.get(id) >= hourAgo) return
+    const to = local(now, 'Europe/Moscow').slice(0, 10)
+    const from = addDays(to, -2)
+    const recent = store.get(`SELECT count(*) AS days FROM finance_days
+      WHERE account=? AND day BETWEEN ? AND ? AND loaded>=?`, id, from, to, hourAgo)
+    if (recent.days === 3) return
+    financeAttempt.set(id, now)
+    progress({ label: 'Обновляем начисления Ozon' })
+    try {
+      await syncFinance(store, id, post, from, to)
+    } catch (error) {
+      // The manual finance refresh reports errors, and a failed optional refresh preserves saved days.
+      if (!(error instanceof OzonError)) throw error
+    }
+  }
+
   function refresh(id) {
     return run(id, 'sync', async (account, post, progress) => {
       const now = nowUtc()
@@ -253,6 +272,7 @@ export function syncService(store, vault, makePost = connect) {
         progress({ label: 'Обновляем индекс ошибок' })
         await syncRating(store, id, post, now)
       }
+      if (supportingDue) await refreshRecentCharges(id, post, now, progress)
       return true
     })
   }

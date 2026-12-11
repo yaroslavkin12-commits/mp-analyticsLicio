@@ -211,7 +211,10 @@ export function startServer({ directory = process.env.FBS_CONTROL_DATA || join(r
       addNote(store, warehouse.id, arg, await bodyOf(req))
       return json(res, { ok: true })
     }
-    if (action === 'fulfillment' && method === 'GET' && day) return excel(res, fulfillment(store, warehouse, account, day))
+    if (action === 'fulfillment' && method === 'GET' && day) {
+      const statuses = url.searchParams.has('status') ? url.searchParams.getAll('status') : undefined
+      return excel(res, fulfillment(store, warehouse, account, day, nowUtc(), statuses))
+    }
     if (action === 'history' && method === 'GET') return json(res, { batches: history(store, warehouse.id) })
     if (action === 'batch' && operation === 'file' && method === 'GET') return excel(res, getBatch(store, warehouse.id, arg))
     if (action === 'batch' && method === 'POST') {
