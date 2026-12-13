@@ -47,7 +47,7 @@ function ensure() {
     await query(`CREATE TABLE IF NOT EXISTS app_users (id SERIAL PRIMARY KEY, login VARCHAR(64) UNIQUE NOT NULL, name VARCHAR(128),
       pass_hash TEXT NOT NULL, role VARCHAR(16) NOT NULL DEFAULT 'user', disabled BOOLEAN NOT NULL DEFAULT false,
       created_at TIMESTAMPTZ DEFAULT NOW(), last_login TIMESTAMPTZ)`);
-    await query(`ALTER TABLE app_users ADD COLUMN IF NOT EXISTS access_scope JSONB, ADD COLUMN IF NOT EXISTS pass_cipher TEXT`);
+    await query(`ALTER TABLE app_users ADD COLUMN IF NOT EXISTS access_scope JSONB, ADD COLUMN IF NOT EXISTS pass_cipher TEXT, ADD COLUMN IF NOT EXISTS fbs_access BOOLEAN NOT NULL DEFAULT false`);
     await query(`CREATE TABLE IF NOT EXISTS app_sessions (token_hash CHAR(64) PRIMARY KEY, user_id INT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
       expires_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW())`);
     await query(`CREATE TABLE IF NOT EXISTS app_api_keys (id SERIAL PRIMARY KEY, name VARCHAR(128) NOT NULL, key_hash CHAR(64) UNIQUE NOT NULL,
@@ -107,10 +107,10 @@ async function userOf(req) {
   const t = cookieOf(req);
   if (!t) return null;
   const k = sha(t); // Права читаем заново: изменение категорий действует на обоих серверах сразу.
-  const r = await query(`SELECT u.id, u.login, u.name, u.role, u.access_scope, s.expires_at FROM app_sessions s JOIN app_users u ON u.id = s.user_id
+  const r = await query(`SELECT u.id, u.login, u.name, u.role, u.access_scope, u.fbs_access, s.expires_at FROM app_sessions s JOIN app_users u ON u.id = s.user_id
     WHERE s.token_hash = $1 AND s.expires_at > NOW() AND NOT u.disabled`, [k]);
   if (!r.length) { sessCache.delete(k); return null; }
-  const user = { id: r[0].id, login: r[0].login, name: r[0].name, role: r[0].role, accessScope: r[0].access_scope == null ? null : r[0].access_scope };
+  const user = { id: r[0].id, login: r[0].login, name: r[0].name, role: r[0].role, fbsAccess: r[0].fbs_access, accessScope: r[0].access_scope == null ? null : r[0].access_scope };
   return user;
 }
 async function keyOf(req) {

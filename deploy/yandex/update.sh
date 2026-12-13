@@ -22,6 +22,10 @@ if [ "$OLD" != "$NEW" ]; then
     if echo "$CHANGED" | grep -q '^dashboard/package'; then sudo -u mp bash -c "cd dashboard && npm install --no-audit --no-fund"; fi
     sudo -u mp bash -c "cd dashboard && npm run build" || { st lastError="сборка ${NEW:0:7} $(date -Is)"; }
   fi
+  if echo "$CHANGED" | grep -qE '^(fbs-control/|deploy/yandex/fbs-control.sh$)' && systemctl is-enabled --quiet mp-fbs-control.service; then
+    FBS_NODE_BIN=$(systemctl show mp-fbs-control.service -p ExecStart --value | sed -n 's/.*path=\([^ ;]*\).*/\1/p')
+    FBS_NODE_BIN="$FBS_NODE_BIN" bash "$APP/deploy/yandex/fbs-control.sh" || { st lastError="сборка FBS Control ${NEW:0:7} $(date -Is)"; }
+  fi
   if echo "$CHANGED" | grep -q -E '^(backend/|dashboard/src/lib/.*\.mjs)'; then systemctl restart mp.service; fi
   st commit="${NEW:0:7}" deployedAt="$(date -Is)"
 fi

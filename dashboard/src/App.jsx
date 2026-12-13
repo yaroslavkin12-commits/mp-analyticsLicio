@@ -31,6 +31,8 @@ import PriceLog from './pages/PriceLog';
 import Products from './pages/Products';
 import OrdersFeed from './pages/OrdersFeed';
 import LicioFbs from './pages/LicioFbs';
+import FbsOperations from './pages/FbsOperations';
+import { canUseFbs } from './lib/accessClient';
 import ShopsSummary from './pages/ShopsSummary';
 const RnpPage = props => <SalesAnalytics {...props} view="rnp" />;
 import AvgCheck from './pages/AvgCheck';
@@ -60,7 +62,7 @@ class PageBoundary extends React.Component {
   }
 }
 
-const PAGES = { summary: ShopsSummary, sales: SalesAnalytics, rnp: RnpPage, orders: OrdersFeed, fbsControl: LicioFbs, geo: Geography, unit: UnitEconomics, pnl: PnL, buyout: Buyout, inventory: Inventory, production: Production, pricelog: PriceLog, check: AvgCheck, abc: Abc, recon: Recon, margin: Margin, plan: PlanFact, search: SearchPositions, season: Season, costs: Products, dashboard: Dashboard, stocks: Stocks, ads: AdsStats, discounts: Discounts, notifications: TrackedArticles, calculator: Calculator, settings: Settings, access: Access };
+const PAGES = { summary: ShopsSummary, sales: SalesAnalytics, rnp: RnpPage, orders: OrdersFeed, fbsControl: LicioFbs, fbsOperations: FbsOperations, geo: Geography, unit: UnitEconomics, pnl: PnL, buyout: Buyout, inventory: Inventory, production: Production, pricelog: PriceLog, check: AvgCheck, abc: Abc, recon: Recon, margin: Margin, plan: PlanFact, search: SearchPositions, season: Season, costs: Products, dashboard: Dashboard, stocks: Stocks, ads: AdsStats, discounts: Discounts, notifications: TrackedArticles, calculator: Calculator, settings: Settings, access: Access };
 
 // Держим в синхроне с NAV_BY_CABINET в components/Sidebar.jsx — какие
 // страницы доступны в каждом кабинете. Аналитика, P&L и юнит-экономика
@@ -97,12 +99,12 @@ export default function App() {
     return()=>{stopped=true;clearInterval(timer);window.removeEventListener('pageshow',onShow);};
   },[]);
   if(user===undefined || error)return <div style={{padding:24}}>{error || 'Проверяем доступ…'}{error&&<button onClick={()=>window.location.reload()}>Обновить</button>}</div>;
-  return <AccessContext.Provider value={user}><Workspace key={JSON.stringify([user?.id,user?.role,user?.accessScope])}/></AccessContext.Provider>;
+  return <AccessContext.Provider value={user}><Workspace key={JSON.stringify([user?.id,user?.role,user?.accessScope,user?.fbsAccess])}/></AccessContext.Provider>;
 }
 function Workspace() {
   const access=useAccess(), scope=access?.accessScope;
   const startCabinet=!scope || scope.cabinets.includes('defly') ? 'defly' : (scope.cabinets[0] || 'defly');
-  const pagesFor=c=>(PAGES_BY_CABINET[c] || PAGES_BY_CABINET.defly).filter(id=>(!scope || scope.pages.includes(id))&&(!['access','fbsControl'].includes(id)||canManageAccess(access)));
+  const pagesFor=c=>(PAGES_BY_CABINET[c] || PAGES_BY_CABINET.defly).filter(id=>id === 'fbsOperations' ? canUseFbs(access) : (!scope || scope.pages.includes(id))&&(!['access','fbsControl'].includes(id)||canManageAccess(access)));
   const [page, setPage]     = useState(() => {
     return pagesFor(startCabinet)[0] || 'access';
   });
@@ -160,7 +162,7 @@ function Workspace() {
   useEffect(() => { document.title = isDeflyLike(cabinet) ? `${shopOf(cabinet)?.label || cabinet} — аналитика ${shopOf(cabinet)?.platform === 'wb' ? 'WB' : 'Ozon'}` : 'Licio — WB + Ozon'; }, [cabinet]);
 
   // Переключатель WB/Ozon нужен только старым разделам Licio.
-  const showPlatform = cabinet === 'licio' && !['ads', 'sales', 'rnp', 'orders', 'fbsControl', 'costs', 'unit', 'pnl', 'buyout', 'geo', 'inventory', 'production', 'pricelog', 'check', 'abc', 'recon', 'margin', 'plan', 'search', 'season', 'calculator', 'notifications'].includes(page);
+  const showPlatform = cabinet === 'licio' && !['fbsOperations', 'ads', 'sales', 'rnp', 'orders', 'fbsControl', 'costs', 'unit', 'pnl', 'buyout', 'geo', 'inventory', 'production', 'pricelog', 'check', 'abc', 'recon', 'margin', 'plan', 'search', 'season', 'calculator', 'notifications'].includes(page);
 
   return (
     <div className={`app-root ${isMobile ? 'is-mobile' : ''}`} style={{ display:'flex', height:'100vh', overflow:'hidden' }}>
@@ -191,15 +193,16 @@ function Workspace() {
         )}
 
         <div style={{ flex:1, position:'relative', minHeight:0 }}>
+          {!allowed.length && <p style={{padding:24}}>Нет доступных рабочих разделов. Обратитесь к администратору.</p>}
           {allowed.filter(id => (id === page || (id !== 'access' && visited.has(id))) && PAGES[id] && (!isMobile || id === page)).map(id => {
             const P = scope && id === 'discounts' && !isWbCabinet(cabinet) ? SoinvestCats : PAGES[id];
             const on = id === page;
             return (
-              <div key={cabinet + ':' + id + ':' + (pageGen[id] || 0)} aria-hidden={!on} className="app-page" style={{
+              <div key={(id === 'fbsOperations' ? 'global' : cabinet) + ':' + id + ':' + (pageGen[id] || 0)} aria-hidden={!on} className="app-page" style={{
                 position:'absolute', inset:0, overflow:'auto',
                 visibility: on ? 'visible' : 'hidden', zIndex: on ? 1 : 0, pointerEvents: on ? 'auto' : 'none',
               }}>
-                {cabinet === 'licio' && !['settings', 'notifications', 'calculator'].includes(id) && <div style={{padding:'8px 20px 0',fontSize:12,color:'var(--text2)'}}>Ozon · данные кабинета Licio</div>}
+                {cabinet === 'licio' && !['settings', 'notifications', 'calculator', 'fbsOperations'].includes(id) && <div style={{padding:'8px 20px 0',fontSize:12,color:'var(--text2)'}}>Ozon · данные кабинета Licio</div>}
                 <PageBoundary>
                   <P page={id} platform={platform} cabinet={SHARED_PAGES[id] && isDeflyLike(cabinet) ? SHARED_PAGES[id] : cabinet} active={on}/>
                 </PageBoundary>

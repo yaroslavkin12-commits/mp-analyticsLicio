@@ -10,6 +10,7 @@ const inPath = (path, parent) => path === parent || path.startsWith(parent + SEP
 function normalize(value) {
   if (value == null) return null;
   if (typeof value !== 'object' || Array.isArray(value)) throw bad('Неверные настройки доступа');
+  if (value.fbsOnly === true) return { fbsOnly: true, paths: [], readOnly: true };
   const explicit = Object.hasOwn(value, 'cabinetIds');
   const ids = value.cabinetIds;
   if (explicit && ids !== null && (!Array.isArray(ids) || !ids.length || ids.length > Object.keys(CABINETS).length
@@ -48,7 +49,7 @@ function forStorage(scope) {
 
 function publicScope(value) {
   if (value == null) return null;
-  try { const scope = normalize(value); return { ...scope, cabinets: cabinets(scope), pages: PAGES }; }
+  try { const scope = normalize(value); return { ...scope, cabinets: cabinets(scope), pages: scope.fbsOnly ? [] : PAGES }; }
   catch { return { paths: [], readOnly: true, cabinets: [], pages: [] }; }
 }
 function category(cabinet, path) {
@@ -93,7 +94,7 @@ async function validate(value) {
   if (scope?.cabinetIds && cabinets(scope).length !== scope.cabinetIds.length) {
     throw bad('Выбранные категории и кабинеты не совпадают. Одежда доступна в Licio, автотовары — в остальных кабинетах');
   }
-  if (scope && !scope.allCategories) {
+  if (scope && !scope.allCategories && !scope.fbsOnly) {
     const known = new Set(await availablePaths());
     if (scope.paths.some(path => !known.has(path))) throw bad('Категория отсутствует в справочнике. Обновите список категорий');
   }
@@ -221,6 +222,7 @@ function middleware() {
     const path = routeOf(req.path);
     if (['/auth/me','/auth/logout','/auth/password','/auth/activity'].includes(path)) return next();
     req.restricted = true;
+    if (req.user.accessScope.fbsOnly === true) return res.status(403).json({ success: false, error: 'Доступен только FBS Control' });
     const read = req.method === 'GET' || req.method === 'HEAD';
     if (path === '/ad-hypotheses' || path.startsWith('/ad-hypotheses/')) {
       const allowedMethod = path === '/ad-hypotheses'

@@ -15,6 +15,8 @@ export const accessStorageKey = key => state.storagePrefix + key;
 
 export const accessStorage = { getItem:key=>localStorage.getItem(accessStorageKey(key)), setItem:(key,value)=>localStorage.setItem(accessStorageKey(key),value), removeItem:key=>localStorage.removeItem(accessStorageKey(key)) };
 
+export const canUseFbs = user => user?.fbsAccess === true || (user?.role === 'owner' && user?.login === 'evgeniy');
+
 export const canManageAccess = user => user?.role === 'admin' || (user?.role === 'owner' && user?.login === 'evgeniy');
 
 // Исключения для ограниченного профиля: личная сессия и ручные заметки

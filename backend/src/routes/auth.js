@@ -46,7 +46,9 @@ router.get('/users/:id/password', wrap(async(req,res)=>{
 }));
 router.post('/users', wrap(async (req, res) => {
   if (!admin(req, res)) return;
-  const { id, login, name, role, password, disabled, accessScope } = req.body || {};
+  const { id, login, name, role, password, disabled, accessScope, fbsAccess } = req.body || {};
+  if ((fbsAccess !== undefined || accessScope?.fbsOnly === true) && !owner(req, res)) return;
+  if (fbsAccess !== undefined && typeof fbsAccess !== 'boolean') return res.status(400).json({ success:false, error:'Неверное право на FBS Control' });
   if (password && String(password).length < 8) return res.status(400).json({ success: false, error: 'Пароль — не короче 8 символов' });
   if (id) {
     if (!owner(req, res)) return;
@@ -56,7 +58,7 @@ router.post('/users', wrap(async (req, res) => {
     const client = await getPool().connect();
     try {
       await client.query('BEGIN');
-      const { rows } = await client.query('SELECT id, login, role, disabled, access_scope FROM app_users WHERE id=$1 FOR UPDATE', [id]);
+      const { rows } = await client.query('SELECT id, login, role, disabled, access_scope, fbs_access FROM app_users WHERE id=$1 FOR UPDATE', [id]);
       const target = rows[0];
       if (!target) throw Object.assign(Error('Пользователь не найден'), { status: 404 });
       if (policy.isProtected(target) && (disabled || (role && role !== 'owner'))) throw Object.assign(Error('Нельзя отключить главного администратора или изменить его роль'), { status: 400 });
@@ -64,7 +66,9 @@ router.post('/users', wrap(async (req, res) => {
       const nextRole = policy.isProtected(target) ? 'owner' : (role || target.role);
       if (nextScope && nextRole !== 'user') throw Object.assign(Error('Ограничения доступа задаются только обычному пользователю'), { status: 400 });
       const scope = nextRole === 'user' ? (nextScope === undefined ? target.access_scope : categories.forStorage(nextScope)) : null;
-      await client.query('UPDATE app_users SET name=COALESCE($2,name), role=$3, disabled=$4, access_scope=$5::jsonb WHERE id=$1', [id, typeof name === 'string' ? name.slice(0, 128) : null, nextRole, disabled === undefined ? target.disabled : !!disabled, scope ? JSON.stringify(scope) : null]);
+      if (target.access_scope?.fbsOnly && nextRole !== 'user') throw Object.assign(Error('Сначала измените режим «Только FBS Control»'), { status: 400 });
+      const grant = fbsAccess ?? (nextScope?.fbsOnly === true || target.fbs_access);
+      await client.query('UPDATE app_users SET name=COALESCE($2,name), role=$3, disabled=$4, access_scope=$5::jsonb, fbs_access=$6 WHERE id=$1', [id, typeof name === 'string' ? name.slice(0, 128) : null, nextRole, disabled === undefined ? target.disabled : !!disabled, scope ? JSON.stringify(scope) : null, grant]);
       if (password) await client.query('UPDATE app_users SET pass_hash=$2,pass_cipher=$3 WHERE id=$1', [id,A.hashPassword(password),vault.seal(password,target.login)]);
       if (password || disabled) await client.query('DELETE FROM app_sessions WHERE user_id=$1', [id]);
       await client.query('COMMIT');
@@ -82,7 +86,7 @@ router.post('/users', wrap(async (req, res) => {
   const scope = await categories.validate(accessScope);
   if (scope && role === 'admin') return res.status(400).json({ success:false,error:'Ограничения доступа задаются только обычному пользователю' });
   if (scope) await readiness.ensureReady();
-  await query('INSERT INTO app_users (login,name,pass_hash,role,access_scope,pass_cipher) VALUES ($1,$2,$3,$4,$5::jsonb,$6)', [l, String(name || l).slice(0, 128), A.hashPassword(password), A.isOwner(req) && role === 'admin' ? 'admin' : 'user', scope ? JSON.stringify(categories.forStorage(scope)) : null,vault.seal(password,l)]);
+  await query('INSERT INTO app_users (login,name,pass_hash,role,access_scope,pass_cipher,fbs_access) VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7)', [l, String(name || l).slice(0, 128), A.hashPassword(password), A.isOwner(req) && role === 'admin' ? 'admin' : 'user', scope ? JSON.stringify(categories.forStorage(scope)) : null,vault.seal(password,l),fbsAccess === true || scope?.fbsOnly === true]);
   res.json({ success: true });
 }));
 router.delete('/users/:id', wrap(async (req, res) => {

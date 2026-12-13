@@ -1,15 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { SHOPS, shopOf, isDeflyLike } from '../lib/cabinets';
-import {canManageAccess} from '../lib/accessClient';
+import {canManageAccess, canUseFbs} from '../lib/accessClient';
 import { navOf, navLabel, unavailablePage } from '../lib/navigation';
 import { useAccess } from '../lib/AccessContext';
 export { navLabel };
-import { getAdsCabinets } from '../api';
+import { getAdsCabinets, authLogout } from '../api';
 import { Store, TrendingUp, Activity, ShoppingCart, Target, Receipt, ChartColumn, CalendarRange, Map as MapIcon, Megaphone, Search, BadgePercent,
   Warehouse, Scissors, PackageCheck, Layers, Tag, NotebookPen, Wallet, ScanSearch, Bell, Calculator, Boxes, Sun, Moon, ChevronsLeft, ChevronsRight, KeyRound, Truck } from 'lucide-react';
 
 // Значки разделов меню в одном стиле для всех кабинетов.
-const ICONS = { access: KeyRound, summary: Store, sales: TrendingUp, rnp: Activity, orders: ShoppingCart, fbsControl: Truck, plan: Target, check: Receipt, abc: ChartColumn,
+const ICONS = { access: KeyRound, summary: Store, sales: TrendingUp, rnp: Activity, orders: ShoppingCart, fbsControl: Truck, fbsOperations: Truck, plan: Target, check: Receipt, abc: ChartColumn,
   season: CalendarRange, geo: MapIcon, ads: Megaphone, search: Search, discounts: BadgePercent, inventory: Warehouse, production: Scissors,
   buyout: PackageCheck, unit: Layers, margin: Tag, pricelog: NotebookPen, pnl: Wallet, recon: ScanSearch, notifications: Bell, calculator: Calculator, costs: Boxes };
 
@@ -39,7 +39,7 @@ export default function Sidebar({ page, setPage, theme, setTheme, cabinet, setCa
   const cabinetLabel = shop?.label || cabinet;
   const user=useAccess(),scope=user?.accessScope;
   const shopAllowed = id => !scope || scope.cabinets.includes(id);
-  const menu = navOf(cabinet).filter(([id]) => (id === '__h' || !scope || scope.pages.includes(id))&&(!['access','fbsControl'].includes(id)||canManageAccess(user)));
+  const menu = navOf(cabinet).filter(([id]) => id === 'fbsOperations' ? canUseFbs(user) : (id === '__h' || !scope || scope.pages.includes(id))&&(!['access','fbsControl'].includes(id)||canManageAccess(user)));
   const nav = menu.filter(([id],i) => id !== '__h' || (menu[i+1] && menu[i+1][0] !== '__h'));
   const lucide = true;
   // Какие магазины уже подключены (есть своя Google-таблица на сервере).
@@ -60,7 +60,7 @@ export default function Sidebar({ page, setPage, theme, setTheme, cabinet, setCa
 
   return (
     <div style={{ width: mobile ? '100%' : mini ? 58 : 210, height: mobile ? '100%' : undefined, transition:'width .15s', background:'var(--surface)', borderRight:'1px solid var(--border)', display:'flex', flexDirection:'column', flexShrink:0 }}>
-      <div ref={ref} style={{ padding: mini ? '16px 8px 10px' : '18px 16px 10px', position:'relative' }}>
+      {!scope?.fbsOnly && <div ref={ref} style={{ padding: mini ? '16px 8px 10px' : '18px 16px 10px', position:'relative' }}>
         <button onClick={() => setOpen(o => !o)} style={{
           display:'flex', alignItems:'center', gap:10, width:'100%', background:'transparent', border:'none',
           padding:0, cursor:'pointer', textAlign:'left', color:'var(--text)',
@@ -111,7 +111,7 @@ export default function Sidebar({ page, setPage, theme, setTheme, cabinet, setCa
             {shopAllowed('licio') && item(shopOf('licio'), false, 'WB + Ozon')}
           </div>
         )}
-      </div>
+      </div>}
       <nav style={{ flex:1, padding: mini ? '4px 6px' : '4px 8px', overflowY:'auto', overflowX:'hidden' }}>
         {nav.map(([id,icon,label]) => id === '__h' ? (
           mini ? <div key={'h' + icon} style={{ height:1, background:'var(--border)', margin:'8px 6px' }} title={icon} />
@@ -136,7 +136,10 @@ export default function Sidebar({ page, setPage, theme, setTheme, cabinet, setCa
         }}>
           {lucide ? (theme === 'dark' ? <Sun size={15} strokeWidth={1.75} /> : <Moon size={15} strokeWidth={1.75} />) : <span style={{ fontSize:14 }}>{theme === 'dark' ? '☀️' : '🌙'}</span>}{!mini && (theme === 'dark' ? 'Светлая тема' : 'Тёмная тема')}
         </button>
-        {!mobile && <button onClick={() => setMini(m => !m)} title={mini ? 'Развернуть меню' : 'Свернуть меню — оставить только значки'} style={{
+        {scope?.fbsOnly && <button type="button" className="a-btn ghost" onClick={async () => {
+          try { await authLogout(); window.location.assign('/login'); } catch { window.alert('Не удалось выйти. Попробуйте ещё раз.'); }
+        }}>Выйти</button>}
+        {!mobile && !scope?.fbsOnly && <button onClick={() => setMini(m => !m)} title={mini ? 'Развернуть меню' : 'Свернуть меню — оставить только значки'} style={{
           marginLeft: mini ? 0 : 'auto', padding:'6px 8px', borderRadius:8, border:'1px solid var(--border)', background:'transparent',
           color:'var(--text2)', fontSize:13, cursor:'pointer', lineHeight:1, display:'flex', alignItems:'center',
         }}>{lucide ? (mini ? <ChevronsRight size={15} strokeWidth={1.75} /> : <ChevronsLeft size={15} strokeWidth={1.75} />) : (mini ? '»' : '«')}</button>}

@@ -55,19 +55,25 @@ export default function Access() {
       {admin && <div className="a-card" style={{ padding: 16, marginBottom: 14 }}>
         <b style={{ fontSize: 15 }}>Пользователи</b>
         <div className="a-hint" style={{ margin: '4px 0 10px' }}>{owner ? 'Вы управляете ролями, пользователями и ключами. Журнал посещений доступен только вам.' : 'Вы можете добавлять и удалять обычных пользователей. История входов и активность вам недоступны.'}</div>
-        <div className="a-scroll"><table className="a-t no-sh"><thead><tr><th>Логин</th><th>Имя</th>{owner && <th>Пароль</th>}<th>Роль</th><th>Категории</th><th>Кабинеты</th>{owner && <th>Последний вход</th>}<th>Статус</th><th /></tr></thead><tbody>
+        <div className="a-scroll"><table className="a-t no-sh"><thead><tr><th>Логин</th><th>Имя</th>{owner && <th>Пароль</th>}<th>Роль</th><th>Категории</th><th>Кабинеты</th>{owner && <><th>FBS Control</th><th>Последний вход</th></>}<th>Статус</th><th /></tr></thead><tbody>
           {users.map(u => <tr key={u.id}>
             <td><b>{u.login}</b></td><td>{u.name}</td>
             {owner && <td style={{whiteSpace:'nowrap'}}>{u.password_saved ? <span style={{display:'inline-flex',gap:8,alignItems:'center'}}><code>{revealed?.id===u.id?revealed.password:'••••••••'}</code><button type="button" className="a-btn ghost" aria-label={`${revealed?.id===u.id?'Скрыть':'Показать'} пароль ${u.login}`} onClick={async()=>{if(revealed?.id===u.id)return setRevealed(null);try{const r=await getUserPassword(u.id);if(r.data.data.password)setRevealed({id:u.id,password:r.data.data.password});else say('Пароль не сохранён. Задайте пользователю новый пароль',true);}catch(e){say(err(e),true);}}}>{revealed?.id===u.id?<EyeOff size={15}/>:<Eye size={15}/>}</button></span>:<span className="a-hint" title="Пароль задан до включения показа либо изменён самим пользователем">Не сохранён</span>}</td>}
-            <td>{owner && u.role !== 'owner' ? <select className="a-input" value={u.role} onChange={e => act(() => saveAuthUser({ id: u.id, role: e.target.value, disabled: u.disabled }))()}><option value="user">пользователь</option><option value="admin">администратор пользователей</option></select> : u.role === 'owner' ? 'Главный администратор' : 'Пользователь'}</td>
+            <td>{owner && u.role !== 'owner' && !u.access_scope?.fbsOnly ? <select className="a-input" value={u.role} onChange={e => act(() => saveAuthUser({ id: u.id, role: e.target.value, disabled: u.disabled }))()}><option value="user">пользователь</option><option value="admin">администратор пользователей</option></select> : u.role === 'owner' ? 'Главный администратор' : 'Пользователь'}</td>
             <td>{u.access_scope && !u.access_scope.allCategories ? u.access_scope.paths?.join(' · ') || 'Нет доступа' : 'Все категории'}</td>
             <td>{u.access_scope?.cabinetIds
               ? u.access_scope.cabinetIds.map(id=>cabinets.find(c=>c.id===id)?.label || id).join(' · ')
-              : u.access_scope ? 'Все по категориям' : 'Все кабинеты'}</td>
-            {owner && <td>{when(u.last_login)}</td>}
+              : u.access_scope?.fbsOnly ? 'Внутри FBS Control' : u.access_scope ? 'Все по категориям' : 'Все кабинеты'}</td>
+            {owner && <><td>{u.role === 'owner' ? 'Всегда' : <label>
+              <input type="checkbox" checked={u.fbs_access === true} aria-label={`Доступ к FBS Control для ${u.login}`} onChange={e => {
+                const fbsAccess = e.target.checked;
+                act(() => saveAuthUser({ id:u.id, fbsAccess }))();
+              }}/>
+              {' '}{u.access_scope?.fbsOnly ? 'Только FBS Control' : 'Разрешить'}
+            </label>}</td><td>{when(u.last_login)}</td></>}
             <td>{u.disabled ? <span className="s-down">отключён</span> : 'активен'}</td>
             <td style={{ whiteSpace: 'nowrap' }}>
-              {owner && u.role === 'user' && <button className="a-btn ghost" onClick={()=>{setCreating(false);setEditing({id:u.id,scope:u.access_scope || null,login:u.login});}}>Категории и кабинеты</button>}
+              {owner && u.role === 'user' && !u.access_scope?.fbsOnly && <button className="a-btn ghost" onClick={()=>{setCreating(false);setEditing({id:u.id,scope:u.access_scope || null,login:u.login});}}>Категории и кабинеты</button>}
               {owner && u.role !== 'owner' && <><button className="a-btn ghost" disabled={!vaultReady} onClick={act(async () => { const p = window.prompt(`Новый пароль для ${u.login} (не короче 8 символов)`); if (!p) return; await saveAuthUser({ id: u.id, role: u.role, disabled: u.disabled, password: p }); say(`Пароль ${u.login} изменён, его сессии закрыты`); })}>Сменить пароль</button>
               <button className="a-btn ghost" onClick={act(() => saveAuthUser({ id: u.id, role: u.role, disabled: !u.disabled }))}>{u.disabled ? 'Включить' : 'Отключить'}</button></>}
               {u.role !== 'owner' && <button className="a-btn ghost" onClick={act(async () => { if (window.confirm(`Удалить пользователя ${u.login}?`)) await deleteAuthUser(u.id); })}>Удалить</button>}
@@ -80,7 +86,15 @@ export default function Access() {
         </div>}
         {!creating && !editing && <button className="a-btn" onClick={()=>{setNu(emptyUser());setCreating(true);}}>Добавить пользователя</button>}
         {creating && <>
-        {nu.role === 'user' && <CategoryAccessPicker value={nu.accessScope} onChange={accessScope=>setNu({...nu,accessScope})} options={options} cabinets={cabinets} status={accessStatus}/>}
+        {owner && nu.role === 'user' && <label style={{display:'block',margin:'8px 0'}}>
+          <input type="checkbox" checked={nu.accessScope?.fbsOnly === true} onChange={e => {
+            setNu({ ...nu, accessScope: e.target.checked ? { fbsOnly:true } : emptyUser().accessScope });
+          }}/> Только FBS Control
+        </label>}
+        {nu.role === 'user' && !nu.accessScope?.fbsOnly && <CategoryAccessPicker value={nu.accessScope} onChange={accessScope=>setNu({...nu,accessScope})} options={options} cabinets={cabinets} status={accessStatus}/>}
+        {owner && !nu.accessScope?.fbsOnly && <label style={{display:'block',margin:'8px 0'}}>
+          <input type="checkbox" checked={nu.fbsAccess === true} onChange={e => setNu({ ...nu, fbsAccess:e.target.checked })}/> Добавить доступ к FBS Control
+        </label>}
         <div className="a-bar" style={{ marginTop: 10 }}>
           <input className="a-input" name="new-user-login" autoComplete="off" placeholder="логин (латиница)" value={nu.login} onChange={e => setNu({ ...nu, login: e.target.value })} />
           <input className="a-input" name="new-user-display-name" autoComplete="off" placeholder="имя" value={nu.name} onChange={e => setNu({ ...nu, name: e.target.value })} />
