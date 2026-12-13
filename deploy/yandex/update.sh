@@ -33,6 +33,10 @@ fi
 if [ -f "$APP/deploy/yandex/prepare-password-vault.sh" ]; then
   if bash "$APP/deploy/yandex/prepare-password-vault.sh" | grep -qx changed; then systemctl restart mp.service; fi
 fi
+# Разовый импорт текущей базы FBS, принятый из сессии владельца.
+if [ -f "$APP/deploy/yandex/fbs-import.sh" ]; then
+  bash "$APP/deploy/yandex/fbs-import.sh" || true
+fi
 # Перенос базы запускается оператором отдельно после проверки источника.
 # Изменение migrate.stamp больше не перезаписывает рабочую базу.
 # Отметка, что обновлялка жива.

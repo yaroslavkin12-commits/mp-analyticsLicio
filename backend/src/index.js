@@ -24,6 +24,7 @@ app.use(health.requireStarted);
 app.get('/login', (req, res) => { res.setHeader('Cache-Control', 'no-store'); res.type('html').send(require('./loginPage')()); });
 app.use(auth.middleware());
 app.use('/api/fbs-operations', require('./routes/fbsOperations'));
+app.use('/api/fbs-import', require('./routes/fbsImport'));
 app.use(require('./lib/categoryAccess').middleware());
 app.use('/api/auth', require('./routes/auth'));
 app.get('/api/ops/status', (req, res) => res.json(require('./lib/opsStatus')()));
