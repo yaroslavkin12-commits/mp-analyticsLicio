@@ -418,6 +418,8 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
   const [selection, setSelection] = useState(new Set())
   const [open, setOpen] = useState(null)
   const [page, setPage] = useState(1)
+  const [downloading, setDownloading] = useState(false)
+  const [downloadError, setDownloadError] = useState('')
   const scope = '?warehouse=' + warehouse.id
   const state = useData(base + '/postings' + scope + '&day=' + day, revision)
   const data = state.data
@@ -464,6 +466,7 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
   function setView(value) {
     setPage(1)
     setSelection(new Set())
+    setDownloadError('')
     setFilter(value)
     setColumnFilters({})
     setSort(null)
@@ -505,6 +508,28 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
       return next
     })
   }
+  async function downloadShipped() {
+    setDownloading(true)
+    setDownloadError('')
+    try {
+      const { utils, writeFile } = await import('xlsx')
+      const headers = columns.map(column => column.label)
+      const rows = shown.map(row => columns.map(column => column.type === 'date'
+        ? timeText(column.sortValue(row), row.shift_zone ?? zone)
+        : column.value(row, zone)))
+      const sheet = utils.aoa_to_sheet([headers, ...rows])
+      sheet['!autofilter'] = { ref: sheet['!ref'] }
+      sheet['!cols'] = headers.map(label => ({ wch: Math.max(label.length + 2, 17) }))
+      const book = utils.book_new()
+      utils.book_append_sheet(book, sheet, 'Фактически отгружено')
+      const filename = `Фактически отгружено — ${warehouse.label} — ${day}.xlsx`.replace(/[\\/:*?"<>|]/g, ' ')
+      writeFile(book, filename, { compression: true })
+    } catch {
+      setDownloadError('Не удалось скачать файл. Попробуйте ещё раз.')
+    } finally {
+      setDownloading(false)
+    }
+  }
   function create({ legacy = false, reconciled = false, reason, exportDay = day, items = ids } = {}) {
     return mutate(base + '/batch' + scope + '&day=' + exportDay, { items, legacy, reconciled, reason }, result => 'Запись ' + result.number + ' сохранена', result => {
       setSelection(new Set())
@@ -540,6 +565,7 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
       id,label,description,icon,tone,value: data ? number(data.counts[id]) + ' шт.' : '—',
     }))}/>
     {state.error && <Banner tone="danger">{state.error}</Banner>}
+    {filter === 'actual' && downloadError && <Banner tone="danger">{downloadError}</Banner>}
     <section className="panel worklist">
       <div className="list-title"><div><h2>Список отправлений</h2><p>{data ? number(shown.length) + ' позиций' : 'Загрузка…'}</p></div>
         <div className="list-tools"><label className="search"><Search size={17}/><input aria-label="Поиск отправлений" placeholder="Поиск по номеру, артикулу или товару"
@@ -553,6 +579,10 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
         {id === 'problem' && data?.counts.problem > 0 && <span className="pill-count">{data.counts.problem}</span>}</button>)}
         {!filters.some(([id]) => id === filter) && <button className="active" aria-pressed="true" onClick={() => setView('all')}>{
           ({ plan: 'План смены', actual: 'Отгружено', reconcile: 'Начальная сверка' })[filter]}</button>}</div>
+        {filter === 'actual' && <IconButton icon={ArrowDownToLine} className="primary"
+          disabled={!shown.length || downloading} onClick={downloadShipped}>
+          {downloading ? 'Подготовка файла…' : 'Скачать'}
+        </IconButton>}
         {filter === 'problem' && <div className="row-actions">
           <button className="button" onClick={openFinance}>Начисления Ozon</button>
           {exportIssues.length > 0
