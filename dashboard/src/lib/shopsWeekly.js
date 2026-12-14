@@ -1,4 +1,4 @@
-import {pnlTotals} from './pnlCalc.js';
+import {buyoutPnlTotals,pnlTotals} from './pnlCalc.js';
 import {unitCoefs,unitProfit} from '../pages/unitModel.js';
 const SEP=' / ';
 const dateAdd=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
@@ -16,7 +16,7 @@ export function prepareShopModel(coefs,shareAt=null){
  const ks=coefs&&!coefs._metadataOnly?unitCoefs(coefs,ca,shareAt?(o,p)=>shareAt(o,p):null):null;
  return {ks,kByOffer:new Map(ca.map((a,i)=>[a.o,ks?.[i]])),fbs:new Map((coefs?.fbsDays||[]).filter(r=>r[2]>0).map(([ai,d,q,f])=>[coefs.articles[ai].o+'|'+d,f/q]))};
 }
-export function shopDaily({sales,coefs,pnl,tax=6,shareAt=null,category='',prepared=null}){
+export function shopDaily({sales,coefs,pnl,tax=6,shareAt=null,category='',prepared=null,dailyAds=false}){
  if(!sales&&!pnl)return null;
  const {ks,kByOffer,fbs}=prepared||prepareShopModel(coefs,shareAt);
  const daily=(sales?.dates||pnl.dates).map(date=>{
@@ -33,7 +33,8 @@ export function shopDaily({sales,coefs,pnl,tax=6,shareAt=null,category='',prepar
   d.expectedQty+=v.expQty;d.expectedPayout+=v.expRev-v.comm-v.logi-v.acq-v.other-v.ads;
  }
  if(pnl){
-  const f=pnlTotals(pnl,{tax,shareAt,withDays:true,groupOf:category?a=>includes(a,category)?'selected':'other':null});
+  const calculate=dailyAds?buyoutPnlTotals:pnlTotals;
+  const f=calculate(pnl,{tax,shareAt,withDays:true,groupOf:category?a=>includes(a,category)?'selected':'other':null});
   const selected=category?f.byGroup.selected:f.total,byDate=new Map((selected?.days||[]).map(d=>[d.date,d]));
   for(const d of daily){const actual=byDate.get(d.date);if(pnl._operational&&pnl.available&&(d.date<pnl.available.mn||d.date>pnl.available.mx))continue;if(actual)for(const k of FIN)d[k]=k==='buyoutPriceRub'&&!Object.hasOwn(actual,k)?actual.revenue:actual[k]??null;
    else if(!selected&&pnl.dates.includes(d.date)&&(!pnl._wb||pnl.available?.mn<=d.date&&pnl.available?.mx>=d.date))for(const k of FIN)d[k]=pnl._operational&&!['qty','revenue','buyoutPriceRub'].includes(k)?null:0;

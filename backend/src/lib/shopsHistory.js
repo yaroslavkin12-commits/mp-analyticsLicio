@@ -29,14 +29,15 @@ async function build(params,ctx){
    query("SELECT MIN(date)::text mn,MAX(date)::text mx FROM product_analytics_daily WHERE cabinet=$1 AND platform='ozon'",[cabinet]),
    query("SELECT MIN(date)::text mn,MAX(date)::text mx FROM ad_stats_daily WHERE cabinet=$1 AND platform='ozon'",[cabinet])]));
   coverage={orders:range(orders[0]),finance:range(pnl.available),ads:range(ads[0])};
-  // P&L использует начисленную рекламу, а за ещё не проведённые дни — статистику РК.
+  // История использует рекламную статистику и начисления за дни без неё.
   if(coverage.finance){const a=coverage.ads;coverage.ads={from:a?.from<coverage.finance.from?a.from:coverage.finance.from,to:a?.to>coverage.finance.to?a.to:coverage.finance.to};}
  }
  if(ctx){sales=access.projection('/sales/data',sales,ctx);pnl=access.projection('/finance/pnl',pnl,ctx);coefs=access.projection('/finance/coefs',coefs,ctx);if(bs)bs=access.projection('/finance/buyer-share',bs,ctx);}
  const starts=Object.values(coverage).map(c=>c?.from).filter(Boolean).sort(),ends=Object.values(coverage).map(c=>c?.to).filter(Boolean).sort();
  const available={from:starts[0]||null,to:ends.at(-1)||null};
  const tax=(await require('./taxSettings').getTaxSettings(cabinet)).effectiveRate;
- const source={sales,pnl,coefs,tax,category:String(params.category||''),shareAt:makeShareAt(bs,pnl.articles.map(a=>({...a,parts:String(a.cat||'').split(' / ')})))};
+ const dailyAds=cabinet!=='licio'&&!require('../config/cabinets').isWb(cabinet);
+ const source={sales,pnl,coefs,tax,dailyAds,category:String(params.category||''),shareAt:makeShareAt(bs,pnl.articles.map(a=>({...a,parts:String(a.cat||'').split(' / ')})))};
  const loadedAt=performance.now(),diagnostics={};
  const periods=historyColumns(source,window.periods.filter(p=>!available.from||p.end>=available.from),mode,today,coverage,diagnostics);
  return {cabinet,mode,available,coverage,periods,olderThan:available.from&&window.olderThan>=available.from?window.olderThan:null,_categoryFiltered:!!ctx,

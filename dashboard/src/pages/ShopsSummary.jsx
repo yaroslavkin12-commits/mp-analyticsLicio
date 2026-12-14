@@ -10,7 +10,7 @@ import { loadTaxSettings, watchTaxCabinets } from '../lib/taxSettings';
 import DateRangePicker from '../components/DateRangePicker';
 import ShopsWeekly from '../components/ShopsWeekly';
 import {shopDaily,rangeTotals} from '../lib/shopsWeekly';
-import { pnlTotals } from '../lib/pnlCalc';
+import { buyoutPnlTotals, pnlTotals } from '../lib/pnlCalc';
 import { makeShareAt } from './buyerShare';
 import { SHOPS } from '../lib/cabinets';
 import { fmtInt, fmtPct } from './AdsStats2';
@@ -20,18 +20,21 @@ import './sales.css';
 // ─────────────────────────────────────────────────────────────────────────
 // «Сводка по магазинам» — магазины Ozon и подключённый WB в одной таблице: заказы (без
 // самовыкупов), выручка с выкупов, услуги Ozon, реклама, к перечислению,
-// себестоимость, налог, прибыль и рентабельность. Деньги — по начислениям
-// Ozon тем же расчётом, что «P&L» каждого магазина (налог — ставка из «P&L»
-// магазина). Магазин раскрывается до категорий; клик по названию — открыть его.
+// себестоимость, налог, прибыль и рентабельность. Выручка и услуги — из начислений.
+// Для автомобильных магазинов Ozon применяем тот же учёт рекламы по дням,
+// что и «Аналитика продаж». Магазин раскрывается до категорий.
 // ─────────────────────────────────────────────────────────────────────────
 
 const DEFAULT_OZON = SHOPS.filter(s => s.platform === 'ozon');
 const LICIO = SHOPS.filter(s => s.id === 'licio');
 const SEP = ' / ';
-const top = a => String(a.cat || 'Без категории').split(SEP)[0];
 const pre = d => a => String(a.cat || 'Без категории').split(SEP).slice(0, d).join(SEP);
-// Начисления по всем уровням категорий (1–3): путь → итоги.
-const byPathOf = (data, opts) => Object.assign({}, ...[1, 2, 3].map(d => pnlTotals(data, { ...opts, groupOf: pre(d) }).byGroup));
+function summaryFinance(data, shop, opts) {
+  const calculate = shop.platform === 'ozon' && shop.id !== 'licio' ? buyoutPnlTotals : pnlTotals;
+  const { total, byGroup } = calculate(data, { ...opts, groupOf: pre(1) });
+  const byPath = Object.assign(byGroup, ...[2, 3].map(d => calculate(data, { ...opts, groupOf: pre(d) }).byGroup));
+  return { total, byPath };
+}
 const strictSum = list => list.length && list.every(Number.isFinite) ? list.reduce((a,b)=>a+b,0) : null;
 const zeroFin = f => f ? Object.fromEntries(Object.entries(f).map(([k,v])=>[k,Number.isFinite(v)?0:null])) : null;
 const priceBase = f => f && Object.hasOwn(f,'buyoutPriceRub') ? f.buyoutPriceRub : f?.revenue;
@@ -98,12 +101,10 @@ export default function ShopsSummary({ active, cabinet }) {
           const arts = cur.articles.map(a => ({ o: a.o, parts: String(a.cat || 'Без категории').split(SEP) }));
           const shareAt = makeShareAt(bs, arts);
           const tax = taxSettings.effectiveRate;
-          const c = pnlTotals(cur, { tax, shareAt, groupOf: top });
-          c.byPath = byPathOf(cur, { tax, shareAt });
+          const c = summaryFinance(cur, s, { tax, shareAt });
           // Прошлый период — только если начисления за него есть целиком.
           const pOk = prev && prev.available?.mn && prev.available.mn <= pFrom;
-          const p = pOk ? pnlTotals(prev, { tax, shareAt, groupOf: top }) : null;
-          if (p) p.byPath = byPathOf(prev, { tax, shareAt });
+          const p = pOk ? summaryFinance(prev, s, { tax, shareAt }) : null;
           setFin(f => ({ ...f, [s.id]: { cur: c, prev: p, tax, raw:cur, shareAt, operational: !!cur._operational, through:cur.available?.mx, source:cur.financeSource } }));
         } catch (e) { if (!off) setFin(f => ({ ...f, [s.id]: { error: e.message } })); }
           forecasts=forecasts.then(async()=>{
@@ -244,9 +245,9 @@ export default function ShopsSummary({ active, cabinet }) {
                 <th className="r" title="Выкупы минус возвраты по начислениям Ozon">Выручка (выкупы)</th>
                 <th className="r" title="Ozon — предельная цена на момент заказа. WB — по выручке отчёта. За вычетом возвратов.">Ср. чек выкупа</th>
                 <th className="r" title="По заказам периода и действующей модели юнит-экономики">Поступление · прогноз</th>
-                <th className="r" title="К перечислению / выкупленные штуки: сколько в среднем приходит на счёт за 1 выкуп (до себестоимости и налога)">Поступление · факт</th>
+                <th className="r" title={cabinet === 'licio' ? 'К перечислению / выкупленные штуки: сколько в среднем приходит на счёт за 1 выкуп (до себестоимости и налога)' : 'Поступления после услуг площадки и рекламы / выкупы за вычетом возвратов, до себестоимости и налога. Для Ozon реклама учитывается по дню расхода, как в «Аналитике продаж».'}>Поступление · факт</th>
                 <th className="r" title="Комиссия, логистика, эквайринг, хранение и прочие удержания Ozon (без рекламы)">Услуги площадки</th>
-                <th className="r">Реклама</th>
+                <th className="r" title={cabinet === 'licio' ? undefined : 'Ozon — по дню расхода из рекламной статистики. При отсутствии статистики за день используются начисления.'}>Реклама</th>
                 <th className="r" title="Выручка минус услуги Ozon и реклама">К перечислению</th>
                 <th className="r" title="Себестоимость выкупленного (без самовыкупов)">Себестоимость</th>
                 {showTax && <th className="r" title="Ставка — из «P&L» каждого магазина, от оплаты покупателя">Налог</th>}
@@ -275,7 +276,9 @@ export default function ShopsSummary({ active, cabinet }) {
             </table>
           </div>
           <div className="a-hint" style={{ padding: '8px 14px 12px' }}>
-            Ozon — по начислениям, как в «P&L» каждого магазина; WB — по ежедневному отчёту реализации. Финансовые итоги включают только дни, за которые получен отчёт. За последние 1–2 дня Ozon начисления ещё не провёл — там реклама из кабинета, а выручка может быть неполной.
+            {cabinet === 'licio'
+              ? 'Ozon — по начислениям, как в «P&L» каждого магазина; WB — по ежедневному отчёту реализации. Финансовые итоги включают только дни, за которые получен отчёт. За последние 1–2 дня Ozon начисления ещё не провёл — там реклама из кабинета, а выручка может быть неполной.'
+              : 'Ozon — выкупы и услуги по начислениям, реклама по дню расхода, как в «Аналитике продаж». В «P&L» реклама отражается по дню начисления. WB — по ежедневному отчёту реализации. За последние дни начисления могут быть неполными.'}
             Расходы {pct ? 'в % от выручки своей строки — магазины сравниваются напрямую' : 'в рублях'}. Сравнение с прошлым периодом той же длины.
           </div>
         </div>

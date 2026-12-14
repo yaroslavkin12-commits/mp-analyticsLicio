@@ -156,7 +156,7 @@ function SharePanel({ markets, shops, scope, category, dates, buckets, gran, Sta
   const prior = sum(lines.map(g => g.prev));
   return <section className="a-card s-card">
     <div className="a-bar">
-      <b>Доли</b>
+      <b>Доли{category ? ' · ' + labelOf(category) : ''}</b>
       <nav className="sales-market-breadcrumb" aria-label="Уровень долей">
         <button type="button" className="a-btn ghost" onClick={() => jump(scope === 'all' ? {} : { platform:scope })}>
           {scope === 'all' ? 'Площадки' : 'Кабинеты ' + marketName(scope)}
@@ -349,23 +349,32 @@ function CategoriesByPeriod({ shops, dates, buckets, gran, category, onCategory 
 }
 
 export default function SalesMarkets({ scope, search, setSearch, dateFrom, dateTo, setDateRange, gran, setGran, control, active, StackChart, bucketsOf }) {
-  const [data,setData] = useState(null);
+  const [report,setReport] = useState({ key:null,data:null,error:null });
   const [category,setCategory] = useState('');
   const [metric,setMetric] = useState('revenue');
   const [grouping,setGrouping] = useState('platform');
-  const [status,setStatus] = useState({ loading:true,error:null });
   const [retry,setRetry] = useState(0);
   const tip = useTip();
+  const hideTip = tip.hide;
+  const requestKey = JSON.stringify([scope,dateFrom,dateTo,search,category,retry]);
+  const loading = report.key !== requestKey;
+  const data = loading || report.error ? null : report.data;
+  const error = loading ? null : report.error;
   useEffect(() => {
     if (!active) return undefined;
-    const controller = new AbortController();
-    setStatus({ loading:true,error:null });
+    hideTip();
+    let controller;
     async function refresh(background) {
+      controller?.abort();
+      const request = new AbortController();
+      controller = request;
       try {
-        const response = await getSalesMarkets({ dateFrom,dateTo,search,category,market:scope,layout:'full' },controller.signal);
-        if (!controller.signal.aborted) { setData(response.data.data); setStatus({ loading:false,error:null }); }
-      } catch (error) {
-        if (!background && !controller.signal.aborted) setStatus({ loading:false,error:error.response?.data?.error || error.message });
+        const response = await getSalesMarkets({ dateFrom,dateTo,search,category,market:scope,layout:'full' },request.signal);
+        if (!request.signal.aborted) setReport({ key:requestKey,data:response.data.data,error:null });
+      } catch (err) {
+        if (!background && !request.signal.aborted) {
+          setReport(previous => ({ ...previous,key:requestKey,error:err.response?.data?.error || err.message }));
+        }
       }
     }
     const timer = setTimeout(() => refresh(false),search ? 240 : 0);
@@ -373,8 +382,8 @@ export default function SalesMarkets({ scope, search, setSearch, dateFrom, dateT
       const today = new Date().toLocaleDateString('en-CA',{ timeZone:'Europe/Moscow' });
       if (!document.hidden && dateFrom <= today && dateTo >= today) refresh(true);
     },15*60*1000);
-    return () => { clearTimeout(timer); clearInterval(update); controller.abort(); };
-  },[scope,search,dateFrom,dateTo,category,retry,active]);
+    return () => { clearTimeout(timer); clearInterval(update); controller?.abort(); };
+  },[scope,search,dateFrom,dateTo,category,requestKey,active,hideTip]);
   const { markets, shops, overall, buckets, graphs } = useMemo(() => {
     if (!data) return {};
     const { dates } = data;
@@ -387,7 +396,7 @@ export default function SalesMarkets({ scope, search, setSearch, dateFrom, dateT
     const groups = scope === 'all' && grouping === 'platform' ? markets : [{ id:'total',name:'Итого',color:'var(--a-accent)',stats:overall }];
     return { markets,shops,overall,buckets,graphs:groups.map(g => graphGroup({ key:g.id,name:g.name,color:g.color,daily:g.stats.values },buckets)) };
   },[data,scope,gran,grouping,bucketsOf]);
-  const categories = data?.categories || [];
+  const categories = report.data?.categories || [];
   const childrenOf = parent => categories.filter(path => childOf(path,parent)).map(labelOf);
   const ready = shops?.some(s => s.daily);
   const partial = shops?.some(s => !s.daily || s.daily.some(d => d.slice(0,4).some(v => !Number.isFinite(v))));
@@ -400,12 +409,12 @@ export default function SalesMarkets({ scope, search, setSearch, dateFrom, dateT
         <DateRangePicker from={dateFrom} to={dateTo} onChange={setDateRange} />
         {control}
       </div>
-      {!!categories.length && <CategoryNav tops={childrenOf('')} value={category} onChange={setCategory} childrenOf={childrenOf} />}
+      {(category || categories.length > 0) && <CategoryNav tops={childrenOf('')} value={category} onChange={setCategory} childrenOf={childrenOf} />}
     </div>
-    {status.error && <div className="a-empty" role="alert">{status.error} <button className="a-btn" onClick={() => setRetry(v => v+1)}>Повторить</button></div>}
-    {status.loading && <div className="a-hint" role="status">Загружаем данные кабинетов…</div>}
-    {data && !status.loading && !status.error && !ready && <div className="a-empty">Данные выбранных кабинетов недоступны. <button className="a-btn" onClick={() => setRetry(v => v+1)}>Повторить</button></div>}
-    {ready && !status.loading && !status.error && (shops.some(s => s.matched) ? <>
+    {error && <div className="a-empty" role="alert">{error} <button className="a-btn" onClick={() => setRetry(v => v+1)}>Повторить</button></div>}
+    {loading && <div className="a-hint" role="status">Загружаем данные кабинетов…</div>}
+    {data && !ready && <div className="a-empty">Данные выбранных кабинетов недоступны. <button className="a-btn" onClick={() => setRetry(v => v+1)}>Повторить</button></div>}
+    {ready && (shops.some(s => s.matched) ? <>
       {partial && <div className="a-hint sales-market-coverage">Часть данных за выбранный период ещё недоступна. Итоги включают загруженные дни и кабинеты.</div>}
       <div className="a-kpis s-kpis sales-market-kpis">
         {KPI.map(item => Array.isArray(item[0]) ? <div className="a-kpi s-roi-kpi" key={item[0][0]}>

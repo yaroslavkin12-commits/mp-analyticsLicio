@@ -65,3 +65,23 @@ test('Предельные цены выкупов сохраняют дни п�
   const raw={dates:['2026-12-01','2026-12-02'],buyoutPrices:[[0,0,1000,1],[0,1,-1200,-1]]};
   assert.deepEqual(sliceReport(raw,'2026-12-02','2026-12-02').buyoutPrices,[[0,0,-1200,-1]]);
 });
+
+test('История Ozon использует рекламу чехлов по дням расхода и сохраняет начисления за дни без статистики', async () => {
+  const { historyRange } = await at('lib/shopsHistory.js');
+  const { buyoutPnlTotals } = await at('lib/pnlCalc.js');
+  const dates = ['2026-12-01', '2026-12-02'];
+  const category = 'Чехлы / Чехлы на сиденья';
+  const pnl = {
+    dates, articles: [{ o:'C', cat:category }, { o:'U', cat:'Утеплители' }],
+    buckets: ['sale', 'ads'], rows: [[0,0,0,8000,1], [1,0,0,2000,1], [0,1,0,8000,1]],
+    noSku: [[0,1,-5000], [1,1,-1000]], ads: [[0,0,300], [1,0,1700]], adNoSku: [0,0],
+    cost: [0,0], available: { mn:dates[0], mx:dates[1] },
+  };
+  const coverage = { finance:{ from:dates[0], to:dates[1] }, ads:{ from:dates[0], to:dates[1] } };
+  const totals = historyRange({ pnl,category,dailyAds:true,tax:0 }, dates[0], dates[1], coverage);
+  const expected = buyoutPnlTotals(pnl, { tax:0,groupOf:a=>a.cat }).byGroup[category];
+  assert.equal(totals.ads, -450);
+  assert.equal(totals.payout, expected.payout);
+  assert.equal(totals.payActual, 7775);
+  assert.equal(historyRange({ pnl,category,tax:0 }, dates[0], dates[1], coverage).payActual, 7550);
+});
