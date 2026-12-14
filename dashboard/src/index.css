@@ -35,6 +35,7 @@ button{font-family:inherit;cursor:pointer}
 
 /* Отступ страницы раздела */
 .app-page{padding:18px}
+.app-page.app-page-fbs{padding:0}
 
 /* ───────────── Телефон (≤ 760px). На компьютере ничего из этого не действует. ───────────── */
 @media (max-width:760px){

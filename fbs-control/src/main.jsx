@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowDownToLine, ArrowLeft, ArrowRight, CalendarDays, Check, ChevronRight,
-  CircleAlert, ClipboardList, Clock3, DatabaseBackup, FlaskConical, History, ListChecks, Package, RefreshCw,
+  CircleAlert, ClipboardList, Clock3, DatabaseBackup, FlaskConical, History, ListChecks, LogOut, Maximize, Minimize, Package, RefreshCw,
   Search, Settings, SlidersHorizontal, ShieldAlert, Truck, Warehouse, X } from 'lucide-react'
 import './style.css'
 
@@ -246,13 +246,11 @@ function Modal({ title, children, close }) {
 
 const embedded = window.location.pathname.startsWith('/api/fbs-operations/')
 const api = embedded ? '/api/fbs-operations/api/' : '/api/'
-const modeStorage = embedded ? 'fbs-operations-mode' : 'fbs-mode'
+const modeStorage = 'fbs-mode'
 
 function App() {
-  const [mode, setMode] = useState(() => {
-    const saved = localStorage.getItem(modeStorage)
-    return ['real', 'demo'].includes(saved) ? saved : embedded ? 'real' : 'demo'
-  })
+  const [mode, setMode] = useState(() => embedded || localStorage.getItem(modeStorage) === 'real' ? 'real' : 'demo')
+  const [hostLayout, setHostLayout] = useState(null)
   const [accountId, setAccount] = useState('defly')
   const [tab, setTab] = useState('postings')
   const [revision, setRevision] = useState(0)
@@ -265,6 +263,21 @@ function App() {
   const rootData = useData(api + mode, revision)
   const meta = useData(base, revision)
   const refresh = () => setRevision(x => x + 1)
+  useEffect(() => {
+    if (!embedded || window.parent === window) return
+    const receive = event => {
+      if (event.origin !== window.location.origin || event.source !== window.parent) return
+      if (event.data?.type === 'fbs:layout') {
+        setHostLayout({ fullWidth: event.data.fullWidth === true, onlyFbs: event.data.onlyFbs === true })
+      }
+      if (event.data?.type === 'fbs:logout-error') {
+        setMessage({ text: event.data.error, tone: 'danger' })
+      }
+    }
+    window.addEventListener('message', receive)
+    window.parent.postMessage({ type: 'fbs:ready' }, window.location.origin)
+    return () => window.removeEventListener('message', receive)
+  }, [])
   useEffect(() => {
     const timer = setInterval(() => setRevision(x => x + 1), meta.data?.account.busy ? 2000 : 10000)
     return () => clearInterval(timer)
@@ -339,12 +352,17 @@ function App() {
           onClick={() => mutate(base + '/sync', {}, mode === 'demo' ? 'Демонстрационные данные обновлены' : 'Запущено обновление')}>Обновить</IconButton>
       </div>
     </header>
-    <div className="nav-row">
+    <div className={hostLayout ? "nav-row nav-row-hosted" : "nav-row"}>
       <nav aria-label="Разделы">{tabs.map(([id, title, Icon]) => <button key={id} onClick={() => setTab(id)}
         className={tab === id ? 'selected' : ''} aria-current={tab === id ? 'page' : undefined}><Icon size={17}/>{title}</button>)}</nav>
-      <div className="mode"><FlaskConical size={16}/><select aria-label="Режим данных" value={mode} onChange={e => switchMode(e.target.value)}>
+      {!embedded && <div className="mode"><FlaskConical size={16}/><select aria-label="Режим данных" value={mode} onChange={e => switchMode(e.target.value)}>
         <option value="demo">Демонстрационный режим</option><option value="real">Рабочие данные</option>
-      </select></div>
+      </select></div>}
+      {hostLayout && <IconButton
+        icon={hostLayout.onlyFbs ? LogOut : hostLayout.fullWidth ? Minimize : Maximize}
+        onClick={() => window.parent.postMessage({ type: hostLayout.onlyFbs ? 'fbs:logout' : 'fbs:toggle-layout' }, window.location.origin)}>
+        {hostLayout.onlyFbs ? 'Выйти' : hostLayout.fullWidth ? 'Показать меню' : 'На весь экран'}
+      </IconButton>}
     </div>
     <main>
       {meta.error && <Banner tone="danger">{meta.error}</Banner>}

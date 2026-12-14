@@ -114,6 +114,9 @@ function Workspace() {
   useAccessActivity(page, cabinet);
   const isMobile = useIsMobile();
   const [drawer, setDrawer] = useState(false);
+  const [fbsExpanded, setFbsExpanded] = useState(false);
+  const fbsOnly = scope?.fbsOnly === true;
+  const fullFbs = page === 'fbsOperations' && canUseFbs(access) && (fbsOnly || fbsExpanded);
   const [theme, setTheme] = useState(() => {
     try { return localStorage.getItem(THEME_KEY) || 'dark'; } catch(e) { return 'dark'; }
   });
@@ -166,12 +169,12 @@ function Workspace() {
 
   return (
     <div className={`app-root ${isMobile ? 'is-mobile' : ''}`} style={{ display:'flex', height:'100vh', overflow:'hidden' }}>
-      {isMobile ? (drawer && <>
+      {!fullFbs && (isMobile ? (drawer && <>
         <div className="m-drawer-bg" onClick={() => setDrawer(false)} />
         <div className="m-drawer"><Sidebar mobile page={page} setPage={id => { setPage(id); setDrawer(false); }} theme={theme} setTheme={setTheme} cabinet={cabinet} setCabinet={c => { setCabinet(c); setDrawer(false); }}/></div>
-      </>) : <Sidebar page={page} setPage={setPage} theme={theme} setTheme={setTheme} cabinet={cabinet} setCabinet={setCabinet}/>}
+      </>) : <Sidebar page={page} setPage={setPage} theme={theme} setTheme={setTheme} cabinet={cabinet} setCabinet={setCabinet}/>)}
       <div style={{ flex:1, display:'flex', flexDirection:'column', overflow:'hidden', minWidth:0 }}>
-        {isMobile && (
+        {isMobile && !fullFbs && (
           <div className="m-topbar">
             <button type="button" className="m-burger" onClick={() => setDrawer(true)} aria-label="Меню">☰</button>
             <span className="m-title">{navLabel(cabinet, page)}</span>
@@ -198,13 +201,15 @@ function Workspace() {
             const P = scope && id === 'discounts' && !isWbCabinet(cabinet) ? SoinvestCats : PAGES[id];
             const on = id === page;
             return (
-              <div key={(id === 'fbsOperations' ? 'global' : cabinet) + ':' + id + ':' + (pageGen[id] || 0)} aria-hidden={!on} className="app-page" style={{
+              <div key={(id === 'fbsOperations' ? 'global' : cabinet) + ':' + id + ':' + (pageGen[id] || 0)} aria-hidden={!on} className={id === 'fbsOperations' ? 'app-page app-page-fbs' : 'app-page'} style={{
                 position:'absolute', inset:0, overflow:'auto',
                 visibility: on ? 'visible' : 'hidden', zIndex: on ? 1 : 0, pointerEvents: on ? 'auto' : 'none',
               }}>
                 {cabinet === 'licio' && !['settings', 'notifications', 'calculator', 'fbsOperations'].includes(id) && <div style={{padding:'8px 20px 0',fontSize:12,color:'var(--text2)'}}>Ozon · данные кабинета Licio</div>}
                 <PageBoundary>
-                  <P page={id} platform={platform} cabinet={SHARED_PAGES[id] && isDeflyLike(cabinet) ? SHARED_PAGES[id] : cabinet} active={on}/>
+                  {id === 'fbsOperations'
+                    ? <FbsOperations active={on} fullWidth={fullFbs} onlyFbs={fbsOnly} setExpanded={setFbsExpanded}/>
+                    : <P page={id} platform={platform} cabinet={SHARED_PAGES[id] && isDeflyLike(cabinet) ? SHARED_PAGES[id] : cabinet} active={on}/>}
                 </PageBoundary>
               </div>
             );

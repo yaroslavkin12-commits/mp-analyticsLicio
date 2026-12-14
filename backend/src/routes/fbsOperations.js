@@ -13,7 +13,7 @@ router.use((req, res) => {
   if (!canUseFbs(req)) return fail(403, 'Нет доступа к FBS Control');
 
   const path = req.url.split('?')[0];
-  const api = /^\/api\/(?:real|demo)(?:\/[a-zA-Z0-9_.~:%-]+)*$/.test(path);
+  const api = /^\/api\/real(?:\/[a-zA-Z0-9_.~:%-]+)*$/.test(path);
   const asset = /^\/assets\/[a-zA-Z0-9_.-]+\.(?:js|css)$/.test(path);
   const method = req.method;
   if (!(method === 'GET' || method === 'HEAD' || method === 'POST' && api) ||

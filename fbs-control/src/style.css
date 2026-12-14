@@ -191,6 +191,8 @@ tbody tr:hover td { background: #f6f9ff; }
 @media(max-width: 680px) {
   .top, .nav-row { padding-inline: 10px; flex-wrap: wrap; height: auto; min-height: 54px; }.top { gap: 8px; }.sync > span:not(.dot), .sync .dot { display:none; }
   nav { overflow-x: auto; max-width: 100%; flex: 1 1 100%; }.nav-row { padding-bottom: 5px; gap: 2px; } nav button { font-size: 12px; min-height: 39px; }
+  .nav-row-hosted nav { min-width: 0; flex: 1 1 0; }
+  .nav-row-hosted > .button { flex-shrink: 0; padding-inline: 8px; }
   main { padding: 16px 10px; }.page-title, .list-title, .section-title { flex-wrap: wrap; }.title-meta { display: none; }
   .settings-layout { grid-template-columns: 1fr; }.stats { grid-template-columns: repeat(2,1fr); }.search { width: 100%; }.search input { width: 100%; }.list-filters .row-actions { flex-wrap: wrap; }
 }

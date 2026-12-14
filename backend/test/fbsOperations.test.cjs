@@ -52,6 +52,7 @@ test('FBS Control проверяет сессию и отдельное прав
     assert.equal((await get('/api/fbs-operations/api/real', user)).status, 403);
   }
   assert.equal(calls.length, 0);
+  assert.equal((await get('/api/fbs-operations/api/demo', 'owner')).status, 404);
   for (const user of ['owner', 'worker', 'both']) {
     const response = await get('/api/fbs-operations/', user);
     assert.equal(await response.text(), 'FBS Control');

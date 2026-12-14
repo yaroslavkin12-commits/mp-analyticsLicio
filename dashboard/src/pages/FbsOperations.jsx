@@ -1,10 +1,38 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { authLogout } from '../api';
 
 const url = '/api/fbs-operations/';
 
-export default function FbsOperations({ active }) {
+export default function FbsOperations({ active, fullWidth, onlyFbs, setExpanded }) {
+  const iframe = useRef(null);
   const [status, setStatus] = useState({ loading: true });
   const [attempt, retry] = useState(0);
+
+  const [logoutError, setLogoutError] = useState('');
+  const sendLayout = useCallback(() => {
+    iframe.current?.contentWindow?.postMessage({ type:'fbs:layout', fullWidth, onlyFbs }, window.location.origin);
+  }, [fullWidth, onlyFbs]);
+  const logout = useCallback(async () => {
+    try {
+      await authLogout();
+      window.location.assign('/login');
+    } catch {
+      const error = 'Не удалось выйти. Попробуйте ещё раз.';
+      setLogoutError(error);
+      iframe.current?.contentWindow?.postMessage({ type:'fbs:logout-error', error }, window.location.origin);
+    }
+  }, []);
+  useEffect(() => {
+    const receive = event => {
+      if (event.origin !== window.location.origin || event.source !== iframe.current?.contentWindow) return;
+      if (event.data?.type === 'fbs:ready') sendLayout();
+      if (active && !onlyFbs && event.data?.type === 'fbs:toggle-layout') setExpanded(value => !value);
+      if (active && onlyFbs && event.data?.type === 'fbs:logout') logout();
+    };
+    window.addEventListener('message', receive);
+    sendLayout();
+    return () => window.removeEventListener('message', receive);
+  }, [active, onlyFbs, sendLayout, setExpanded, logout]);
 
   useEffect(() => {
     if (!active) return;
@@ -20,6 +48,8 @@ export default function FbsOperations({ active }) {
   }, [active, attempt]);
 
   if (status.ready) return <iframe
+    ref={iframe}
+    onLoad={sendLayout}
     title="FBS Control"
     src={url}
     style={{ display:'block', width:'100%', height:'100%', border:0, background:'#f3f5f8' }}
@@ -28,6 +58,9 @@ export default function FbsOperations({ active }) {
   return <section className="mpui" style={{ padding:24 }}>
     <h1>FBS Control</h1>
     <p role="status">{status.loading ? 'Открываем рабочие данные…' : status.error}</p>
+    {onlyFbs && <button className="a-btn ghost" type="button" onClick={logout}>Выйти</button>}
+    {logoutError && <p role="alert">{logoutError}</p>}
+    {!onlyFbs && fullWidth && <button className="a-btn ghost" type="button" onClick={() => setExpanded(false)}>Показать меню</button>}
     {status.error && <button className="a-btn" type="button" onClick={() => {
       setStatus({ loading:true });
       retry(value => value + 1);
