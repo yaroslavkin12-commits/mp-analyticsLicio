@@ -26,7 +26,7 @@ const parseCost = v => {
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : NaN;
 };
 
-export default function Costs({ cabinet, nav }) {
+export default function Costs({ cabinet, nav, headerAction }) {
   const readOnly=useReadOnly();
   const [assigning,setAssigning]=useState(null),[assignBusy,setAssignBusy]=useState(false);
   const [items, setItems] = useState([]);
@@ -184,7 +184,7 @@ export default function Costs({ cabinet, nav }) {
 
   return (
     <div className="mpui sa-costs">
-      <div className="page-sticky">
+      <div className={headerAction ? 'page-sticky products-header' : 'page-sticky'}>
       <div className="a-top">
         <h1>{nav ? 'Товары' : 'Себестоимость'}</h1>
         <ArtSearch value={search} onChange={setSearch} options={artOpts} style={{ minWidth: 220 }} />
@@ -197,6 +197,7 @@ export default function Costs({ cabinet, nav }) {
           <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" style={{ display: 'none' }} onChange={onFile} />
         </span>
       </div>
+      {headerAction}
       </div>
 
       {!readOnly&&<div className="c-note">

@@ -20,14 +20,18 @@ input,select{background:var(--surface2);color:var(--text);border:1px solid var(-
 input:focus,select:focus{border-color:var(--accent-wb)}
 button{font-family:inherit;cursor:pointer}
 
-.sidebar-logout{display:flex;align-items:center;gap:9px;width:100%;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:var(--text2);font-size:13px;text-align:left;white-space:nowrap}
-.sidebar-logout:hover,.sidebar-logout:focus-visible{background:var(--surface2);color:var(--text)}
-.sidebar-logout:disabled{opacity:.6;cursor:wait}
-.sidebar-logout-error{padding:4px;color:var(--danger);font-size:11px}
-
 /* Закреплённая шапка раздела (название, даты, фильтры) — остаётся сверху при прокрутке. */
 .page-sticky{position:sticky;top:-18px;z-index:30;background:var(--bg);margin:-18px -18px 16px;padding:18px 18px 12px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:10px}
 .mpui > .page-sticky{margin-bottom:0}
+
+.products-header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:start}
+.products-header-action{display:grid;justify-items:end;gap:4px}
+.products-header-action .a-btn{display:inline-flex;align-items:center;gap:7px}
+.products-header-action [role="alert"]{max-width:180px;color:var(--text2);font-size:12px;text-align:right}
+@media (max-width:760px){
+  .products-header{grid-template-columns:minmax(0,1fr)}
+  .products-header-action{grid-row:1;justify-self:end}
+}
 
 /* Артикулы: клик — карточка на маркетплейсе, ⧉ — копировать (lib/artLinks.js) */
 .art-link{cursor:pointer}

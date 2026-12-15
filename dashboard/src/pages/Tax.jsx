@@ -3,7 +3,7 @@ import { useTaxSettings, storeTaxSettings, loadTaxSettings } from '../lib/taxSet
 import { shopOf } from '../lib/cabinets';
 import './ads2.css';
 
-export default function Tax({ cabinet, nav }) {
+export default function Tax({ cabinet, nav, headerAction }) {
   const settings = useTaxSettings(cabinet);
   const [enabled, setEnabled] = useState(true), [rate, setRate] = useState('6');
   const [busy, setBusy] = useState(false), [message, setMessage] = useState('');
@@ -16,7 +16,10 @@ export default function Tax({ cabinet, nav }) {
     finally { setBusy(false); }
   }
   return <div className="mpui" style={{ padding: 20 }}>
-    <div className="a-bar"><h2 style={{ margin: 0 }}>Товары</h2>{nav}</div>
+    <div className={headerAction ? 'products-header' : undefined}>
+      <div className="a-bar"><h2 style={{ margin: 0 }}>Товары</h2>{nav}</div>
+      {headerAction}
+    </div>
     <div className="a-card" style={{ padding: 22, maxWidth: 760 }}>
       <h3 style={{ marginTop: 0 }}>Налог · {shopOf(cabinet)?.label || cabinet}</h3>
       <p>Настройка действует во всех расчётах выбранного магазина и сохраняется на сервере для всех компьютеров.</p>

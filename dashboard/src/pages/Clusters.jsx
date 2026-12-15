@@ -27,7 +27,7 @@ function Art({ x, mark, children }) {
   );
 }
 
-export default function Clusters({ cabinet, nav }) {
+export default function Clusters({ cabinet, nav, headerAction }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState('');
   const [view, setView] = useState('check');
@@ -154,13 +154,14 @@ export default function Clusters({ cabinet, nav }) {
 
   return (
     <div className="mpui">
-      <div className="page-sticky">
+      <div className={headerAction ? 'page-sticky products-header' : 'page-sticky'}>
         <div className="a-top">
           <h1>Товары</h1>
             <input className="a-input" placeholder="Артикул или модель" value={q} onChange={e => setQ(e.target.value)} style={{ minWidth: 220 }} />
           {nav}
           <span className="a-hint" style={{ margin: 0 }}>{d ? (d.source === 'wb' ? 'склейки — объединённые карточки WB, обновляются из каталога' : d.source === 'ozon' ? 'склейки — объединённые карточки Ozon, обновляются раз в сутки' : 'склейки — из ручного списка; обновите скрипт в таблице, чтобы брать их с Ozon') : ''}</span>
         </div>
+        {headerAction}
       </div>
       {err && <div className="c-msg bad" style={{ margin: '10px 0' }}>{err}</div>}
       {!d && !err && <div className="a-empty" style={{ padding: 40, textAlign: 'center' }}>Загрузка…</div>}
