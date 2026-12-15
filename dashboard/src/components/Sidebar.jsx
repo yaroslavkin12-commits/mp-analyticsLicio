@@ -6,7 +6,7 @@ import { useAccess } from '../lib/AccessContext';
 export { navLabel };
 import { getAdsCabinets, authLogout } from '../api';
 import { Store, TrendingUp, Activity, ShoppingCart, Target, Receipt, ChartColumn, CalendarRange, Map as MapIcon, Megaphone, Search, BadgePercent,
-  Warehouse, Scissors, PackageCheck, Layers, Tag, NotebookPen, Wallet, ScanSearch, Bell, Calculator, Boxes, Sun, Moon, ChevronsLeft, ChevronsRight, KeyRound, Truck } from 'lucide-react';
+  Warehouse, Scissors, PackageCheck, Layers, Tag, NotebookPen, Wallet, ScanSearch, Bell, Calculator, Boxes, Sun, Moon, ChevronsLeft, ChevronsRight, KeyRound, Truck, LogOut } from 'lucide-react';
 
 // Значки разделов меню в одном стиле для всех кабинетов.
 const ICONS = { access: KeyRound, summary: Store, sales: TrendingUp, rnp: Activity, orders: ShoppingCart, fbsControl: Truck, fbsOperations: Truck, plan: Target, check: Receipt, abc: ChartColumn,
@@ -23,6 +23,19 @@ function ShopMark({ shop, size = 28 }) {
 
 export default function Sidebar({ page, setPage, theme, setTheme, cabinet, setCabinet, mobile }) {
   const [open, setOpen] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
+  async function logout() {
+    setLeaving(true);
+    setLogoutError('');
+    try {
+      await authLogout();
+      window.location.replace('/login');
+    } catch {
+      setLogoutError('Не удалось выйти. Попробуйте ещё раз.');
+      setLeaving(false);
+    }
+  }
   // Свёрнутое меню — только значки (помнится в браузере).
   const [miniPref, setMini] = useState(() => { try { return localStorage.getItem('mp-side-mini') === '1'; } catch (e) { return false; } });
   const mini = miniPref && !mobile; // в мобильном меню всегда с подписями
@@ -129,6 +142,15 @@ export default function Sidebar({ page, setPage, theme, setTheme, cabinet, setCa
           </button>
         ))}
       </nav>
+      {user?.auth && <div style={{ padding: mini ? '4px 6px' : '4px 8px' }}>
+        <button className="sidebar-logout" type="button" aria-label="Выйти из аккаунта"
+          title={mini ? 'Выйти из аккаунта' : undefined} disabled={leaving} onClick={logout}
+          style={{ justifyContent: mini ? 'center' : 'flex-start' }}>
+          <LogOut size={mini ? 18 : 16} strokeWidth={1.75} aria-hidden="true" />
+          {!mini && (leaving ? 'Выходим…' : 'Выйти из аккаунта')}
+        </button>
+        {logoutError && <p className="sidebar-logout-error" role="alert">{mini ? 'Сбой выхода' : logoutError}</p>}
+      </div>}
       <div style={{ padding: mini ? '10px 6px' : '10px 12px', borderTop:'1px solid var(--border)', display:'flex', flexDirection: mini ? 'column' : 'row', alignItems:'center', gap:8 }}>
         <button onClick={() => setTheme(t => t === 'dark' ? 'light' : 'dark')} title="Переключить тему" style={{
           display:'flex', alignItems:'center', gap:8, padding:'7px 10px', borderRadius:8, border:'1px solid var(--border)',
@@ -136,9 +158,6 @@ export default function Sidebar({ page, setPage, theme, setTheme, cabinet, setCa
         }}>
           {lucide ? (theme === 'dark' ? <Sun size={15} strokeWidth={1.75} /> : <Moon size={15} strokeWidth={1.75} />) : <span style={{ fontSize:14 }}>{theme === 'dark' ? '☀️' : '🌙'}</span>}{!mini && (theme === 'dark' ? 'Светлая тема' : 'Тёмная тема')}
         </button>
-        {scope?.fbsOnly && <button type="button" className="a-btn ghost" onClick={async () => {
-          try { await authLogout(); window.location.assign('/login'); } catch { window.alert('Не удалось выйти. Попробуйте ещё раз.'); }
-        }}>Выйти</button>}
         {!mobile && !scope?.fbsOnly && <button onClick={() => setMini(m => !m)} title={mini ? 'Развернуть меню' : 'Свернуть меню — оставить только значки'} style={{
           marginLeft: mini ? 0 : 'auto', padding:'6px 8px', borderRadius:8, border:'1px solid var(--border)', background:'transparent',
           color:'var(--text2)', fontSize:13, cursor:'pointer', lineHeight:1, display:'flex', alignItems:'center',
