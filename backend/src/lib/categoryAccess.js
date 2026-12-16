@@ -200,8 +200,7 @@ function projection(path, data, ctx) {
   if (['/promo/transit','/sales/skus'].includes(path)) return filterMap(data,ctx);
   if (path === '/promo/order') return (data || []).filter(o => ctx.allowed.has(String(o)));
   if (path === '/promo/events') return require('./scopedAdEvents').scopedAdEvents(data, ctx.allowed);
-  if (path === '/pricelog/dynamics') return { ...pick(data,['from','to','days','gapDays']), items: filterMap(data.items,ctx),
-    ...(data.orderPrices ? { orderPrices: filterMap(data.orderPrices, ctx) } : {}) };
+  if (path === '/pricelog/dynamics') return { ...pick(data,['from','to','days']), items: filterMap(data.items,ctx) };
   if (path === '/sales/builder-templates') {
     if (data?._categoryFiltered !== true) throw Error('Нужен личный шаблон сотрудника');
     return {templates:data.templates ?? null};

@@ -29,8 +29,6 @@ const PRICE_ROWS = [
   { key: 'clientPrice', label: 'Цена клиента, ₽', fmt: 'money', good: 'down',
     hint: 'Цена покупателя с Ozon-картой. Среднее по замерам дня и выбранным артикулам. Итого — среднее по дням с данными.' },
 ];
-const ORDER_PRICE_ROW = { key: 'orderPrice', label: 'Цена в заказах Ozon, ₽/шт.', fmt: 'money',
-  hint: 'Средняя цена единицы в отправлениях Ozon за 13–15 декабря. Отмены и самовыкупы исключены. Итого — среднее по дням с данными.' };
 const average = values => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
 const ROWS = [
   { block: 'Заказы', tone: 'rev' },
@@ -182,16 +180,15 @@ export default function AvgCheck({ cabinet }) {
     if (!showPrices || prices?.period !== pricePeriod || !prices.rows) return {};
     const offers = new Set(cats.arts.filter(a => inPath(a, sel) && matchQ(a, q) && grp.test(a)).map(a => a.o));
     const index = new Map(dates.map((date, i) => [date, i]));
-    const sums = [new Float64Array(n), new Float64Array(n), new Float64Array(n)];
-    const counts = [new Uint32Array(n), new Uint32Array(n), new Uint32Array(n)];
-    for (const [offer, date, seller, client, orderPrice, orderQty] of prices.rows) {
+    const sums = [new Float64Array(n), new Float64Array(n)];
+    const counts = [new Uint32Array(n), new Uint32Array(n)];
+    for (const [offer, date, seller, client] of prices.rows) {
       const i = index.get(date);
       if (i === undefined || !offers.has(offer)) continue;
       if (Number.isFinite(seller) && seller > 0) { sums[0][i] += seller; counts[0][i]++; }
       if (Number.isFinite(client) && client > 0) { sums[1][i] += client; counts[1][i]++; }
-      if (orderQty > 0) { sums[2][i] += orderPrice * orderQty; counts[2][i] += orderQty; }
     }
-    return Object.fromEntries(['sellerPrice', 'clientPrice', 'orderPrice'].map((key, k) => [
+    return Object.fromEntries(['sellerPrice', 'clientPrice'].map((key, k) => [
       key, dates.map((_, i) => counts[k][i] ? sums[k][i] / counts[k][i] : null),
     ]));
   }, [prices, pricePeriod, showPrices, cats.arts, dates, n, sel, q, grp.test]);
@@ -233,7 +230,6 @@ export default function AvgCheck({ cabinet }) {
   const vals = { ...dailyPrices }, totals = {};
   for (const [key, values] of Object.entries(dailyPrices)) totals[key] = average(values.filter(Number.isFinite));
   for (const r of ROWS) if (r.key) { vals[r.key] = all.map(i => metricsOf(S, [i])[r.key]); totals[r.key] = T[r.key]; }
-  const priceRows = totals.orderPrice == null ? PRICE_ROWS : [...PRICE_ROWS, ORDER_PRICE_ROW];
 
   const cols = [
     { key: 'oQty', label: 'Заказано, шт', fmt: 'int' },
@@ -277,7 +273,7 @@ export default function AvgCheck({ cabinet }) {
       <div className="a-card">
         <div className="a-bar" style={{ padding: '12px 14px 8px' }}><b style={{ fontSize: 14 }}>По дням</b></div>
         {showPrices && prices?.period === pricePeriod && prices.error && <div className="a-hint" role="status" style={{ padding: '0 14px 8px' }}>Не удалось загрузить дневные цены.</div>}
-        <RowsTable dates={dates} rows={showPrices ? [...priceRows, ...ROWS] : ROWS} vals={vals} totals={totals} firstCol="Показатель" />
+        <RowsTable dates={dates} rows={showPrices ? [...PRICE_ROWS, ...ROWS] : ROWS} vals={vals} totals={totals} firstCol="Показатель" />
       </div>
       {tip.node}
     </div>
