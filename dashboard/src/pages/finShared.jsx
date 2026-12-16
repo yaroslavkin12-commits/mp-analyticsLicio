@@ -95,16 +95,18 @@ export function RowsTable({ dates, rows, vals, totals, firstCol = 'Статья'
             const v = vals[row.key] || [];
             const nums = [...v].filter(x => x !== null && x !== undefined && Number.isFinite(x));
             const min = nums.length ? Math.min(...nums) : 0, max = nums.length ? Math.max(...nums) : 0;
+            const estimateHint = 'Использована цена из отправлений Ozon за день сбоя.';
             return (
               <tr key={row.key} className={`${row.sub ? 'sub' : ''} ${row.strong ? 'f-strong' : ''}`}>
                 <td className="lbl" title={row.hint || row.label} data-hint={row.hint ? 1 : undefined}>{row.sub ? '— ' : ''}{row.label}</td>
                 <td className={`tot ${onCell && clickable && clickable.has(row.key) ? 'f-click' : ''}`} onClick={onCell && clickable && clickable.has(row.key) ? () => onCell(row.key, null) : undefined}
-                  title={onCell && clickable && clickable.has(row.key) ? 'Из чего состоит — нажмите' : undefined}>{fmtBy(totals[row.key], row.fmt)}</td>
+                  title={row.estimated?.size ? estimateHint : onCell && clickable && clickable.has(row.key) ? 'Из чего состоит — нажмите' : undefined}>{row.estimated?.size ? '≈ ' : ''}{fmtBy(totals[row.key], row.fmt)}</td>
                 {dates.map((d, i) => {
                   const x = v[i];
                   const can = onCell && clickable && clickable.has(row.key) && x;
+                  const estimated = row.estimated?.has(i);
                   return <td key={d} style={{ background: heatColor(x, min, max, row.good || 'neutral') }} className={`${row.signed && x < 0 ? 'f-neg' : ''} ${can ? 'f-click' : ''}`}
-                    onClick={can ? () => onCell(row.key, i) : undefined} title={can ? 'Из чего состоит — нажмите' : undefined}>{fmtBy(x, row.fmt)}</td>;
+                    onClick={can ? () => onCell(row.key, i) : undefined} title={estimated ? estimateHint : can ? 'Из чего состоит — нажмите' : undefined}>{estimated ? '≈ ' : ''}{fmtBy(x, row.fmt)}</td>;
                 })}
               </tr>
             );

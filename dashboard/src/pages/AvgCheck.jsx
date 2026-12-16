@@ -182,15 +182,18 @@ export default function AvgCheck({ cabinet }) {
     const index = new Map(dates.map((date, i) => [date, i]));
     const sums = [new Float64Array(n), new Float64Array(n)];
     const counts = [new Uint32Array(n), new Uint32Array(n)];
-    for (const [offer, date, seller, client] of prices.rows) {
+    const estimated = new Set();
+    for (const [offer, date, seller, client, sellerFromOrders] of prices.rows) {
       const i = index.get(date);
       if (i === undefined || !offers.has(offer)) continue;
       if (Number.isFinite(seller) && seller > 0) { sums[0][i] += seller; counts[0][i]++; }
       if (Number.isFinite(client) && client > 0) { sums[1][i] += client; counts[1][i]++; }
+      if (sellerFromOrders) estimated.add(i);
     }
-    return Object.fromEntries(['sellerPrice', 'clientPrice'].map((key, k) => [
+    const values = Object.fromEntries(['sellerPrice', 'clientPrice'].map((key, k) => [
       key, dates.map((_, i) => counts[k][i] ? sums[k][i] / counts[k][i] : null),
     ]));
+    return { values, estimated };
   }, [prices, pricePeriod, showPrices, cats.arts, dates, n, sel, q, grp.test]);
   const all = dates.map((_, i) => i);
   // Последние 7 полных дней против 7 до них.
@@ -227,8 +230,9 @@ export default function AvgCheck({ cabinet }) {
   const sc = niceScale(allV.length ? Math.min(...allV) : 0, allV.length ? Math.max(...allV) : 1, true);
   series.forEach(s => { s.scale = sc; });
 
-  const vals = { ...dailyPrices }, totals = {};
-  for (const [key, values] of Object.entries(dailyPrices)) totals[key] = average(values.filter(Number.isFinite));
+  const vals = { ...dailyPrices.values }, totals = {};
+  for (const [key, values] of Object.entries(vals)) totals[key] = average(values.filter(Number.isFinite));
+  const priceRows = PRICE_ROWS.map(row => row.key === 'sellerPrice' ? { ...row, estimated: dailyPrices.estimated } : row);
   for (const r of ROWS) if (r.key) { vals[r.key] = all.map(i => metricsOf(S, [i])[r.key]); totals[r.key] = T[r.key]; }
 
   const cols = [
@@ -273,7 +277,7 @@ export default function AvgCheck({ cabinet }) {
       <div className="a-card">
         <div className="a-bar" style={{ padding: '12px 14px 8px' }}><b style={{ fontSize: 14 }}>По дням</b></div>
         {showPrices && prices?.period === pricePeriod && prices.error && <div className="a-hint" role="status" style={{ padding: '0 14px 8px' }}>Не удалось загрузить дневные цены.</div>}
-        <RowsTable dates={dates} rows={showPrices ? [...PRICE_ROWS, ...ROWS] : ROWS} vals={vals} totals={totals} firstCol="Показатель" />
+        <RowsTable dates={dates} rows={showPrices ? [...priceRows, ...ROWS] : ROWS} vals={vals} totals={totals} firstCol="Показатель" />
       </div>
       {tip.node}
     </div>

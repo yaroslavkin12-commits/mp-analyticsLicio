@@ -22,8 +22,8 @@ test('Все замеры дня учитываются: 100, 100, 160 дают 
   let sellerSum = 0, sellerCount = 0, clientSum = 0, clientCount = 0;
   const context = { module: { exports: {} }, require: () => ({ query: async (sql, params) => {
     if (sql.startsWith('INSERT')) {
-      sellerSum += params[2]; sellerCount += params[3];
-      clientSum += params[4]; clientCount += params[5];
+      sellerSum += params[3]; sellerCount += params[4];
+      clientSum += params[5]; clientCount += params[6];
     }
     return [];
   } }) };
@@ -32,4 +32,24 @@ test('Все замеры дня учитываются: 100, 100, 160 дают 
   assert.equal(sellerSum / sellerCount, 120);
   assert.equal(clientSum / clientCount, 80);
   assert.equal(clientCount, 2);
+});
+test('Цены заказов заполняют только пробелы предельной цены в дни сбоя Defly', async () => {
+  const vm = require('node:vm'), fs = require('node:fs');
+  const orderCalls = [];
+  const context = { module: { exports: {} }, require: id => id === './orderFeed' ? { ensure: async () => {} } : {
+    async query(sql, params) {
+      if (sql.includes('FROM price_daily')) return [{ offer_id: 'B', d: '2026-12-15', seller: '200', client: '100' }];
+      if (!sql.includes('FROM order_feed')) return [];
+      orderCalls.push(Array.from(params.slice(0, 3)));
+      return [{ offer_id: 'A', d: '2026-12-15', price: '13080.75' }, { offer_id: 'B', d: '2026-12-15', price: '150' }];
+    },
+  } };
+  vm.runInNewContext(fs.readFileSync(require.resolve('../src/lib/dailyAdPrices'), 'utf8'), context);
+  const { dailyAdPrices } = context.module.exports;
+  await dailyAdPrices('nabauto', '2026-12-12', '2026-12-16', ['A']);
+  await dailyAdPrices('defly', '2026-12-16', '2026-12-18', ['A']);
+  const result = await dailyAdPrices('defly', '2026-12-14', '2026-12-20', ['A', 'B']);
+  assert.deepEqual(orderCalls, [['defly', '2026-12-14', '2026-12-15']]);
+  assert.deepEqual({ ...result.get('A|2026-12-15') }, { sellerPrice: 13080.75, clientPrice: null, sellerFromOrders: true });
+  assert.deepEqual({ ...result.get('B|2026-12-15') }, { sellerPrice: 200, clientPrice: 100 });
 });

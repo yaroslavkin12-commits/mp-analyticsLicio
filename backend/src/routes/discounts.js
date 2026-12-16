@@ -2,7 +2,7 @@ const { OV_SQL, overrideArgs } = require('../lib/categories');
 const express = require('express');
 const router = express.Router();
 const dayjs = require('dayjs');
-const { query } = require('../db');
+const { query, getPool } = require('../db');
 const { getSettings, setSettings } = require('../collectors/ads/discountSettings');
 const { notifyDiscountChange, THRESHOLD } = require('../telegram');
 const { autoPath } = require('../lib/categories');
@@ -64,11 +64,18 @@ function ensureLatest() {
   }
   return latestReady;
 }
-async function productMap(cabinet) {
+async function productMap(cabinet, runQuery = query) {
   // product_id лежит в снимках остатков (колонка sku) — берём самый свежий.
-  const rows = await query(`SELECT DISTINCT ON (offer_id) offer_id, sku AS product_id FROM ad_product_stocks
+  const rows = await runQuery(`SELECT DISTINCT ON (offer_id) offer_id, sku AS product_id FROM ad_product_stocks
                              WHERE cabinet = $1 AND platform = 'ozon' AND sku IS NOT NULL ORDER BY offer_id, snapshot_date DESC`, [cabinet]);
   return rows.filter(r => r.product_id);
+}
+let receiptsReady;
+function ensurePriceReceipts() {
+  if (!receiptsReady) receiptsReady = query(`CREATE TABLE IF NOT EXISTS ozon_price_receipts (
+    cabinet TEXT NOT NULL, snapshot_id UUID NOT NULL, matched INTEGER NOT NULL,
+    PRIMARY KEY (cabinet, snapshot_id))`).catch(e => { receiptsReady = null; throw e; });
+  return receiptsReady;
 }
 
 const wbStorefront = require('../lib/wbStorefrontPrices');
@@ -101,22 +108,43 @@ router.get('/targets', async (req, res) => {
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
-// POST /api/discounts/ingest { cabinet, items: [ответ get-common-prices] }
+// Новое расширение передаёт snapshotId и collectedAt. Повтор после сбоя
+// либо дописывает весь снимок, либо получает подтверждение предыдущей записи.
 router.post('/ingest', async (req, res) => {
+  let client;
   try {
     await ensureLatest();
-    const { cabinet, items } = req.body || {};
+    const { cabinet, items, snapshotId, collectedAt } = req.body || {};
     await companyIds();
     if (!COMPANY_IDS[cabinet] || !Array.isArray(items)) return res.status(400).json({ success: false, error: 'Нужны cabinet и items' });
-    const map = await productMap(cabinet);
+    const queued = snapshotId !== undefined || collectedAt !== undefined;
+    const now = queued ? new Date(collectedAt) : new Date();
+    if (queued && (typeof snapshotId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(snapshotId)
+      || typeof collectedAt !== 'string' || !Number.isFinite(now.getTime()) || now.getTime() > Date.now() + 5 * 60000)) {
+      return res.status(400).json({ success: false, error: 'Неверный номер или время замера' });
+    }
+    let write = query;
+    const priceEvents = require('../lib/priceEvents');
+    if (queued) {
+      await Promise.all([ensurePriceReceipts(), priceEvents.ensurePriceDaily(), require('../lib/dailyAdPrices').ensureDailyAdPrices()]);
+      client = await getPool().connect();
+      write = async (sql, params) => (await client.query(sql, params)).rows;
+      await write('BEGIN');
+      await write('SELECT pg_advisory_xact_lock(hashtext($1))', ['ozon-price:' + cabinet]);
+      const [saved] = await write('SELECT matched FROM ozon_price_receipts WHERE cabinet=$1 AND snapshot_id=$2', [cabinet, snapshotId]);
+      if (saved) {
+        await write('COMMIT');
+        return res.json({ success: true, snapshotId, data: { matched: saved.matched } });
+      }
+    }
+    const map = await productMap(cabinet, write);
     const offerByProduct = new Map(map.map(r => [String(r.product_id), r.offer_id]));
-    const prevRows = await query(`SELECT DISTINCT ON (offer_id) offer_id, ozon_discount_pct, source,
+    const prevRows = await write(`SELECT DISTINCT ON (offer_id) offer_id, ozon_discount_pct, source,
                                    CASE WHEN marketing_seller_price > 0 THEN ROUND((marketing_seller_price - marketing_oa_price) / marketing_seller_price * 100, 2) END AS card_pct
                                    FROM product_discount_history
                                    WHERE cabinet = $1 AND platform = 'ozon' ORDER BY offer_id, collected_at DESC`, [cabinet]);
     const prev = new Map(prevRows.map(r => [r.offer_id, r]));
     const n = v => { const x = Number(String(v ?? '').replace(',', '.')); return Number.isFinite(x) ? x : 0; };
-    const now = new Date();
     const latest = [], hist = [], changed = [];
     // Ozon может вернуть артикул повторно. Один сбор даёт один замер на артикул.
     const itemsByOffer = new Map();
@@ -147,26 +175,53 @@ router.post('/ingest', async (req, res) => {
         if (pp !== null && p.source === 'seller_cabinet' && Math.abs(pp - pct) >= THRESHOLD) changed.push({ offerId: offer, prevPct: pp, pct, marketingPrice: site, price });
       }
     }
+    const matched = itemsByOffer.size;
+    if (queued && !matched) throw new Error('В снимке нет цен, сопоставленных с товарами кабинета');
+    const currentOffers = new Set();
+    if (queued) latest.sort((a, b) => a[1].localeCompare(b[1]));
     for (let i = 0; i < latest.length; i += 500) {
       const part = latest.slice(i, i + 500);
-      const params = [], vals = part.map(r => `(${r.map(v => { params.push(v); return '$' + params.length; }).join(',')})`);
-      await query(`INSERT INTO product_discount_latest (cabinet, offer_id, product_id, price, old_price, seller_price, site_price, card_price, pct, checked_at, pct_card, schema)
+      const params = [], vals = part.map(r => `(${r.map((v, j) => {
+        params.push(v);
+        const param = '$' + params.length;
+        return j === 9 ? `(${param}::timestamptz AT TIME ZONE 'UTC')` : param;
+      }).join(',')})`);
+      const updated = await write(`INSERT INTO product_discount_latest (cabinet, offer_id, product_id, price, old_price, seller_price, site_price, card_price, pct, checked_at, pct_card, schema)
                    VALUES ${vals.join(',')} ON CONFLICT (cabinet, offer_id) DO UPDATE SET product_id = EXCLUDED.product_id, price = EXCLUDED.price,
                    old_price = EXCLUDED.old_price, seller_price = EXCLUDED.seller_price, site_price = EXCLUDED.site_price,
-                   card_price = EXCLUDED.card_price, pct = EXCLUDED.pct, checked_at = EXCLUDED.checked_at, pct_card = EXCLUDED.pct_card, schema = EXCLUDED.schema`, params);
+                   card_price = EXCLUDED.card_price, pct = EXCLUDED.pct, checked_at = EXCLUDED.checked_at, pct_card = EXCLUDED.pct_card, schema = EXCLUDED.schema
+                   WHERE product_discount_latest.checked_at IS NULL OR product_discount_latest.checked_at <= EXCLUDED.checked_at
+                   RETURNING offer_id`, params);
+      for (const row of updated) currentOffers.add(row.offer_id);
     }
-    for (let i = 0; i < hist.length; i += 500) {
-      const part = hist.slice(i, i + 500);
-      const params = [], vals = part.map(r => `(${r.map(v => { params.push(v); return '$' + params.length; }).join(',')})`);
-      await query(`INSERT INTO product_discount_history (cabinet, platform, offer_id, product_id, price, old_price, marketing_price, marketing_seller_price,
+    const currentHistory = queued ? hist.filter(row => currentOffers.has(row[2])) : hist;
+    for (let i = 0; i < currentHistory.length; i += 500) {
+      const part = currentHistory.slice(i, i + 500);
+      const params = [], vals = part.map(r => `(${r.map((v, j) => {
+        params.push(v);
+        const param = '$' + params.length;
+        return j === 11 ? `(${param}::timestamptz AT TIME ZONE 'UTC')` : param;
+      }).join(',')})`);
+      await write(`INSERT INTO product_discount_history (cabinet, platform, offer_id, product_id, price, old_price, marketing_price, marketing_seller_price,
                    marketing_oa_price, ozon_discount_pct, source, collected_at) VALUES ${vals.join(',')}`, params);
     }
-    await require('../lib/priceEvents').recordPrices(cabinet, latest.map(r => ({ offer: r[1], seller: r[5], card: r[7] })));
-    if (changed.length) await notifyDiscountChange(cabinet, changed).catch(e => console.warn('[Discounts] telegram:', e.message));
-    const matched = itemsByOffer.size;
-    console.log(`[Discounts:${cabinet}] из браузера: ${items.length} цен, сопоставлено ${matched}, изменений ${hist.length}`);
-    res.json({ success: true, data: { received: items.length, matched, historyRows: hist.length, alerts: changed.length } });
-  } catch (e) { console.error(e); res.status(500).json({ success: false, error: e.message }); }
+    const rows = latest.map(r => ({ offer: r[1], seller: r[5], card: r[7] }));
+    await priceEvents.recordPrices(cabinet, rows, { collectedAt: now, runQuery: write, strict: queued });
+    if (queued) {
+      await write('INSERT INTO ozon_price_receipts (cabinet, snapshot_id, matched) VALUES ($1,$2,$3)', [cabinet, snapshotId, matched]);
+      await write('COMMIT');
+      client.release();
+      client = null;
+    }
+    const alerts = queued ? changed.filter(row => currentOffers.has(row.offerId)) : changed;
+    if (alerts.length) await notifyDiscountChange(cabinet, alerts).catch(e => console.warn('[Discounts] telegram:', e.message));
+    console.log(`[Discounts:${cabinet}] из браузера: ${items.length} цен, сопоставлено ${matched}, изменений ${currentHistory.length}`);
+    res.json({ success: true, ...(queued ? { snapshotId } : {}), data: { received: items.length, matched, historyRows: currentHistory.length, alerts: alerts.length } });
+  } catch (e) {
+    if (client) await client.query('ROLLBACK').catch(() => {});
+    console.error(e);
+    res.status(500).json({ success: false, error: e.message });
+  } finally { client?.release(); }
 });
 
 // GET /api/discounts/overview?cabinet= — текущий Соинвест по всем

@@ -53,3 +53,58 @@ test('Повтор артикула из Ozon даёт одну текущую �
     { offer: 'B', seller: 2000, card: 1500 },
   ]);
 });
+
+test('Отложенный замер сохраняет исходное время и подтверждается один раз после записи', async () => {
+  let ingest, receipt, pendingReceipt, failSnapshot = true;
+  const statements = [], samples = [];
+  const client = {
+    async query(sql, params) {
+      statements.push(sql);
+      if (sql === 'COMMIT') { receipt = pendingReceipt || receipt; pendingReceipt = null; }
+      if (sql === 'ROLLBACK') pendingReceipt = null;
+      if (sql.startsWith('SELECT matched')) return { rows: receipt ? [receipt] : [] };
+      if (sql.includes('FROM ad_product_stocks')) return { rows: [{ offer_id: 'A', product_id: 100 }] };
+      if (sql.startsWith('INSERT INTO ozon_price_receipts')) pendingReceipt = { matched: params[2] };
+      // Текущая цена была собрана позже, поэтому возврата из UPDATE нет.
+      return { rows: [] };
+    },
+    release() {},
+  };
+  const mocks = {
+    express: { Router: () => ({ get() {}, post(path, handler) { if (path === '/ingest') ingest = handler; } }) },
+    '../config/cabinets': { CABINETS: {} },
+    '../db': { query: async () => [], getPool: () => ({ connect: async () => client }) },
+    '../lib/dailyAdPrices': { ensureDailyAdPrices: async () => {} },
+    '../lib/priceEvents': {
+      ensurePriceDaily: async () => {},
+      async recordPrices(cabinet, rows, { collectedAt, strict }) {
+        assert.equal(strict, true);
+        assert.equal(cabinet, 'defly');
+        if (failSnapshot) throw Error('Таблица замеров недоступна');
+        samples.push([rows[0].seller, collectedAt.toISOString()]);
+      },
+    },
+  };
+  runInNewContext(readFileSync(require.resolve('../src/routes/discounts'), 'utf8'), {
+    require: name => mocks[name] || {},
+    module: { exports: {} },
+    process: { env: {} },
+    console: { log() {}, error() {} },
+  });
+  const snapshotId = 'c025a429-e5b3-4f20-a7c8-0301bc282e40', collectedAt = '2026-12-15T20:45:00.000Z';
+  const body = { cabinet: 'defly', snapshotId, collectedAt, items: [{ item_id: 100, marketing_seller_price: 13000 }] };
+  const send = async () => {
+    let status = 200, result;
+    await ingest({ body }, { status(code) { status = code; return this; }, json(value) { result = value; } });
+    return { status, result };
+  };
+  assert.equal((await send()).status, 500);
+  assert.equal(receipt, undefined);
+  assert.equal(statements.at(-1), 'ROLLBACK');
+  failSnapshot = false;
+  assert.equal((await send()).result.snapshotId, snapshotId);
+  assert.equal((await send()).result.snapshotId, snapshotId);
+  assert.deepEqual(samples, [[13000, collectedAt]]);
+  assert.equal(statements.filter(s => s.startsWith('INSERT INTO ozon_price_receipts')).length, 1);
+  assert.equal(statements.filter(s => s.startsWith('INSERT INTO product_discount_history')).length, 0);
+});

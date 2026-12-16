@@ -326,8 +326,9 @@ function buildModel(articles, dates, mode, unknown = false, units = UNIT_CTX) {
       const prices = articles.map(a => a.byDate[d]?.[key]).filter(v => Number.isFinite(v) && v > 0);
       byDate[d][key] = prices.length ? prices.reduce((s, v) => s + v, 0) / prices.length : null;
     }
+    byDate[d].sellerFromOrders = articles.some(a => a.byDate[d]?.sellerFromOrders);
     // % СПП: скидка Ozon от предельной цены до цены клиента, среднее по артикулам с обеими ценами.
-    const spp = articles.map(a => { const x = a.byDate[d]; return x && x.sellerPrice > 0 && x.clientPrice > 0 ? (1 - x.clientPrice / x.sellerPrice) * 100 : null; }).filter(v => v !== null);
+    const spp = articles.map(a => { const x = a.byDate[d]; return x && !x.sellerFromOrders && x.sellerPrice > 0 && x.clientPrice > 0 ? (1 - x.clientPrice / x.sellerPrice) * 100 : null; }).filter(v => v !== null);
     byDate[d].sppPct = spp.length ? spp.reduce((s, v) => s + v, 0) / spp.length : null;
     if (articles.length === 1) {
       const src = articles[0].byDate[d] || {};
@@ -800,7 +801,7 @@ export function DaysTable({ dates, model, mode, editable, onManualSave, hideKeys
               <tr key={row.key} className={row.sub ? `sub${row.sub === 2 ? ' sub2' : ''}` : ''}>
                 <td className="lbl" title={row.hint || undefined} style={row.hint ? { textDecoration: 'underline dotted var(--a-line2)', textUnderlineOffset: 3 } : undefined}>{parents.has(row.key) ? <button type="button" className="a-day-expand" aria-expanded={!!expanded[row.key]} onClick={() => setExpanded(v => ({ ...v, [row.key]: !v[row.key] }))}><span aria-hidden="true">{expanded[row.key] ? '▾' : '▸'}</span> {label}</button> : <>{row.sub === 2 ? '· ' : row.sub ? '— ' : ''}{label}</>}
                   {row.key === 'orders' && selfN > 0 && <button type="button" className="a-subtg" onClick={e => { e.stopPropagation(); setOpenSub(v => !v); }} title="Самовыкупы: из заказов убраны">{openSub ? '−' : '+'} сам. {fmtInt(selfN)}</button>}</td>
-                <td className="tot">{fmtBy(rowTotal(row, model.byDate, dates, model.totals), row.fmt)}</td>
+                <td className="tot">{row.key === 'sellerPrice' && dates.some(d => model.byDate[d]?.sellerFromOrders) ? '≈ ' : ''}{fmtBy(rowTotal(row, model.byDate, dates, model.totals), row.fmt)}</td>
                 {vals.map((v, i) => {
                   const d = dates[i];
                   const dayClass = testDay(d, testPeriod);
@@ -823,6 +824,9 @@ export function DaysTable({ dates, model, mode, editable, onManualSave, hideKeys
                     );
                   }
                   const cl = row.clicks ? model.byDate[d]?.[row.clicks] : null;
+                  if (row.key === 'sellerPrice' && model.byDate[d]?.sellerFromOrders) {
+                    return <td key={d} className={dayClass} style={{ backgroundColor: bg }} title="Использована цена из отправлений Ozon за день сбоя.">≈ {fmtBy(v, row.fmt)}</td>;
+                  }
                   return <td key={d} className={dayClass} style={{ backgroundColor: bg }} title={cl ? `${fmtInt(cl)} клик. · ${fmtInt(model.byDate[d]?.[row.spendKey || row.key] || 0)} ₽` : undefined}>{fmtBy(v, row.fmt)}</td>;
                 })}
               </tr>

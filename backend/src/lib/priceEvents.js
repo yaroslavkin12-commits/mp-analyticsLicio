@@ -24,34 +24,34 @@ function ensurePriceDaily() {
   return ready;
 }
 
-// Последняя записанная пара цен по артикулу — чтобы не писать одно и то же.
-const LAST = new Map();
-const mskDay = () => dayjs().add(3, 'hour').toISOString().slice(0, 10);
-
 // rows: [{ offer, seller, card }] — цены сейчас (card — цена клиента с Ozon-картой).
-async function recordPrices(cabinet, rows) {
+async function recordPrices(cabinet, rows, { collectedAt = new Date(), runQuery = query, strict = false } = {}) {
   try {
     await ensurePriceDaily();
-    await require('./dailyAdPrices').recordDailyAdPrices(cabinet, rows);
-    const d = mskDay();
+    await require('./dailyAdPrices').recordDailyAdPrices(cabinet, rows, { collectedAt, runQuery });
     const vals = [];
-    for (const r of rows) {
+    for (const r of new Map(rows.map(row => [row.offer, row])).values()) {
       const seller = Number(r.seller) || null, card = Number(r.card) || null;
       if (!r.offer || (!seller && !card)) continue;
-      const k = `${cabinet}|${r.offer}`, prev = LAST.get(k);
-      if (prev && prev.d === d && prev.s === seller && prev.c === card) continue;
-      LAST.set(k, { d, s: seller, c: card });
-      vals.push([cabinet, r.offer, d, seller, card]);
+      vals.push([cabinet, r.offer, seller, card]);
     }
     for (let i = 0; i < vals.length; i += 500) {
-      const part = vals.slice(i, i + 500), params = [];
-      const sql = part.map(v => `(${v.map(x => { params.push(x); return '$' + params.length; }).join(',')}, NOW())`).join(',');
-      await query(`INSERT INTO price_daily (cabinet, offer_id, date, seller, card, updated_at) VALUES ${sql}
+      const part = vals.slice(i, i + 500), params = [collectedAt];
+      const sql = part.map(v => {
+        const [cab, offer, seller, card] = v.map(x => { params.push(x); return '$' + params.length; });
+        return `(${cab}, ${offer}, ($1::timestamptz AT TIME ZONE 'Europe/Moscow')::date, ${seller}, ${card}, $1::timestamptz AT TIME ZONE 'UTC')`;
+      }).join(',');
+      await runQuery(`INSERT INTO price_daily (cabinet, offer_id, date, seller, card, updated_at) VALUES ${sql}
         ON CONFLICT (cabinet, offer_id, date) DO UPDATE SET seller = COALESCE(EXCLUDED.seller, price_daily.seller),
-        card = COALESCE(EXCLUDED.card, price_daily.card), updated_at = NOW()`, params);
+        card = COALESCE(EXCLUDED.card, price_daily.card), updated_at = EXCLUDED.updated_at
+        WHERE price_daily.updated_at <= EXCLUDED.updated_at`, params);
     }
     return vals.length;
-  } catch (e) { console.warn('[priceDaily]', e.message); return 0; }
+  } catch (e) {
+    if (strict) throw e;
+    console.warn('[priceDaily]', e.message);
+    return 0;
+  }
 }
 
 const fmt = v => Math.round(v).toLocaleString('ru-RU');

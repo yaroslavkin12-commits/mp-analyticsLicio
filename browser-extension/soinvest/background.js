@@ -11,17 +11,21 @@
 const DEFAULT_SERVER = 'https://defly-analytics.ru';
 const CHUNK = 200;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+importScripts('price-outbox.js');
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create('soinvest', { delayInMinutes: 1, periodInMinutes: 60 });
+  chrome.alarms.create('soinvest-retry', { delayInMinutes: 1, periodInMinutes: 5 });
   chrome.alarms.create('cards', { delayInMinutes: 3, periodInMinutes: 360 });
 });
 chrome.runtime.onStartup.addListener(() => {
   chrome.alarms.create('soinvest', { delayInMinutes: 2, periodInMinutes: 60 });
+  chrome.alarms.create('soinvest-retry', { delayInMinutes: 1, periodInMinutes: 5 });
   chrome.alarms.create('cards', { delayInMinutes: 5, periodInMinutes: 360 });
 });
 chrome.alarms.onAlarm.addListener(a => {
   if (a.name === 'soinvest') run('по расписанию');
+  if (a.name === 'soinvest-retry') retryPrices();
   if (a.name === 'cards') runCards('по расписанию');
 });
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
@@ -89,6 +93,61 @@ async function askPrices(tabId, companyId, ids) {
 }
 
 let pricesBusy = false;
+async function sendPriceSnapshot(snapshot) {
+  const { server, ...body } = snapshot;
+  const response = await srvFetch(server + '/api/discounts/ingest', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const reply = await response.json().catch(() => ({}));
+  if (!response.ok || !reply.success || reply.snapshotId !== body.snapshotId) {
+    throw new Error(reply.error || 'Сервис не подтвердил запись снимка (' + response.status + ')');
+  }
+  await removePriceSnapshot(body.snapshotId);
+  return reply.data.matched;
+}
+
+async function sendPendingPrices(server) {
+  for (const snapshot of await pendingPriceSnapshots(server)) {
+    try { await sendPriceSnapshot(snapshot); }
+    catch (e) { console.warn('Цены будут отправлены повторно:', e.message); }
+  }
+}
+
+async function showPendingPrices(server, failed) {
+  const count = await pendingPriceCount(server);
+  const { ozonPricePending: previous } = await chrome.storage.local.get('ozonPricePending');
+  const state = { count, failed: failed ?? previous?.failed ?? false };
+  await chrome.storage.local.set({ ozonPricePending: state });
+  await chrome.action.setBadgeText({ text: state.failed || count ? '!' : '' });
+  if (state.failed || count) await chrome.action.setBadgeBackgroundColor({ color: '#b33d31' });
+}
+
+async function retryPrices() {
+  if (pricesBusy) return;
+  pricesBusy = true;
+  try {
+    const server = await getServer();
+    await sendPendingPrices(server);
+    await showPendingPrices(server);
+  } catch (e) { console.warn('Повторная отправка цен:', e.message); }
+  finally { pricesBusy = false; }
+}
+
+async function getPriceTargets(server) {
+  const key = 'ozonPriceTargets:' + server;
+  try {
+    const response = await srvFetch(server + '/api/discounts/targets');
+    const reply = await response.json().catch(() => ({}));
+    if (!response.ok || !reply.success || !Array.isArray(reply.data)) throw new Error('Сервис не вернул список товаров');
+    await chrome.storage.local.set({ [key]: reply.data });
+    return reply.data;
+  } catch (e) {
+    const saved = (await chrome.storage.local.get(key))[key];
+    if (saved?.length) return saved;
+    throw e;
+  }
+}
+
 async function run(reason) {
   if (pricesBusy) return;
   pricesBusy = true;
@@ -96,12 +155,10 @@ async function run(reason) {
   const status = { at: started, reason, cabinets: {}, error: null, running: true, phase: 'Проверяем связь с сервисом' };
   const progress = phase => { status.phase = phase; return chrome.storage.local.set({ lastRun: { ...status, updatedAt: new Date().toISOString() } }); };
   await progress(status.phase);
-  let tab = null;
+  let tab = null, server;
   try {
-    const server = await getServer();
-    const tr = await srvFetch(server + '/api/discounts/targets');
-    if (!tr.ok) throw new Error('сервис не ответил (' + tr.status + ')');
-    const targets = (await tr.json()).data || [];
+    server = await getServer();
+    const targets = await getPriceTargets(server);
     if (!targets.some(t => t.productIds && t.productIds.length)) throw new Error('сервис пока не знает товаров ни одного кабинета');
     await progress('Открываем кабинет Ozon');
     tab = await sellerTab();
@@ -110,6 +167,7 @@ async function run(reason) {
       status.cabinets[t.cabinet] = st;
       if (!t.productIds.length) { st.error = 'кабинет пока не подключён в сервисе'; continue; }
       const items = [];
+      const snapshot = { server, cabinet: t.cabinet, snapshotId: crypto.randomUUID(), collectedAt: null, items };
       for (let i = 0; i < t.productIds.length; i += CHUNK) {
         await progress('Ozon · ' + t.cabinet + ': ' + i + ' из ' + t.productIds.length);
         const r = await askPrices(tab.id, t.companyId, t.productIds.slice(i, i + CHUNK));
@@ -118,7 +176,7 @@ async function run(reason) {
         let data = null;
         try { data = JSON.parse(r.text); } catch (e) { st.error = 'непонятный ответ кабинета'; break; }
         // В сервис — только цены (без акций и прочих полей кабинета).
-        for (const it of (data.items || [])) items.push({
+        const batch = (data.items || []).map(it => ({
           item_id: it.item_id, price: it.price, old_price: it.old_price, marketing_price: it.marketing_price,
           marketing_oa_price: it.marketing_oa_price, marketing_seller_price: it.marketing_seller_price,
           // Цены по схемам доставки: покупатель видит цену той схемы, где товар в наличии.
@@ -126,19 +184,20 @@ async function run(reason) {
             delivery_schema: x.delivery_schema, in_stock: x.in_stock, marketing_price: x.marketing_price,
             marketing_oa_price: x.marketing_oa_price, marketing_seller_price: x.marketing_seller_price,
           })),
-        });
+        }));
+        if (batch.length) {
+          snapshot.collectedAt ||= new Date().toISOString();
+          items.push(...batch);
+          await savePriceSnapshot(snapshot);
+        }
         await sleep(700);
       }
+      st.scanFailed = !!st.error;
       st.got = items.length;
       if (items.length) {
         await progress('Отправляем цены · ' + t.cabinet);
-        const ir = await srvFetch(server + '/api/discounts/ingest', {
-          method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ cabinet: t.cabinet, items }),
-        });
-        const ij = await ir.json().catch(() => ({}));
-        if (!ir.ok || !ij.success) st.error = 'сервис не принял данные: ' + (ij.error || ir.status);
-        else st.matched = ij.data.matched;
+        try { st.matched = await sendPriceSnapshot(snapshot); }
+        catch (e) { st.pending = true; st.error = 'Цены сохранены в браузере, ждут отправки: ' + e.message; }
       } else if (!st.error) st.error = 'кабинет не вернул цен (нет доступа к этому кабинету?)';
     }
   } catch (e) {
@@ -146,8 +205,11 @@ async function run(reason) {
   } finally {
     if (tab && tab.created) chrome.tabs.remove(tab.id).catch(() => {});
     status.finished = new Date().toISOString();
-    status.running = false; pricesBusy = false;
-    await chrome.storage.local.set({ lastRun: status });
+    status.running = false;
+    try {
+      await chrome.storage.local.set({ lastRun: status });
+      if (server) await showPendingPrices(server, !!status.error || Object.values(status.cabinets).some(c => c.scanFailed || !!c.error && !c.got && c.asked > 0));
+    } finally { pricesBusy = false; }
   }
 }
 

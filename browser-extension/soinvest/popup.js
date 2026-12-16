@@ -1,6 +1,7 @@
 const DEFAULT_SERVER = 'https://defly-analytics.ru';
 const NAMES = { licio: 'Licio', defly: 'Defly', nabauto: 'NABauto', alex: 'Alex', fullgas: 'Fullgas', accent: 'Accent Line' };
 const fmt = iso => iso ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+const escapeText = value => String(value).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'})[c]);
 
 async function renderCards() {
   const { lastCards: c } = await chrome.storage.local.get('lastCards');
@@ -35,7 +36,7 @@ async function saveConnection() {
 async function render() {
   renderCards(); renderAgent(); renderWbPrices();
   document.getElementById('ver').textContent = 'v' + chrome.runtime.getManifest().version;
-  const { lastRun, server, apiKey, authError, connectionCheck } = await chrome.storage.local.get(['lastRun', 'server', 'apiKey', 'authError', 'connectionCheck']);
+  const { lastRun, server, apiKey, authError, connectionCheck, ozonPricePending } = await chrome.storage.local.get(['lastRun', 'server', 'apiKey', 'authError', 'connectionCheck', 'ozonPricePending']);
   const check = document.getElementById('connectionStatus');
   check.textContent = connectionCheck ? (connectionCheck.running ? 'Проверяем связь…' : connectionCheck.message) : '';
   check.className = connectionCheck?.ok ? 'ok' : 'bad';
@@ -45,11 +46,13 @@ async function render() {
   const el = document.getElementById('status');
   if (!lastRun) { el.innerHTML = '<div class="muted">Ещё не запускалось — нажмите «Собрать сейчас».</div>'; return; }
   let html = `<div class="row"><span>Последний сбор</span><b>${fmt(lastRun.finished || lastRun.at)}</b></div>`;
+  if (ozonPricePending?.count) html += `<div class="bad">Сохранено в браузере, ждут отправки: ${ozonPricePending.count}. Повтор каждые 5 минут.</div>`;
   if (lastRun.running) html += '<div class="muted">' + (Date.now()-Date.parse(lastRun.updatedAt || lastRun.at)>120000 ? 'Сбор прервался. Запустите заново.' : lastRun.phase || 'Идёт сбор…') + '</div>';
-  if (lastRun.error) html += `<div class="bad" style="margin-top:6px">${lastRun.error}</div>`;
+  if (lastRun.error) html += `<div class="bad" style="margin-top:6px">${escapeText(lastRun.error)}</div>`;
   for (const [cab, st] of Object.entries(lastRun.cabinets || {})) {
-    html += `<div class="row"><span>${NAMES[cab] || cab}</span>${st.error
-      ? `<span class="bad">${st.error}</span>`
+    html += `<div class="row"><span>${NAMES[cab] || cab}</span>${st.pending && ozonPricePending?.count === 0
+      ? '<span class="ok">Снимок отправлен при повторе</span>'
+      : st.error ? `<span class="bad">${escapeText(st.error)}</span>`
       : `<span class="ok">${st.matched} из ${st.asked} товаров</span>`}</div>`;
   }
   el.innerHTML = html;
