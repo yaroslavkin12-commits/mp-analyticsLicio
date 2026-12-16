@@ -118,12 +118,14 @@ router.post('/ingest', async (req, res) => {
     const n = v => { const x = Number(String(v ?? '').replace(',', '.')); return Number.isFinite(x) ? x : 0; };
     const now = new Date();
     const latest = [], hist = [], changed = [];
-    let matched = 0;
+    // Ozon может вернуть артикул повторно. Один сбор даёт один замер на артикул.
+    const itemsByOffer = new Map();
     for (const it of items) {
       const pid = String(it.item_id ?? it.itemId ?? it.product_id ?? '');
       const offer = offerByProduct.get(pid);
-      if (!offer) continue;
-      matched++;
+      if (offer) itemsByOffer.set(offer, { it, pid });
+    }
+    for (const [offer, { it, pid }] of itemsByOffer) {
       const price = n(it.price), oldPrice = n(it.old_price ?? it.oldPrice);
       // Покупатель видит цену той схемы доставки, где товар в наличии
       // (если таких несколько — самую низкую). Общая цена в ответе кабинета
@@ -161,6 +163,7 @@ router.post('/ingest', async (req, res) => {
     }
     await require('../lib/priceEvents').recordPrices(cabinet, latest.map(r => ({ offer: r[1], seller: r[5], card: r[7] })));
     if (changed.length) await notifyDiscountChange(cabinet, changed).catch(e => console.warn('[Discounts] telegram:', e.message));
+    const matched = itemsByOffer.size;
     console.log(`[Discounts:${cabinet}] из браузера: ${items.length} цен, сопоставлено ${matched}, изменений ${hist.length}`);
     res.json({ success: true, data: { received: items.length, matched, historyRows: hist.length, alerts: changed.length } });
   } catch (e) { console.error(e); res.status(500).json({ success: false, error: e.message }); }
