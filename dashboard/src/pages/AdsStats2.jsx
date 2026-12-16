@@ -10,7 +10,7 @@ import QuickPeriods from '../components/QuickPeriods';
 import { barSignals } from '../lib/chartSignals';
 import { useTax } from '../lib/taxSettings';
 import React, { useState, useEffect, useCallback, useId, useMemo, useRef } from 'react';
-import ArtSearch, { artMatch, isExactArt } from '../components/ArtSearch';
+import ArtSearch, { isExactArt } from '../components/ArtSearch';
 import dayjs from 'dayjs';
 import {
   getAdsStats, saveCampaignTarget, getAdsDataStatus, collectAds, saveManualAdsMetric, getAdsOrder, saveAdsOrder, getAdsTransit, saveAdsTransit, getSewing,
@@ -1396,6 +1396,10 @@ export default function AdsStats2({ cabinet }) {
   const isWb = isWbCabinet(cabinet);
   const [mode, setMode] = useState(() => isWb ? 'ads' : 'all');
   const [search, setSearch] = useState('');
+  const [selectedArticle, setSelectedArticle] = useState(false);
+  const searchAllArticles = cabinet === 'defly';
+  const editSearch = value => { setSearch(value); setSelectedArticle(false); };
+  const selectArticle = value => { setSearch(value); setSelectedArticle(true); };
   const [artOpts, setArtOpts] = useState([]);
   const [refresh, setRefresh] = useState(0);
   const [collectError, setCollectError] = useState(false);
@@ -1433,7 +1437,7 @@ export default function AdsStats2({ cabinet }) {
     <div className="page-sticky ads-page-header">
       <div className="a-top campaign-toolbar">
         <h1>Реклама</h1>
-        <ArtSearch value={search} onChange={setSearch} placeholder="Артикул, модель или название РК" options={artOpts} style={{ width: 190, minWidth: 140 }} />
+        <ArtSearch value={search} onChange={editSearch} onSelect={searchAllArticles ? selectArticle : undefined} selected={selectedArticle} placeholder="Артикул, модель или название РК" options={artOpts} style={{ width: 190, minWidth: 140 }} />
         <div className="ads-date-controls" role="group" aria-label="Период рекламы">
           <QuickPeriods from={dateFrom} to={dateTo} onChange={changePeriod} />
           <DateRangePicker from={dateFrom} to={dateTo} onChange={changePeriod} />
@@ -1457,12 +1461,13 @@ export default function AdsStats2({ cabinet }) {
     </div>}
     {collectError && <div className="a-empty" role="alert">Не удалось запустить обновление рекламы.</div>}
     <AdsReportBoundary period={`${dateFrom}|${dateTo}`} refresh={refresh} onReportError={() => setReportLoading(false)}>
-      <AdsReport cabinet={cabinet} dateFrom={dateFrom} dateTo={dateTo} mode={mode} search={search} refresh={refresh} setArtOpts={setArtOpts} setReportLoading={setReportLoading} />
+      <AdsReport cabinet={cabinet} dateFrom={dateFrom} dateTo={dateTo} mode={mode} search={search} searchAllArticles={searchAllArticles && !!search.trim()}
+        selectedArticle={selectedArticle} onClearSearch={editSearch} refresh={refresh} setArtOpts={setArtOpts} setReportLoading={setReportLoading} />
     </AdsReportBoundary>
   </div>;
 }
 
-function AdsReport({ cabinet, dateFrom, dateTo, mode, search, refresh, setArtOpts, setReportLoading }) {
+function AdsReport({ cabinet, dateFrom, dateTo, mode, search, searchAllArticles, selectedArticle, onClearSearch, refresh, setArtOpts, setReportLoading }) {
   const readOnly=useReadOnly();
   CAB_CTX.cabinet = cabinet;
   const [data, setData] = useState(null);
@@ -1498,7 +1503,8 @@ function AdsReport({ cabinet, dateFrom, dateTo, mode, search, refresh, setArtOpt
   const [catalog, setCatalog] = useState([]);
   const [clusters, setClusters] = useState([]);
   const [events, setEvents] = useState([]);
-  const [tab, setTab] = useState('all');
+  const [selectedTab, setTab] = useState('all');
+  const tab = searchAllArticles ? 'all' : selectedTab;
   const [sort, setSort] = useState({ key: 'spend', dir: -1 });
   const fctl = useTableCtl('ads-list'); // фильтры «от … до …» по колонкам
   const [onlyActive, setOnlyActive] = useState(false);
@@ -1577,9 +1583,10 @@ function AdsReport({ cabinet, dateFrom, dateTo, mode, search, refresh, setArtOpt
     return [...cnt.entries()].sort((x, y) => ((order.indexOf(x[0]) + 1 || 1e6) - (order.indexOf(y[0]) + 1 || 1e6)) || y[1] - x[1]);
   }, [articlesRaw, catOf, coefsData]);
   const groupColors = useMemo(() => groupColorMap(groups), [groups]);
-  useEffect(() => { if (tab !== 'all' && !tab.startsWith('cat:') && !groups.find(g => g.id === tab)) setTab('all'); }, [groups, tab]);
+  useEffect(() => { if (selectedTab !== 'all' && !selectedTab.startsWith('cat:') && !groups.find(g => g.id === selectedTab)) setTab('all'); }, [groups, selectedTab]);
 
   function selectTab(id) {
+    if (searchAllArticles) onClearSearch('');
     setTab(id);
     setSort(id === 'all' || id.startsWith('cat:') ? { key: 'spend', dir: -1 } : { key: 'manual', dir: 1 });
   }
@@ -1587,10 +1594,11 @@ function AdsReport({ cabinet, dateFrom, dateTo, mode, search, refresh, setArtOpt
   // Видимые артикулы: вкладка-группа → фильтры → сортировка.
   const { rows, hiddenByFilter } = useMemo(() => {
     const q = search.trim().toLowerCase();
-    let list = articlesRaw.filter(a => tab === 'all' ? a.campaigns.length > 0 : isCat ? a.campaigns.length > 0 && inCat(a.offerId, catPath) : members[a.offerId] === tab);
+    const exact = searchAllArticles ? selectedArticle : isExactArt(q);
+    let list = searchAllArticles ? articlesRaw : articlesRaw.filter(a => tab === 'all' ? a.campaigns.length > 0 : isCat ? a.campaigns.length > 0 && inCat(a.offerId, catPath) : members[a.offerId] === tab);
     const before = list.length;
     list = list.filter(a => {
-      if (q && (isExactArt(q) ? String(a.offerId || '').toLowerCase() !== q : !(String(a.offerId || '').toLowerCase().includes(q) || (a.productName || '').toLowerCase().includes(q)
+      if (q && (exact ? String(a.offerId || '').toLowerCase() !== q : !(String(a.offerId || '').toLowerCase().includes(q) || (a.productName || '').toLowerCase().includes(q)
         || a.campaigns.some(c => (c.title || '').toLowerCase().includes(q))))) return false;
       if (!onlyActive) return true;
       if (isCpoActive(a.cpo, a.campaigns)) return true;
@@ -1639,7 +1647,7 @@ function AdsReport({ cabinet, dateFrom, dateTo, mode, search, refresh, setArtOpt
       });
     }
     return { rows: list, hiddenByFilter: before - list.length };
-  }, [articlesRaw, tab, members, search, onlyActive, sort, manualOrder, mode, fctl.filters, unitK, taxPct, transit]);
+  }, [articlesRaw, tab, members, search, searchAllArticles, selectedArticle, onlyActive, sort, manualOrder, mode, fctl.filters, unitK, taxPct, transit]);
 
   const total = useMemo(() => buildModel(rows, dates, mode, !!data?._wb), [rows, dates, mode, unitK, taxPct, data?._wb]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1776,7 +1784,7 @@ function AdsReport({ cabinet, dateFrom, dateTo, mode, search, refresh, setArtOpt
     return r ? s / r * 100 : 0;
   });
   const isGroup = !!activeGroup;
-  const dragEnabled = sort.key === 'manual';
+  const dragEnabled = !searchAllArticles && sort.key === 'manual';
   const memberIds = isGroup ? Object.entries(members).filter(([, g]) => g === tab).map(([id]) => id) : [];
   const ungroupedClusters = clusters.filter(c => {
     const gs = c.members.map(id => members[id]).filter(Boolean);
@@ -1991,7 +1999,7 @@ function AdsReport({ cabinet, dateFrom, dateTo, mode, search, refresh, setArtOpt
       </div>
 
 
-      <Matrix rows={rows} dates={dates} mode={mode} cabinet={cabinet} scopeLabel={isGroup?activeGroup.name:isCat?catPath:'Все рекламируемые товары'} scopeActive={isGroup||isCat} controls={<>      <div className="a-bar a-table-controls">
+      <Matrix rows={rows} dates={dates} mode={mode} cabinet={cabinet} scopeLabel={searchAllArticles ? 'Результаты поиска' : isGroup ? activeGroup.name : isCat ? catPath : 'Все рекламируемые товары'} scopeActive={searchAllArticles || isGroup || isCat} controls={<>      <div className="a-bar a-table-controls">
         <button type="button" className="a-toggle" onClick={() => setOnlyActive(v => !v)}><span className={`a-sw ${onlyActive ? 'on' : ''}`} />Только с активными РК</button>
         <button type="button" className="a-toggle" onClick={() => setShowAssoc(v => !v)} title="Добавить заказы по остальным артикулам склейки: отдельно и итогом">
           <span className={`a-sw ${showAssoc ? 'on' : ''}`} />Показать склейку
