@@ -54,12 +54,6 @@ const returnOutcomes = {
   received: 'Товар вернули фулфилменту',
   fbo: 'Товар принят на склад Ozon для FBO',
 }
-const returnAccounting = {
-  confirmed: 'Внесено в 1С',
-  legacy: 'Учтено ранее',
-  pending: 'Файл выгружен · проверить в 1С',
-}
-
 const accountStatus = row => accountingLabels[row.accounting] ?? (row.forAccounting
   ? row.legacyCandidate ? 'На сверке' : row.actualDay ? 'Не внесено' : 'Дата неизвестна' : '—')
 const visibleAction = row => row.forAccounting && row.legacyCandidate && !row.accounting ? 'Сверить с 1С' : row.action
@@ -144,7 +138,40 @@ function ColumnFilter({ column, rows, value = '', onChange }) {
   </th>
 }
 
-function ReportTable({ rows, columns, renderRow, searchLabel, empty, searchText }) {
+function DownloadTable({ rows, columns, filename, zone }) {
+  const [downloading, setDownloading] = useState(false)
+  const [error, setError] = useState('')
+  async function download() {
+    setDownloading(true)
+    setError('')
+    try {
+      const { utils, writeFile } = await import('xlsx')
+      const dataColumns = columns.filter(column => column.value)
+      const headers = dataColumns.map(column => column.label)
+      const values = rows.map(row => dataColumns.map(column => column.type === 'date' && column.sortValue
+        ? timeText(column.sortValue(row), row.shift_zone ?? zone)
+        : column.value(row, zone)))
+      const sheet = utils.aoa_to_sheet([headers, ...values])
+      sheet['!autofilter'] = { ref: sheet['!ref'] }
+      sheet['!cols'] = headers.map(label => ({ wch: Math.max(label.length + 2, 17) }))
+      const book = utils.book_new()
+      utils.book_append_sheet(book, sheet, 'Таблица')
+      writeFile(book, filename.replace(/[\\/:*?"<>|]/g, ' ') + '.xlsx', { compression: true })
+    } catch {
+      setError('Не удалось скачать таблицу. Попробуйте ещё раз.')
+    } finally {
+      setDownloading(false)
+    }
+  }
+  return <>
+    <IconButton icon={ArrowDownToLine} disabled={!rows.length || downloading} onClick={download}>
+      {downloading ? 'Подготовка файла…' : 'Скачать'}
+    </IconButton>
+    {error && <span role="alert">{error}</span>}
+  </>
+}
+
+function ReportTable({ rows, columns, renderRow, searchLabel, empty, searchText, filename, zone }) {
   const [query, setQuery] = useState('')
   const [fields, setFields] = useState({})
   const [showFilters, setShowFilters] = useState(false)
@@ -161,6 +188,7 @@ function ReportTable({ rows, columns, renderRow, searchLabel, empty, searchText 
   const start = (currentPage - 1) * size
   return <>
     <div className="report-tools">
+      <DownloadTable rows={visible} columns={columns} filename={filename} zone={zone}/>
       <label className="search"><Search size={16}/><input aria-label={searchLabel} placeholder={searchLabel}
         value={query} onChange={event => { setQuery(event.target.value); setPage(1) }}/></label>
       <IconButton icon={SlidersHorizontal} aria-pressed={showFilters} onClick={() => setShowFilters(value => !value)}>Фильтры по колонкам</IconButton>
@@ -450,7 +478,6 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
     if (!groups.has(row.id)) groups.set(row.id, [])
     groups.get(row.id).push(row.item)
   }
-  const pending = [...new Set(shown.map(row => row.accounting === 'pending' ? row.batch : null).filter(Boolean))]
   const selectableView = ['accounting','reconcile'].includes(filter)
   const pageSize = 35
   const maxPage = Math.max(1, Math.ceil(shown.length / pageSize))
@@ -508,24 +535,27 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
       return next
     })
   }
-  async function downloadShipped() {
+  async function downloadForAccounting(exportDay, items) {
     setDownloading(true)
     setDownloadError('')
     try {
-      const { utils, writeFile } = await import('xlsx')
-      const headers = columns.map(column => column.label)
-      const rows = shown.map(row => columns.map(column => column.type === 'date'
-        ? timeText(column.sortValue(row), row.shift_zone ?? zone)
-        : column.value(row, zone)))
-      const sheet = utils.aoa_to_sheet([headers, ...rows])
-      sheet['!autofilter'] = { ref: sheet['!ref'] }
-      sheet['!cols'] = headers.map(label => ({ wch: Math.max(label.length + 2, 17) }))
-      const book = utils.book_new()
-      utils.book_append_sheet(book, sheet, 'Фактически отгружено')
-      const filename = `Фактически отгружено — ${warehouse.label} — ${day}.xlsx`.replace(/[\\/:*?"<>|]/g, ' ')
-      writeFile(book, filename, { compression: true })
+      const response = await fetch(base + '/accounting-export' + scope + '&day=' + exportDay, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items }),
+      })
+      if (!response.ok) {
+        const { error } = await response.json().catch(() => ({}))
+        setDownloadError(error || 'Не удалось скачать файл для 1С.')
+        return
+      }
+      const url = URL.createObjectURL(await response.blob())
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `Для 1С — ${warehouse.label} — ${exportDay}.xlsx`.replace(/[\\/:*?"<>|]/g, ' ')
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch {
-      setDownloadError('Не удалось скачать файл. Попробуйте ещё раз.')
+      setDownloadError('Не удалось скачать файл для 1С. Попробуйте ещё раз.')
     } finally {
       setDownloading(false)
     }
@@ -565,7 +595,7 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
       id,label,description,icon,tone,value: data ? number(data.counts[id]) + ' шт.' : '—',
     }))}/>
     {state.error && <Banner tone="danger">{state.error}</Banner>}
-    {filter === 'actual' && downloadError && <Banner tone="danger">{downloadError}</Banner>}
+    {filter === 'accounting' && downloadError && <Banner tone="danger">{downloadError}</Banner>}
     <section className="panel worklist">
       <div className="list-title"><div><h2>Список отправлений</h2><p>{data ? number(shown.length) + ' позиций' : 'Загрузка…'}</p></div>
         <div className="list-tools"><label className="search"><Search size={17}/><input aria-label="Поиск отправлений" placeholder="Поиск по номеру, артикулу или товару"
@@ -573,16 +603,14 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
             aria-label="Очистить поиск"><X size={15}/></button>}</label>
           <IconButton icon={SlidersHorizontal} aria-pressed={columnsOpen} onClick={() => setColumnsOpen(value => !value)}>
             Фильтры по колонкам{activeColumns ? ' · ' + activeColumns : ''}</IconButton>
+          <DownloadTable rows={shown} columns={columns} zone={zone}
+            filename={`${statKey.find(([id]) => id === filter)?.[1] ?? filters.find(([id]) => id === filter)?.[1] ?? 'Начальная сверка'} — ${warehouse.label} — ${day}`}/>
           {activeColumns > 0 && <button className="text-button" onClick={clearColumns}>Сбросить</button>}</div></div>
       <div className="list-filters"><div className="pills">{filters.map(([id, label]) => <button
         key={id} aria-pressed={filter === id} className={filter === id ? 'active' : ''} onClick={() => setView(id)}>{label}
         {id === 'problem' && data?.counts.problem > 0 && <span className="pill-count">{data.counts.problem}</span>}</button>)}
         {!filters.some(([id]) => id === filter) && <button className="active" aria-pressed="true" onClick={() => setView('all')}>{
           ({ plan: 'План смены', actual: 'Отгружено', reconcile: 'Начальная сверка' })[filter]}</button>}</div>
-        {filter === 'actual' && <IconButton icon={ArrowDownToLine} className="primary"
-          disabled={!shown.length || downloading} onClick={downloadShipped}>
-          {downloading ? 'Подготовка файла…' : 'Скачать'}
-        </IconButton>}
         {filter === 'problem' && <div className="row-actions">
           <button className="button" onClick={openFinance}>Начисления Ozon</button>
           {exportIssues.length > 0
@@ -592,9 +620,10 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
             : <IconButton icon={ArrowDownToLine} disabled>Выгрузить для фулфилмента</IconButton>}
         </div>}
         {filter === 'accounting' && <div className="row-actions">
-          <button className="button" onClick={openHistory}>Подтвердить внесение в 1С{pending.length ? ' · ' + pending.length : ''}</button>
-          <IconButton icon={ArrowDownToLine} className="primary" disabled={!ids.length || working} onClick={() => create()}>
-            Выгрузить для 1С{ids.length ? ' · ' + ids.length : ''}</IconButton></div>}
+          <IconButton icon={ArrowDownToLine} className="primary" disabled={!eligible.length || downloading}
+            onClick={() => downloadForAccounting(day, ids.length ? ids : eligible.map(row => row.item))}>Скачать для 1С{ids.length ? ' · ' + ids.length : ''}</IconButton>
+          <IconButton icon={ArrowDownToLine} disabled={!ids.length || working} onClick={() => create()}>
+            Создать выгрузку с учётом{ids.length ? ' · ' + ids.length : ''}</IconButton></div>}
         {filter === 'reconcile' && <div className="row-actions">
           <button className="button" disabled={!ids.length || working} onClick={() => ask({
             title: 'Отметить ранее внесённые позиции', text: 'Продолжайте после сверки выбранных позиций с 1С.',
@@ -623,16 +652,14 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
       {filter === 'accounting' && <div className="accounting-help"><span>
         <b>Дата передачи {dateText(day)} по времени склада.</b>{' '}
         {!account.price_verified && mode === 'real' ? 'Подтвердите сверку цены в настройках.' :
-          'Просроченная позиция появится в списке в день фактической передачи.'}</span>
+          'При простом скачивании позиции остаются в списке к внесению. Для отметок учёта используйте выгрузку с учётом.'}</span>
         <button className="text-button" onClick={() => setView('reconcile')}>Начальная сверка <ArrowRight size={14}/></button></div>}
-      {filter === 'accounting' && data && <ReturnReviews rows={rows.filter(row => row.returnReview)}
-        openPosting={setOpen} working={working} resolveReview={(item, outcome, note, done) =>
-          mutate(base + '/return-review/' + item + scope, { outcome, note }, 'Проверка возврата подтверждена', done)}/>}
       {filter === 'accounting' && data && <PastAccounting
-        days={(data.accountingDays ?? []).filter(entry => entry.day < warehouse.today)} day={day} working={working}
+        filename={`Не внесено за прошлые дни — ${warehouse.label}`}
+        days={(data.accountingDays ?? []).filter(entry => entry.day < warehouse.today)} day={day} working={downloading}
         openHistory={openHistory}
         openDay={date => { setDate(date); setFind(''); setColumnFilters({}) }}
-        exportDay={date => create({ exportDay: date, items: rows.filter(row => row.eligible && row.actualDay === date).map(row => row.item) })}/>}
+        exportDay={date => downloadForAccounting(date, rows.filter(row => row.eligible && row.actualDay === date).map(row => row.item))}/>}
       {filter === 'reconcile' && <div className="accounting-help"><span>
         Для выгрузки выберите невнесённые позиции с одной датой фактической передачи.
         {' '}{!account.price_verified ? 'Сначала подтвердите сверку цены в настройках.' :
@@ -684,52 +711,18 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
   </>
 }
 
-function ReturnReviews({ rows, working, resolveReview, openPosting }) {
-  const [selected, setSelected] = useState(null)
-  const [outcome, setOutcome] = useState('')
-  const [note, setNote] = useState('')
-  const total = rows.reduce((sum,row) => sum + row.qty,0)
-  return <>
-    <details className="past-accounting return-reviews" open>
-      <summary>Проверить возврат <span>{number(total)} шт.</span></summary>
-      {rows.length ? <div className="past-accounting-table"><table aria-label="Проверить возврат">
-        <thead><tr>{['Отправление','Артикул','Кол-во','Статус возврата Ozon','Назначение по данным Ozon',
-          'Учёт в 1С','Действие'].map(label => <th key={label}>{label}</th>)}</tr></thead>
-        <tbody>{rows.map(row => <tr key={row.item}>
-          <td><button className="posting-link" onClick={() => openPosting(row.id)}>{row.number}<ChevronRight size={14}/></button></td>
-          <td title={row.name}>{row.offer}</td><td>{number(row.qty)}</td>
-          <td><span className="badge warn">{row.return_status ?? 'Отменён после отгрузки'}</span></td>
-          <td>{row.return_destination ?? 'Ozon пока не указал'}</td>
-          <td>{returnAccounting[row.accounting] ?? 'Нет отметки о внесении'}</td>
-          <td><button className="button small" onClick={() => {
-            setOutcome('')
-            setNote('')
-            setSelected(row)
-          }}>Подтвердить результат</button></td>
-        </tr>)}</tbody>
-      </table></div> : <p>Нет открытых проверок возврата.</p>}
-    </details>
-    {selected && <Modal title={'Проверить возврат · ' + selected.number} close={() => !working && setSelected(null)}>
-      <p>{selected.name} · {number(selected.qty)} шт.</p>
-      <form className="note-form" onSubmit={event => {
-        event.preventDefault()
-        if (outcome && !working) resolveReview(selected.item,outcome,note,() => setSelected(null))
-      }}>
-        <label>Результат проверки<select required value={outcome} onChange={event => setOutcome(event.target.value)}>
-          <option value="">Выберите подтверждённый результат</option>
-          {Object.entries(returnOutcomes).map(([id,label]) => <option key={id} value={id}>{label}</option>)}
-        </select></label>
-        <label>Комментарий<textarea maxLength={500} value={note} onChange={event => setNote(event.target.value)}/></label>
-        <button className="button primary" disabled={!outcome || working}>Подтвердить результат</button>
-      </form>
-    </Modal>}
-  </>
-}
-
-function PastAccounting({ days, day, working, openHistory, openDay, exportDay }) {
+function PastAccounting({ days, day, working, openHistory, openDay, exportDay, filename }) {
+  const columns = [
+    { label:'Дата передачи', value:entry => dateText(entry.day) },
+    { label:'Осталось', value:entry => entry.qty },
+    { label:'К выгрузке', value:entry => entry.readyQty },
+    { label:'Выгружено, ждёт подтверждения', value:entry => entry.pendingQty },
+    { label:'Требует сверки', value:entry => entry.qty - entry.readyQty - entry.pendingQty },
+  ]
   const total = days.reduce((sum, entry) => sum + entry.qty, 0)
   return <details className="past-accounting" open>
     <summary>Не внесено за прошлые дни <span>{number(total)} шт.</span></summary>
+    {days.length > 0 && <div className="report-tools"><DownloadTable rows={days} columns={columns} filename={filename}/></div>}
     {days.length ? <div className="past-accounting-table">
       <table aria-label="Не внесено за прошлые дни"><thead><tr>
         <th>Дата передачи</th><th className="numeric">Осталось</th><th className="numeric">К выгрузке</th>
@@ -850,7 +843,7 @@ function HistoryPage({ base, warehouse, enabled, chooseWarehouse, account, revis
       <WarehouseSelect warehouses={enabled} value={warehouse.id} onChange={chooseWarehouse}/></div>
     {error && <Banner tone="danger">{error}</Banner>}
     <section className="panel">
-      <ReportTable rows={data?.batches ?? []} columns={columns} searchLabel="Поиск по выгрузкам 1С"
+      <ReportTable rows={data?.batches ?? []} columns={columns} searchLabel="Поиск по выгрузкам 1С" filename={`История 1С — ${warehouse.label}`} zone={warehouse.zone}
         searchText={batch => batch.items.map(item => [item.posting_number,item.offer,item.name].join(' ')).join(' ')}
         empty={data ? 'Для этого склада ещё нет выгрузок и сверок.' : 'Загрузка выгрузок…'}
         renderRow={b => <tr key={b.id}>
@@ -870,6 +863,13 @@ function HistoryPage({ base, warehouse, enabled, chooseWarehouse, account, revis
     {current && <Modal title={'Выгрузка ' + current.number} close={() => setDetail(null)}>
       <p>{account.label} · {warehouse.label} · {batchLabels[current.status]}
         {current.reconciled_day && ' · Начальная сверка за ' + dateText(current.reconciled_day)}</p>
+      <DownloadTable rows={current.items} filename={'Позиции выгрузки ' + current.number} columns={[
+        { label:'Отправление', value:item => item.posting_number },
+        { label:'Артикул', value:item => item.offer },
+        { label:'Наименование', value:item => item.name },
+        { label:'Кол-во', value:item => item.qty },
+        { label:'Цена', value:item => item.price == null ? null : item.price / 100 },
+      ]}/>
       <div className="table-scroll"><table><thead><tr>{['Отправление','Артикул','Наименование','Кол-во','Цена'].map(x => <th key={x}>{x}</th>)}</tr></thead>
         <tbody>{current.items.map(item => <tr key={item.item}><td>{item.posting_number}</td><td>{item.offer}</td>
           <td>{item.name}</td><td>{item.qty}</td><td>{rub(item.price)}</td></tr>)}</tbody></table></div>
@@ -955,7 +955,7 @@ function FinancePage({ base, revision, mode, enabled, working, mutate, moscowDay
     {mode === 'real' && data && data.known < data.days && <Banner>Начисления загружены за {data.known} из {data.days} дней периода. Суммы могут измениться после загрузки.</Banner>}
     {data?.undated > 0 && <Banner>У {data.undated} отмен по вине продавца Ozon не передал точную дату. Они показаны отдельно от итогов периода.</Banner>}
     <section className="panel"><div className="section-title"><h2>Нарушения</h2><p>Штраф отображается по позиции или отправлению, если Ozon передал привязку.</p></div>
-      <ReportTable rows={data?.rows ?? []} columns={violationColumns} searchLabel="Поиск по нарушениям"
+      <ReportTable rows={data?.rows ?? []} columns={violationColumns} searchLabel="Поиск по нарушениям" filename={`Нарушения — ${period.from} — ${period.to}`}
         empty="Для выбранного периода нет подтверждённых нарушений."
         renderRow={r => <tr key={r.item + ':' + r.violation}>
           <td>{dateText(r.violationDay)}</td><td>{r.warehouse_label}</td><td>{r.number}</td><td>{r.offer}</td>
@@ -966,7 +966,7 @@ function FinancePage({ base, revision, mode, enabled, working, mutate, moscowDay
     </section>
     <section className="panel below"><div className="section-title"><h2>Финансовые операции Ozon</h2>
       <p>{warehouse ? 'Начисления без привязки доступны в выборке по всем складам кабинета.' : 'Суммы без привязки остаются на уровне кабинета.'}</p></div>
-      <ReportTable rows={data?.charges ?? []} columns={chargeColumns} searchLabel="Поиск по начислениям"
+      <ReportTable rows={data?.charges ?? []} columns={chargeColumns} searchLabel="Поиск по начислениям" filename={`Начисления Ozon — ${period.from} — ${period.to}`}
         empty={data?.known ? 'В загруженных данных нет начислений этих типов.' : 'Начисления за выбранный период ещё не загружены.'}
         renderRow={c => <tr key={c.day + ':' + c.source}><td>{dateText(c.day)}</td><td>{c.warehouse_label ?? 'По кабинету'}</td>
           <td>{c.posting_number ?? '—'}</td><td>{chargeLabels[c.kind]}</td><td>{c.label}</td><td>{rub(-c.amount)}</td></tr>}/>

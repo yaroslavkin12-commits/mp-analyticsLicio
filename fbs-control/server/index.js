@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { dirname, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createBatch, fulfillment, getBatch, history, updateBatch } from './accounting.js'
+import { createBatch, downloadAccounting, fulfillment, getBatch, history, updateBatch } from './accounting.js'
 import { seedDemo } from './demo.js'
 import { financeView } from './finance.js'
 import { makeVault } from './ozon.js'
@@ -217,6 +217,9 @@ export function startServer({ directory = process.env.FBS_CONTROL_DATA || join(r
     if (action === 'fulfillment' && method === 'GET' && day) {
       const statuses = url.searchParams.has('status') ? url.searchParams.getAll('status') : undefined
       return excel(res, fulfillment(store, warehouse, account, day, nowUtc(), statuses))
+    }
+    if (action === 'accounting-export' && method === 'POST') {
+      return excel(res, downloadAccounting(store, warehouse, account, (await bodyOf(req)).items, day))
     }
     if (action === 'history' && method === 'GET') return json(res, { batches: history(store, warehouse.id) })
     if (action === 'batch' && operation === 'file' && method === 'GET') return excel(res, getBatch(store, warehouse.id, arg))

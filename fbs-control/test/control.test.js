@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import XLSX from 'xlsx'
-import { createBatch, fulfillment, getBatch, history, updateBatch } from '../server/accounting.js'
+import { createBatch, downloadAccounting, fulfillment, getBatch, history, updateBatch } from '../server/accounting.js'
 import { seedDemo } from '../server/demo.js'
 import { financeView, syncFinance } from '../server/finance.js'
 import { connect, endpoints, makeVault, normalizePosting, OzonError } from '../server/ozon.js'
@@ -183,7 +183,13 @@ test('В 1С попадает только фактическая местная
   assert.throws(() => createBatch(store, warehouse, account, [late.item], { day: cutoffDay }), { status:409 })
   const undated = laterRows.rows.find(row => row.number === 'UNKNOWN')
   assert.throws(() => createBatch(store, warehouse, account, [late.item,undated.item], { day: tomorrow }), { status:409 })
+  assert.throws(() => downloadAccounting(store, warehouse, account, [late.item], cutoffDay), { status:409 })
+  assert.throws(() => downloadAccounting(store, warehouse, account, [late.item, undated.item], tomorrow), { status:409 })
+  const file = downloadAccounting(store, warehouse, account, [late.item, late.item], tomorrow)
+  assert.equal(cells(file.file)[1][2], 2)
+  assert.equal(history(store, warehouse.id).length, 0)
   assert.equal(createBatch(store, warehouse, account, [late.item], { day: tomorrow }).qty,2)
+  assert.throws(() => downloadAccounting(store, warehouse, account, [late.item], tomorrow), { status:409 })
 })
 
 test('Отмена после передачи ждёт ручной проверки, а подтверждённая 1С сохраняется', t => {

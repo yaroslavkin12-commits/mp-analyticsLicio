@@ -50,6 +50,20 @@ function makeFile(items) {
   return workbook([['Артикул', 'Наименование', 'Количество', 'Цена'], ...grouped.values()], [22, 52, 16, 16], 'Товары')
 }
 
+export function downloadAccounting(store, warehouse, account, ids, day) {
+  if (!asDay(day) || !Array.isArray(ids) || !ids.length || ids.some(id => !Number.isSafeInteger(id) || id < 1)) {
+    throw new InputError('Выберите дату отгрузки и товарные позиции.')
+  }
+  const now = nowUtc()
+  const cabinet = accountWithZone(store, account, warehouse.id, now)
+  const eligible = new Map(rowsFor(store, warehouse.id, day, now, cabinet)
+    .filter(row => row.eligible && row.actualDay === day).map(row => [row.item, row]))
+  const items = [...new Set(ids)].map(id => eligible.get(id))
+  if (items.some(row => !row)) throw new InputError('Часть позиций уже в учёте или требует сверки. Обновите список.', 409)
+  return { file: makeFile(items),
+    filename: safeName(account.label + ' — ' + warehouse.label + ' — Для 1С — ' + displayDay(day)) + '.xlsx' }
+}
+
 export function getBatch(store, warehouse, id) {
   const batch = store.get('SELECT * FROM batches WHERE warehouse=? AND id=?', warehouse, Number(id))
   if (!batch) throw new InputError('Выгрузка не найдена.', 404)
