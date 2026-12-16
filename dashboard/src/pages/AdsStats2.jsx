@@ -301,12 +301,17 @@ function buildModel(articles, dates, mode, unknown = false, units = UNIT_CTX) {
   const byDate = {};
   for (const d of dates) {
     const raw = sumRaw(unknown && !articles.length ? [dayRaw({_strict:true},mode)] : articles.map(a => dayRaw(a.byDate[d], mode)));
-    let stock = 0, stockKnown = false, posSum = 0, posN = 0;
+    let stock = 0, stockKnown = false, posSum = 0, posN = 0, orderPriceSum = 0, orderPriceQty = 0;
     for (const a of articles) {
-      const s = a.byDate[d]?.stock;
+      const day = a.byDate[d];
+      const s = day?.stock;
       if (s !== null && s !== undefined) { stock += s; stockKnown = true; }
-      const p = a.byDate[d]?.position;
+      const p = day?.position;
       if (articles.length === 1 && p !== null && p !== undefined) { posSum += p; posN++; }
+      if (day?.orderPriceQty > 0) {
+        orderPriceSum += day.orderPrice * day.orderPriceQty;
+        orderPriceQty += day.orderPriceQty;
+      }
     }
     // Прогноз по заказам дня: ожидаемая выручка (с выкупом) и прибыль после рекламы.
     if (units.k) {
@@ -322,6 +327,7 @@ function buildModel(articles, dates, mode, unknown = false, units = UNIT_CTX) {
       if (any) Object.assign(raw, { expRev: er, profitF: pf, expQtyF: qty, payoutF: payout, costF: cost, missingCostF: missingCost });
     }
     byDate[d] = { ...derive(raw, mode), stock: stockKnown ? stock : null, position: posN ? posSum / posN : null };
+    if (orderPriceQty > 0) byDate[d].orderPrice = orderPriceSum / orderPriceQty;
     for (const key of ['sellerPrice', 'clientPrice']) {
       const prices = articles.map(a => a.byDate[d]?.[key]).filter(v => Number.isFinite(v) && v > 0);
       byDate[d][key] = prices.length ? prices.reduce((s, v) => s + v, 0) / prices.length : null;
@@ -683,6 +689,8 @@ const DAY_ROWS = [
   { key: 'sellerPrice', label: 'Предельная цена', fmt: 'money', total: 'avg', prices: true, hint: 'Цена продавца до скидки Ozon. Среднее по сохранённым замерам дня; для группы — среднее по артикулам с данными. Итого — среднее по дням с данными. Цвет: выше цена — зеленее, ниже — краснее.' },
   { key: 'clientPrice', label: 'Цена клиента', fmt: 'money', total: 'avg', prices: true, hint: 'Цена для покупателя с Ozon-картой. Среднее по сохранённым замерам дня; для группы — среднее по артикулам с данными. Итого — среднее по дням с данными. Цвет: ниже цена для покупателя — зеленее, выше — краснее.' },
   { key: 'sppPct', label: '% СПП', fmt: 'pct', total: 'avg', prices: true, hint: 'Скидка Ozon для покупателя: 1 − цена клиента / предельная цена. Для группы — среднее по артикулам с обеими ценами. Итого — среднее по дням с данными. Цвет: выше СПП — зеленее; разница 10 п.п. и больше — от красного до зелёного.' },
+  { key: 'orderPrice', label: 'Цена в заказах Ozon, ₽/шт.', fmt: 'money', total: 'avg', prices: true, hideEmpty: true, onlyAll: true,
+    hint: 'Средняя цена единицы в отправлениях Ozon за 13–15 декабря. Отмены и самовыкупы исключены. Итого — среднее по дням с данными.' },
   { block: 'Заказы и остаток', tone: 'rev' },
   { key: 'revenue', label: 'Заказы, ₽', fmt: 'money', good: 'up', editable: true },
   { key: 'orders', label: 'Заказы, шт', fmt: 'int', good: 'up', editable: true },

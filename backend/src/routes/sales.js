@@ -329,6 +329,7 @@ router.get('/daily-prices', async (req, res) => {
     const prices = await require('../lib/dailyAdPrices').dailyAdPrices(cabinet, from, to, offers);
     const rows = [...prices].map(([key, price]) => [
       key.slice(0, -11), key.slice(-10), price.sellerPrice, price.clientPrice,
+      ...(price.orderPriceQty > 0 ? [price.orderPrice, price.orderPriceQty] : []),
     ]);
     res.json({ success: true, data: { rows } });
   } catch (e) {

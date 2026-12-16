@@ -32,42 +32,55 @@ export default function PriceDynamics({ cabinet, catOf, snaps }) {
   const [art, setArt] = useState(null); // артикул
   const [q, setQ] = useState(''); // поиск артикула — по всем категориям
   useEffect(() => {
+    let active = true;
     setData(null); setErr('');
-    getPriceDynamics(cabinet, days).then(r => setData(r.data.data)).catch(e => setErr(e.response?.data?.error || e.message));
+    getPriceDynamics(cabinet, days, true)
+      .then(r => { if (active) setData(r.data.data); })
+      .catch(e => { if (active) setErr(e.response?.data?.error || e.message); });
+    return () => { active = false; };
   }, [cabinet, days]);
 
-  // Плотные ряды по дням (с переносом последнего значения вперёд).
+  const dates = useMemo(() => (data ? Array.from({ length: data.days }, (_, i) => dayjs(data.from).add(i, 'day').format('YYYY-MM-DD')) : []), [data]);
+  // Переносим последнее значение вперёд, кроме дней подтверждённого сбоя.
   const dense = useMemo(() => {
     if (!data) return null;
     const D = data.days, out = new Map();
-    for (const [o, pts] of Object.entries(data.items)) {
+    const gapDays = new Set(data.gapDays || []);
+    const orderPrices = data.orderPrices || {};
+    for (const o of new Set([...Object.keys(data.items), ...Object.keys(orderPrices)])) {
+      const pts = Object.hasOwn(data.items, o) ? data.items[o] : [];
+      const ordered = new Map(Object.hasOwn(orderPrices, o) ? orderPrices[o] : []);
       const s = new Array(D).fill(null), c = new Array(D).fill(null);
       let k = 0, ls = null, lc = null;
       for (let d = 0; d < D; d++) {
         while (k < pts.length && pts[k][0] <= d) { if (pts[k][1] !== null) ls = pts[k][1]; if (pts[k][2] !== null) lc = pts[k][2]; k++; }
-        s[d] = ls; c[d] = lc;
+        if (gapDays.has(dates[d])) {
+          const sample = pts[k - 1];
+          if (sample?.[0] === d) { s[d] = sample[1]; c[d] = sample[2]; }
+        } else {
+          s[d] = ls; c[d] = lc;
+        }
       }
-      out.set(o, { s, c });
+      out.set(o, { s, c, ordered });
     }
     return out;
-  }, [data]);
-  const dates = useMemo(() => (data ? Array.from({ length: data.days }, (_, i) => dayjs(data.from).add(i, 'day').format('YYYY-MM-DD')) : []), [data]);
+  }, [data, dates]);
   // Первый день, когда есть хоть одна цена — график начинается с него.
   const firstIdx = useMemo(() => {
     if (!dense) return 0;
     let m = Infinity;
-    for (const { c, s } of dense.values()) { const i = c.findIndex((v, k) => v !== null || s[k] !== null); if (i >= 0 && i < m) m = i; }
+    for (const { c, s, ordered } of dense.values()) { const i = c.findIndex((v, k) => v !== null || s[k] !== null || ordered.has(dates[k])); if (i >= 0 && i < m) m = i; }
     return Number.isFinite(m) ? m : 0;
-  }, [dense]);
+  }, [dense, dates]);
   const lastIdx = useMemo(() => {
     if (!dense) return -1;
     let m = -1;
-    for (const { c, s } of dense.values()) for (let d = c.length - 1; d > m; d--) if (c[d] !== null || s[d] !== null) { m = d; break; }
+    for (const { c, s, ordered } of dense.values()) for (let d = c.length - 1; d > m; d--) if (c[d] !== null || s[d] !== null || ordered.has(dates[d])) { m = d; break; }
     return m;
-  }, [dense]);
+  }, [dense, dates]);
 
   const inSel = o => { const c = catOf.get(o) || 'Без категории'; return !sel || c === sel || c.startsWith(sel + SEP); };
-  const offers = useMemo(() => (dense ? [...dense.keys()].filter(inSel) : []), [dense, sel, catOf]); // eslint-disable-line react-hooks/exhaustive-deps
+  const offers = useMemo(() => (data ? Object.keys(data.items).filter(inSel) : []), [data, sel, catOf]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Изменение за окно: средний % по артикулам, у которых есть цена в начале и в конце.
   const change = (list, key, w) => {
@@ -99,7 +112,7 @@ export default function PriceDynamics({ cabinet, catOf, snaps }) {
     if (!dense || lastIdx < 0) return [];
     if (art) {
       const x = dense.get(art); if (!x) return [];
-      return dates.slice(firstIdx, lastIdx + 1).map((d, j) => { const i = j + firstIdx; return { d, c: x.c[i], s: x.s[i] }; });
+      return dates.slice(firstIdx, lastIdx + 1).map((d, j) => { const i = j + firstIdx; return { d, c: x.c[i], s: x.s[i], orderPrice: x.ordered.get(d) ?? null }; });
     }
     const base = new Map();
     for (const o of offers) {
@@ -155,7 +168,13 @@ export default function PriceDynamics({ cabinet, catOf, snaps }) {
   if (!data || !dense) return <div className="a-card pr-card"><div className="a-empty" style={{ padding: 20, textAlign: 'center' }}>Загрузка…</div></div>;
 
   const crumbs = sel ? sel.split(SEP) : [];
-  const nDays = lastIdx >= 0 ? lastIdx - (series.findIndex(x => x.c !== null || x.s !== null)) + 1 : 0;
+  const firstPrice = series.find(x => x.c !== null || x.s !== null || x.orderPrice != null);
+  const nDays = firstPrice ? dayjs(dates[lastIdx]).diff(dayjs(firstPrice.d), 'day') + 1 : 0;
+  const hasOrderPrices = !!art && series.some(x => x.orderPrice != null);
+  const gap = new Set(data.gapDays || []);
+  const gapPoint = gap.size ? ({ cx, cy, index, stroke }) => Number.isFinite(cy)
+    && (gap.has(series[index - 1]?.d) || gap.has(series[index + 1]?.d))
+    ? <circle key={index} cx={cx} cy={cy} r={2.5} fill={stroke} /> : null : false;
   const snapDays = new Set((snaps || []).map(s => s.date));
   const marks = art ? (snaps || []).filter(s => s.date >= dates[0] && s.date <= dates[lastIdx]).map(s => s.date) : [];
   const ttFmt = (v, name) => [art ? `${fmtInt(v)} ₽` : `${v.toFixed(1).replace('.', ',')}%`, name];
@@ -176,7 +195,7 @@ export default function PriceDynamics({ cabinet, catOf, snaps }) {
         <div className="a-hint" style={{ margin: '0 0 8px' }}>
           {art ? 'Цены артикула по дням. Пунктир по вертикали — загрузки «Журнала цен».'
             : `Индекс цен: у каждого артикула цена в первый день наблюдения = 100%, линия — среднее по ${fmtInt(offers.length)} арт. Цена клиента меняется, когда цену меняем мы (её держит репрайсер); цена реализации двигается и от скидки Ozon.`}
-          {nDays > 0 && nDays < 14 ? ` Данных пока ${nDays} дн — цены по дням копятся с ${dayjs(series.find(x => x.c !== null || x.s !== null)?.d).format('DD.MM')}.` : ''}
+          {nDays > 0 && nDays < 14 ? ` Данных пока ${nDays} дн — цены по дням копятся с ${dayjs(firstPrice.d).format('DD.MM')}.` : ''}
         </div>
         {lastIdx < 0 ? <div className="a-empty" style={{ padding: 30, textAlign: 'center' }}>Цены по дням ещё не накопились — они записываются при каждой проверке цен на сайте.</div> : (
           <>
@@ -190,13 +209,15 @@ export default function PriceDynamics({ cabinet, catOf, snaps }) {
                   contentStyle={{ background: 'var(--a-panel)', border: '1px solid var(--a-line2)', borderRadius: 8, fontSize: 12 }} />
                 {!art && <ReferenceLine y={100} stroke="var(--a-line2)" />}
                 {marks.map(d => <ReferenceLine key={d} x={d} stroke="var(--a-ink3)" strokeDasharray="2 3" />)}
-                <Line type="stepAfter" dataKey="s" name="Цена реализации" stroke="var(--a-ink3)" strokeWidth={2} strokeDasharray="4 3" dot={false} isAnimationActive={false} connectNulls />
-                <Line type="stepAfter" dataKey="c" name="Цена клиента" stroke="var(--accent-oz)" strokeWidth={2} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} connectNulls />
+                <Line type="stepAfter" dataKey="s" name="Цена реализации" stroke="var(--a-ink3)" strokeWidth={2} strokeDasharray="4 3" dot={gapPoint} isAnimationActive={false} connectNulls={!gap.size} />
+                <Line type="stepAfter" dataKey="c" name="Цена клиента" stroke="var(--accent-oz)" strokeWidth={2} dot={gapPoint} activeDot={{ r: 4 }} isAnimationActive={false} connectNulls={!gap.size} />
+                {hasOrderPrices && <Line type="linear" dataKey="orderPrice" name="Цена в заказах Ozon" stroke="var(--a-spend)" strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />}
               </LineChart>
             </ResponsiveContainer>
             <div style={{ display: 'flex', gap: 16, marginTop: 4 }}>
               <LegendDot color="var(--accent-oz)" label="Цена клиента" />
               <LegendDot color="var(--a-ink3)" dashed label="Цена реализации" />
+              {hasOrderPrices && <LegendDot color="var(--a-spend)" label="Цена в заказах Ozon" />}
             </div>
           </>
         )}

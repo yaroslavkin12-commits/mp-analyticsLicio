@@ -1,4 +1,6 @@
 const { query } = require('../db');
+const PRICE_GAP_FROM = '2026-12-13';
+const PRICE_GAP_TO = '2026-12-15';
 let ready;
 function ensureDailyAdPrices() {
   if (!ready) ready = query(`CREATE TABLE IF NOT EXISTS ad_price_samples_daily (
@@ -39,11 +41,38 @@ function mergeDailyPrices(samples, history, daily) {
   }
   return result;
 }
+function priceGapDays(cabinet, from, to) {
+  if (cabinet !== 'defly') return [];
+  return [PRICE_GAP_FROM, '2026-12-14', PRICE_GAP_TO].filter(date => date >= from && date <= to);
+}
+
+// Цены из отправлений за время сбоя сбора витрины. Источник не хранит
+// цену с Ozon Картой, поэтому для витрины и СПП эти значения не используются.
+async function orderPricesForPriceGap(cabinet, from, to, offers = null) {
+  const days = priceGapDays(cabinet, from, to);
+  if (!days.length || offers?.length === 0) return [];
+  await require('./orderFeed').ensure();
+  return query(`SELECT f.offer_id, (f.created_at AT TIME ZONE 'Europe/Moscow')::date::text AS d,
+    SUM(f.price * f.qty) / SUM(f.qty) AS price, SUM(f.qty) AS qty
+    FROM order_feed f
+    WHERE f.cabinet=$1 AND f.created_at >= ($2::date::timestamp AT TIME ZONE 'Europe/Moscow')
+      AND f.created_at < (($3::date + 1)::timestamp AT TIME ZONE 'Europe/Moscow')
+      AND f.price > 0 AND f.qty > 0 AND NULLIF(f.offer_id, '') IS NOT NULL
+      AND f.status IS DISTINCT FROM 'cancelled'
+      AND ($4::text[] IS NULL OR f.offer_id=ANY($4::text[]))
+      AND NOT EXISTS (
+        SELECT 1 FROM self_buyouts s
+        WHERE s.cabinet=f.cabinet AND s.posting_number=f.posting_number AND s.sku=f.sku
+      )
+    GROUP BY f.offer_id, (f.created_at AT TIME ZONE 'Europe/Moscow')::date
+    ORDER BY f.offer_id, d`, [cabinet, days[0], days.at(-1), offers]);
+}
+
 async function dailyAdPrices(cabinet, from, to, offers) {
   if (!offers.length || cabinet === 'licio') return new Map();
   await ensureDailyAdPrices();
   const args = [cabinet, from, to, offers];
-  const [samples, history, daily] = await Promise.all([
+  const [samples, history, daily, orderPrices] = await Promise.all([
     query(`SELECT offer_id, date::text d, seller_sum / NULLIF(seller_count,0) seller,
       client_sum / NULLIF(client_count,0) client FROM ad_price_samples_daily
       WHERE cabinet=$1 AND date BETWEEN $2::date AND $3::date AND offer_id=ANY($4::text[])`, args),
@@ -54,7 +83,14 @@ async function dailyAdPrices(cabinet, from, to, offers) {
       AND offer_id=ANY($4::text[]) GROUP BY offer_id, (collected_at + INTERVAL '3 hours')::date`, args),
     query(`SELECT offer_id, date::text d, seller, card client FROM price_daily
       WHERE cabinet=$1 AND date BETWEEN $2::date AND $3::date AND offer_id=ANY($4::text[])`, args),
+    orderPricesForPriceGap(cabinet, from, to, offers),
   ]);
-  return mergeDailyPrices(samples, history, daily);
+  const result = mergeDailyPrices(samples, history, daily);
+  for (const row of orderPrices) {
+    const key = `${row.offer_id}|${row.d}`;
+    const prices = result.get(key) || { sellerPrice: null, clientPrice: null };
+    result.set(key, { ...prices, orderPrice: Number(row.price), orderPriceQty: Number(row.qty) });
+  }
+  return result;
 }
-module.exports = { recordDailyAdPrices, dailyAdPrices, mergeDailyPrices };
+module.exports = { recordDailyAdPrices, dailyAdPrices, mergeDailyPrices, priceGapDays, orderPricesForPriceGap };

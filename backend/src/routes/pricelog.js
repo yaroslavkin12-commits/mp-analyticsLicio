@@ -120,14 +120,27 @@ router.get('/dynamics', async (req, res) => {
     const rows = await query(`SELECT offer_id, date::text AS d, seller, card FROM price_daily WHERE cabinet = $1 AND date BETWEEN $2 AND $3 ORDER BY offer_id, date`, [c, from, to]);
     const items = {}, last = {};
     const f0 = dayjs(from);
+    const { priceGapDays, orderPricesForPriceGap } = require('../lib/dailyAdPrices');
+    const gapDays = req.query.orderPrices === 'true' ? priceGapDays(c, from, to) : [];
+    const gapDates = new Set(gapDays);
     for (const r of rows) {
       const s = r.seller !== null ? Math.round(Number(r.seller)) : null, cc = r.card !== null ? Math.round(Number(r.card)) : null;
       const l = last[r.offer_id];
-      if (l && l[0] === s && l[1] === cc) continue;
+      if (!gapDates.has(r.d) && l && l[0] === s && l[1] === cc) continue;
       last[r.offer_id] = [s, cc];
       (items[r.offer_id] || (items[r.offer_id] = [])).push([dayjs(r.d).diff(f0, 'day'), s, cc]);
     }
-    res.json({ success: true, data: { from, to, days, items } });
+    const data = { from, to, days, items };
+    if (gapDays.length) {
+      const offers = req.categoryContext ? [...req.categoryContext.allowed.keys()] : null;
+      const orderRows = await orderPricesForPriceGap(c, from, to, offers);
+      data.gapDays = gapDays;
+      data.orderPrices = Object.create(null);
+      for (const row of orderRows) {
+        (data.orderPrices[row.offer_id] ||= []).push([row.d, Number(row.price)]);
+      }
+    }
+    res.json({ success: true, data });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
