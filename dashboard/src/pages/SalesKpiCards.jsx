@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import dayjs from 'dayjs';
 import { getDailySalesPrices, getWbDiscounts } from '../api';
+import { isWbCabinet } from '../lib/cabinets';
 import { Delta, fmtInt, fmtPct } from './AdsStats2';
 
 const SEP = ' / ';
@@ -75,30 +76,27 @@ export function OrderMixKpi({ articles, category, onPick }) {
   </div>;
 }
 
-function wbOfferSpp(items) {
-  const out = new Map();
-  for (const item of items || []) {
-    const values = Object.values(item.storefront || {}).flatMap(([seller, buyer, count]) =>
-      seller > 0 && buyer > 0 && count > 0 ? [(1 - buyer / seller) * 100] : []);
-    if (values.length) out.set(item.o, values.reduce((sum, value) => sum + value, 0) / values.length);
-  }
-  return out;
-}
-
 async function loadSpp(cabinet, dateFrom, dateTo, signal) {
-  if (cabinet !== 'defly_wb') {
+  if (!isWbCabinet(cabinet)) {
     const response = await getDailySalesPrices(cabinet, { dateFrom, dateTo, summary: 'spp' }, signal);
     return new Map(response.data.data.rows.map(([offer, sum, count, previous, previousCount]) =>
       [offer, [ratio(sum, count), ratio(previous, previousCount)]]));
   }
   const days = dayjs(dateTo).diff(dayjs(dateFrom), 'day') + 1;
   const previousFrom = dayjs(dateFrom).subtract(days, 'day').format('YYYY-MM-DD');
-  const previousTo = dayjs(dateFrom).subtract(1, 'day').format('YYYY-MM-DD');
-  const [current, previous] = await Promise.all([
-    getWbDiscounts(cabinet, dateFrom, dateTo, signal), getWbDiscounts(cabinet, previousFrom, previousTo, signal),
-  ]);
-  const now = wbOfferSpp(current.data.data.items), before = wbOfferSpp(previous.data.data.items);
-  return new Map([...now].map(([offer, value]) => [offer, [value, before.get(offer)]]));
+  const response = await getWbDiscounts(cabinet, previousFrom, dateTo, signal);
+  const out = new Map();
+  for (const item of response.data.data.items) {
+    const sums = [0, 0], counts = [0, 0];
+    for (const [day, [seller, buyer, count]] of Object.entries(item.storefront || {})) {
+      if (!(seller > 0 && buyer > 0 && count > 0)) continue;
+      const period = day >= dateFrom ? 0 : 1;
+      sums[period] += (1 - buyer / seller) * 100;
+      counts[period]++;
+    }
+    if (counts[0]) out.set(item.o, sums.map((sum, i) => ratio(sum, counts[i])));
+  }
+  return out;
 }
 
 function coInvestStats(pairs) {
@@ -131,13 +129,13 @@ export function CoInvestKpi({ selection, dateFrom, dateTo, active }) {
       if (result.status !== 'fulfilled') { incomplete = true; return; }
       for (const offer of selection.get(cabinet) || []) {
         const pair = result.value.get(offer);
-        if (pair) rows[cabinet === 'defly_wb' ? 'WB' : 'Ozon'].push(pair);
+        if (pair) rows[isWbCabinet(cabinet) ? 'WB' : 'Ozon'].push(pair);
       }
     });
     return { overall: coInvestStats([...rows.Ozon, ...rows.WB]), incomplete,
       platforms: Object.entries(rows).map(([name, pairs]) => ({ name, ...coInvestStats(pairs) })).filter(row => row.count > 0) };
   }, [ready, report, selection]);
-  const mixed = ids.includes('defly_wb') && ids.includes('|');
+  const mixed = [...selection.keys()].some(isWbCabinet) && [...selection.keys()].some(id => !isWbCabinet(id));
   const coverage = [...selection.values()].reduce((sum, offers) => sum + offers.size, 0);
   return <div className="a-kpi" title="Скидка по цене с Ozon Картой или WB Кошельком относительно цены продавца. Среднее по замерам каждого артикула, затем по артикулам. Изменение по артикулам с замерами в обоих периодах.">
     <span className="lbl">Средний Соинвест</span>
