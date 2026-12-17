@@ -13,6 +13,7 @@ import { enrichSalesChart, FIN_CHART_METRICS } from '../lib/salesChartModel';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { isWbCabinet, isDeflyLike, shopOf } from '../lib/cabinets';
 import SalesMarkets, { SalesScope } from './SalesMarkets';
+import { CoInvestKpi, OrderMixKpi } from './SalesKpiCards';
 import ArtSearch, { artMatch, isExactArt } from '../components/ArtSearch';
 import dayjs from 'dayjs';
 import { getSalesData, getSalesCardRatings, setSalesCategory, getFinancePnl, getFinanceCoefs, latestOnly } from '../api';
@@ -755,6 +756,15 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
   }, [fullTree]);
 
   const node = tree.byPath.get(sel) || tree.root;
+  const mixArticles = useMemo(() => {
+    const hasPrevious = node.arts.some(a => a.prev);
+    return node.arts.map(a => ({
+      offer: a.o, path: a.cat, revenue: a.tRevenue, orders: a.tOrders,
+      prevRevenue: a.prev?.revenue ?? (hasPrevious && !a._wb ? 0 : null),
+      prevOrders: a.prev?.orders ?? (hasPrevious && !a._wb ? 0 : null),
+    }));
+  }, [node]);
+  const coInvestSelection = useMemo(() => new Map(node.arts.length ? [[cabinet, new Set(node.arts.map(a => a.o))]] : []), [cabinet, node]);
   const branchScope = cabinet + '|' + sel;
   const branchPaths = branchChoice.scope === branchScope ? branchChoice.paths : EMPTY_BRANCHES;
   const branchOptions = useMemo(() => [...fullTree.byPath.values()]
@@ -1283,16 +1293,16 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
           <span className="val n">{fmtPct(T.drr)}</span>
           <span className="sub"><Delta value={P && T.drr !== null && P.drr !== null ? T.drr - P.drr : null} unit="pp" goodWhen="down" /> к прошлому периоду</span>
         </div>
-        <div className="a-kpi" title="Заказы, которые Ozon отнёс к рекламе, — доля от всех заказов">
+        {cabinet !== 'licio' ? <OrderMixKpi articles={mixArticles} category={node.path} onPick={setSel} /> : <div className="a-kpi" title="Заказы, которые Ozon отнёс к рекламе, — доля от всех заказов">
           <span className="lbl">Заказы с рекламы</span>
           <span className="val n">{fmtPct(adShare)}</span>
           <span className="sub"><Delta value={adShare !== null && pAdShare !== null ? adShare - pAdShare : null} unit="pp" goodWhen="neutral" /> · {fmtInt(T.adOrders)} шт</span>
-        </div>
-        <div className="a-kpi" title="Расход на рекламу / число заказов с рекламы — сколько стоит привести один заказ">
+        </div>}
+        {cabinet !== 'licio' ? <CoInvestKpi selection={coInvestSelection} dateFrom={dateFrom} dateTo={dateTo} active={active} /> : <div className="a-kpi" title="Расход на рекламу / число заказов с рекламы — сколько стоит привести один заказ">
           <span className="lbl">Цена заказа с рекламы, ₽</span>
           <span className="val n">{T.adOrders > 0 ? fmtInt(T.spend / T.adOrders) : '—'}</span>
           <span className="sub"><Delta value={P && P.adOrders > 0 && T.adOrders > 0 ? dP(T.spend / T.adOrders, P.spend / P.adOrders) : null} goodWhen="down" /> {T.adOrders > 0 && avgCheck ? `${fmtPct(T.spend / T.adOrders / avgCheck * 100)} от ср. чека` : ''}</span>
-        </div>
+        </div>}
 
         {/* 4. Прибыль и ассортимент */}
         <div className="a-kpi" title="С заказов периода: ожидаемая выручка с учётом % выкупа минус комиссия, логистика, эквайринг, хранение, реклама, себестоимость и налог (как в «Юнит-экономике»)">

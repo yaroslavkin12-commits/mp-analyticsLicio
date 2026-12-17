@@ -159,7 +159,7 @@ export const setSalesCategory = (cabinet, offerIds, path) => api.post('/sales/ca
 export const getCostList = cabinet => api.get('/sales/costs', { params: { cabinet }, timeout: 60000 });
 export const saveCostList = (cabinet, items) => api.post('/sales/costs', { cabinet, items }, { timeout: 120000 });
 export const getSalesGeo = (cabinet, p) => api.get('/sales/geo', { params: { cabinet, ...p }, timeout: 90000 });
-export const getWbDiscounts = (cabinet, dateFrom, dateTo) => api.get('/discounts/wb-prices', { params: { cabinet, dateFrom, dateTo } });
+export const getWbDiscounts = (cabinet, dateFrom, dateTo, signal) => api.get('/discounts/wb-prices', { params: { cabinet, dateFrom, dateTo }, signal });
 export const getDiscountOverview = cabinet => api.get('/discounts/overview', { params: { cabinet } });
 export const getDiscountHistory = (cabinet, range) => api.get('/discounts/history', { params: { cabinet, ...(typeof range === 'object' ? range : {days:range}) } });
 // Юнит-экономика, P&L, % выкупа

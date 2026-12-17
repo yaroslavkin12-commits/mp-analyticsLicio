@@ -6,6 +6,7 @@ import DateRangePicker from '../components/DateRangePicker';
 import QuickPeriods from '../components/QuickPeriods';
 import { getSalesMarkets } from '../api';
 import { AreaSpark, Delta, heatColor, useTip } from './AdsStats2';
+import { CoInvestKpi, OrderMixKpi } from './SalesKpiCards';
 import './salesMarkets.css';
 
 const MARKETS = [
@@ -23,7 +24,7 @@ const CHART = [['revenue','Заказано, ₽'], ['orders','Заказы, ш�
 const KPI = [
   ['revenue','Заказы, ₽','₽'], ['orders','Заказы, шт','шт'], ['buyoutRub','Выкупы, ₽','₽'], ['buyouts','Выкупы, шт','шт'],
   ['avgOrder','Ср. чек заказа, ₽','₽'], ['avgBuyout','Ср. чек выкупа, ₽','₽'], ['payForecast','Ср. поступление с выкупа (прогноз), ₽','₽'], ['payActual','Ср. поступление с выкупа (факт), ₽','₽'],
-  ['spend','Расход на рекламу, ₽','₽','down'], ['drr','ДРР','%','down'], ['adShare','Заказы с рекламы','%'], ['adCPA','Цена заказа с рекламы, ₽','₽','down'],
+  ['spend','Расход на рекламу, ₽','₽','down'], ['drr','ДРР','%','down'], ['orderMix'], ['coInvest'],
   ['profitForecast','Прогнозируемая прибыль (с заказов), ₽','₽'], ['profitActual','Фактическая прибыль (с выкупов), ₽','₽'],
   [['marginForecast','Маржа прогноз','%'], ['marginActual','Маржа факт','%']], [['roiForecast','ROI прогноз','%'], ['roiActual','ROI факт','%']],
 ];
@@ -396,6 +397,20 @@ export default function SalesMarkets({ scope, search, setSearch, dateFrom, dateT
     const groups = scope === 'all' && grouping === 'platform' ? markets : [{ id:'total',name:'Итого',color:'var(--a-accent)',stats:overall }];
     return { markets,shops,overall,buckets,graphs:groups.map(g => graphGroup({ key:g.id,name:g.name,color:g.color,daily:g.stats.values },buckets)) };
   },[data,scope,gran,grouping,bucketsOf]);
+  const { mixArticles, coInvestSelection } = useMemo(() => {
+    const coInvestSelection = new Map(), mixArticles = [];
+    for (const shop of shops || []) {
+      if (!shop.articles?.length) continue;
+      coInvestSelection.set(shop.id, new Set(shop.articles.map(a => a.o)));
+      const previous = new Map((shop.previousArticles || []).map(a => [a.o, a.totals]));
+      for (const article of shop.articles) {
+        const [orders, revenue] = article.totals;
+        const [prevOrders, prevRevenue] = previous.get(article.o) || [];
+        mixArticles.push({ offer: article.o, path: article.category, orders, revenue, prevOrders, prevRevenue });
+      }
+    }
+    return { mixArticles, coInvestSelection };
+  }, [shops]);
   const categories = report.data?.categories || [];
   const childrenOf = parent => categories.filter(path => childOf(path,parent)).map(labelOf);
   const ready = shops?.some(s => s.daily);
@@ -417,7 +432,11 @@ export default function SalesMarkets({ scope, search, setSearch, dateFrom, dateT
     {ready && (shops.some(s => s.matched) ? <>
       {partial && <div className="a-hint sales-market-coverage">Часть данных за выбранный период ещё недоступна. Итоги включают загруженные дни и кабинеты.</div>}
       <div className="a-kpis s-kpis sales-market-kpis">
-        {KPI.map(item => Array.isArray(item[0]) ? <div className="a-kpi s-roi-kpi" key={item[0][0]}>
+        {KPI.map(item => item[0] === 'orderMix'
+          ? <OrderMixKpi key="orderMix" articles={mixArticles} category={category} onPick={setCategory} />
+          : item[0] === 'coInvest'
+          ? <CoInvestKpi key="coInvest" selection={coInvestSelection} dateFrom={dateFrom} dateTo={dateTo} active={active} />
+          : Array.isArray(item[0]) ? <div className="a-kpi s-roi-kpi" key={item[0][0]}>
           {item.map(metric => <div className="s-roi-half" key={metric[0]}><MetricCard item={metric} overall={overall} markets={scope === 'all' ? markets : []} split /></div>)}
         </div> : <div className="a-kpi" key={item[0]}><MetricCard item={item} overall={overall} markets={scope === 'all' ? markets : []} /></div>)}
       </div>

@@ -1,6 +1,19 @@
 /* «Аналитика продаж» и «Себестоимость» — дополнения к ads2.css. */
 
 .mpui .s-kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+.s-mix-head, .s-coinvest-value, .s-coinvest-platform{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.s-mix-head{justify-content:space-between}
+.mpui .s-mix-head .a-seg button{font-size:11px;padding:3px 7px}
+.s-mix-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px}
+.s-mix-table th,.s-mix-table td{padding:4px 2px;text-align:right;vertical-align:top}
+.s-mix-table thead th{color:var(--a-ink3);font-size:11px;font-weight:500;white-space:nowrap}
+.s-mix-table th:first-child{width:42%;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.s-mix-table tbody tr{border-top:1px solid var(--a-line)}
+.s-mix-table td b,.s-mix-table td .delta{display:block;width:max-content;margin-left:auto}
+.s-mix-table .delta,.s-coinvest-platform .delta{font-size:10px}
+.s-mix-group{max-width:100%;border:0;background:none;color:var(--a-accent);padding:0;text-align:left;cursor:pointer;font:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.s-coinvest-platform{font-size:12px;border-top:1px solid var(--a-line);padding-block:4px}
+.s-coinvest-platform b{margin-left:auto}
 @media (max-width:1100px){.mpui .s-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .mpui .s-kpis .s-roi-kpi{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;padding-inline:0;container-type:inline-size}
 .mpui .s-roi-half{display:flex;flex-direction:column;align-items:center;gap:2px;text-align:center;padding-inline:6px}

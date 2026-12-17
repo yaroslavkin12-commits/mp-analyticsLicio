@@ -326,7 +326,24 @@ router.get('/daily-prices', async (req, res) => {
       : (await query(`SELECT DISTINCT offer_id FROM ad_product_catalog
           WHERE cabinet = $1 AND platform = 'ozon'`, [cabinet])).map(r => r.offer_id).filter(Boolean);
     await require('../lib/priceEvents').ensurePriceDaily();
-    const prices = await require('../lib/dailyAdPrices').dailyAdPrices(cabinet, from, to, offers);
+    const { dailyAdPrices } = require('../lib/dailyAdPrices');
+    if (req.query.summary === 'spp') {
+      const length = dayjs(to).diff(dayjs(from), 'day') + 1;
+      const previousFrom = dayjs(from).subtract(length, 'day').format('YYYY-MM-DD');
+      const prices = await dailyAdPrices(cabinet, previousFrom, to, offers, { withOrderFallback: false });
+      const stats = new Map();
+      for (const [key, { sellerPrice, clientPrice }] of prices) {
+        if (!(sellerPrice > 0 && clientPrice > 0)) continue;
+        const offer = key.slice(0, -11);
+        if (!stats.has(offer)) stats.set(offer, [offer, 0, 0, 0, 0]);
+        const row = stats.get(offer);
+        const ix = key.slice(-10) >= from ? 1 : 3;
+        row[ix] += (1 - clientPrice / sellerPrice) * 100;
+        row[ix + 1]++;
+      }
+      return res.json({ success: true, data: { rows: [...stats.values()] } });
+    }
+    const prices = await dailyAdPrices(cabinet, from, to, offers);
     const rows = [...prices].map(([key, price]) => [
       key.slice(0, -11), key.slice(-10), price.sellerPrice, price.clientPrice,
       ...(price.sellerFromOrders ? [true] : []),

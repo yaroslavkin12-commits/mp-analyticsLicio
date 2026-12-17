@@ -53,7 +53,7 @@ async function decemberOrderPrices(cabinet, from, to, offers) {
       AND NOT EXISTS (SELECT 1 FROM self_buyouts s WHERE s.cabinet=f.cabinet AND s.posting_number=f.posting_number AND s.sku=f.sku)
     GROUP BY f.offer_id, (f.created_at AT TIME ZONE 'Europe/Moscow')::date`, [cabinet, first, last, offers]);
 }
-async function dailyAdPrices(cabinet, from, to, offers) {
+async function dailyAdPrices(cabinet, from, to, offers, { withOrderFallback = true } = {}) {
   if (!offers.length || cabinet === 'licio') return new Map();
   await ensureDailyAdPrices();
   const args = [cabinet, from, to, offers];
@@ -68,7 +68,7 @@ async function dailyAdPrices(cabinet, from, to, offers) {
       AND offer_id=ANY($4::text[]) GROUP BY offer_id, (collected_at + INTERVAL '3 hours')::date`, args),
     query(`SELECT offer_id, date::text d, seller, card client FROM price_daily
       WHERE cabinet=$1 AND date BETWEEN $2::date AND $3::date AND offer_id=ANY($4::text[])`, args),
-    decemberOrderPrices(cabinet, from, to, offers),
+    withOrderFallback ? decemberOrderPrices(cabinet, from, to, offers) : [],
   ]);
   const result = mergeDailyPrices(samples, history, daily);
   for (const row of orders) {
