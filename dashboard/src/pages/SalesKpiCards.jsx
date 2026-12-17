@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import { getDailySalesPrices, getWbDiscounts } from '../api';
 import { isWbCabinet } from '../lib/cabinets';
@@ -34,10 +34,7 @@ function orderMix(articles, category, basis) {
   const ranked = [...groups.values()].map(group => ({ ...group, values: groupTotals(group.articles) }))
     .filter(group => ORDER_KEYS.some(key => group.values[key] > 0))
     .sort((a, b) => (b.values[basis] || 0) - (a.values[basis] || 0) || (b.values[prevBasis] || 0) - (a.values[prevBasis] || 0));
-  const shown = ranked.length > 5 ? [
-    ...ranked.slice(0, 4), { key: '__rest', label: 'Остальные', values: groupTotals(ranked.slice(4).map(group => group.values)) },
-  ] : ranked;
-  return shown.map(({ key, path, label, values }) => {
+  return ranked.map(({ key, path, label, values }) => {
     const share = ratio(values[basis], totals[basis], 100);
     const prevShare = ratio(values[prevBasis], totals[prevBasis], 100);
     const check = ratio(values.revenue, values.orders);
@@ -48,19 +45,9 @@ function orderMix(articles, category, basis) {
   });
 }
 
-export function OrderMixKpi({ articles, category, onPick }) {
-  const [basis, setBasis] = useState('revenue');
-  const rows = useMemo(() => orderMix(articles, category, basis), [articles, category, basis]);
-  return <div className="a-kpi s-order-mix">
-    <div className="s-mix-head">
-      <span className="lbl">Структура заказов</span>
-      <span className="a-seg" role="group" aria-label="Как считать долю заказов">
-        {[['revenue', '₽', 'По сумме заказов'], ['orders', 'шт', 'По количеству заказанных товаров']].map(([key, label, title]) =>
-          <button type="button" key={key} className={basis === key ? 'on' : ''} title={title} aria-pressed={basis === key}
-            onClick={() => setBasis(key)}>{label}</button>)}
-      </span>
-    </div>
-    {rows.length ? <table className="s-mix-table" aria-label="Доли и средний чек по группам">
+function OrderMixTable({ rows, category, onPick, compact = false }) {
+  return <table className={compact ? 's-mix-table s-mix-preview' : 's-mix-table'}
+    aria-label={compact ? 'Две основные группы по заказам' : 'Доли и средний чек по группам'}>
       <thead><tr><th scope="col">Группа</th><th scope="col">Доля</th><th scope="col">Ср. чек, ₽</th></tr></thead>
       <tbody>{rows.map(row => <tr key={row.key}>
         <th scope="row" title={row.path || row.label}>{row.path && row.path !== category && onPick
@@ -69,10 +56,49 @@ export function OrderMixKpi({ articles, category, onPick }) {
           <b className="n">{fmtPct(row.share)}</b><Delta value={row.shareChange} unit="pp" goodWhen="neutral" title="Изменение доли к прошлому периоду" />
         </td>
         <td title={row.prevCheck == null ? undefined : 'Средний чек в прошлом периоде ' + fmtInt(row.prevCheck) + ' ₽'}>
-          <b className="n">{fmtInt(row.check)}</b><Delta value={row.checkChange} title="Изменение среднего чека к прошлому периоду" />
+          <b className="n">{fmtInt(row.check)}{compact && row.check != null && ' ₽'}</b><Delta value={row.checkChange} title="Изменение среднего чека к прошлому периоду" />
         </td>
       </tr>)}</tbody>
-    </table> : <span className="sub">Нет заказов по выбранным фильтрам</span>}
+    </table>;
+}
+
+export function OrderMixKpi({ articles, category, onPick }) {
+  const [basis, setBasis] = useState('revenue');
+  const [showDetails, setShowDetails] = useState(false);
+  const dialog = useRef(null);
+  const heading = useId();
+  const rows = useMemo(() => orderMix(articles, category, basis), [articles, category, basis]);
+  return <div className="a-kpi s-order-mix">
+    <div className="s-mix-head">
+      <span className="lbl" title="Структура заказов">Структура заказов</span>
+      <span className="a-seg" role="group" aria-label="Как считать долю заказов">
+        {[['revenue', '₽', 'По сумме заказов'], ['orders', 'шт', 'По количеству заказанных товаров']].map(([key, label, title]) =>
+          <button type="button" key={key} className={basis === key ? 'on' : ''} title={title} aria-pressed={basis === key}
+            onClick={() => setBasis(key)}>{label}</button>)}
+      </span>
+      {rows.length > 0 && <button type="button" className="s-mix-more" aria-haspopup="dialog" aria-label="Все группы"
+        onClick={() => { setShowDetails(true); dialog.current.showModal(); }}>
+        <span>Все</span><span className="s-mix-more-suffix"> группы</span>
+      </button>}
+    </div>
+    {rows.length ? <OrderMixTable rows={rows.slice(0, 2)} category={category} onPick={onPick} compact />
+      : <span className="sub">Нет заказов по выбранным фильтрам</span>}
+    <dialog ref={dialog} className="s-mix-dialog" aria-labelledby={heading} onClose={() => setShowDetails(false)}
+      onClick={event => { if (event.target === event.currentTarget) dialog.current.close(); }}>
+      <div className="s-mix-dialog-body">
+        <div className="s-mix-head">
+          <div>
+            <h2 id={heading}>Структура заказов</h2>
+            <span className="sub">{basis === 'revenue' ? 'Доли по сумме заказов' : 'Доли по штукам'}</span>
+          </div>
+          <button type="button" className="a-btn" onClick={() => dialog.current.close()}>Закрыть</button>
+        </div>
+        {showDetails && <OrderMixTable rows={rows} category={category} onPick={onPick && (path => {
+          dialog.current.close();
+          onPick(path);
+        })} />}
+      </div>
+    </dialog>
   </div>;
 }
 
