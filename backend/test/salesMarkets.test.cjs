@@ -18,7 +18,9 @@ mock('../src/config/cabinets', {listCabinets:()=>[
   {id:'alex',label:'Alex',platform:'ozon',family:'defly',connected:true},
 ]});
 mock('../src/routes/sales', {loadSales:async()=>sales});
-mock('../src/routes/finance', {loadPnl:async()=>pnl});
+mock('../src/routes/finance', {loadPnl:async({cabinet,dateFrom})=>cabinet==='alex' && dateFrom===dates[0]
+  ? {...pnl,buyoutPrices:[[0,0,280,3],[0,0,null,-1],[1,0,200,2]]}
+  : pnl});
 mock('../src/lib/taxSettings', {getTaxSettings:async()=>({effectiveRate:0})});
 mock('../src/lib/wbBridge', {forCabinet:()=>({read:async()=>[],readFinance:async()=>({})})});
 mock('../src/lib/wbViews', {
@@ -52,7 +54,7 @@ test('Расширенная аналитика ограничивает каб�
   assert.equal(data._categoryFiltered,true);
   assert.deepEqual(data.shops.map(s=>s.id),['defly']);
   const [shop] = data.shops;
-  assert.deepEqual(shop.daily[0],[3,300,2,190,33,1,30,3,100,10,3,190]);
+  assert.deepEqual(shop.daily[0],[3,300,2,190,33,1,30,3,100,10,3,190,2,0]);
   assert.deepEqual(shop.daily[1].slice(0,4),[0,0,null,null]);
   assert.deepEqual(shop.categories.map(g=>g.path),['Чехлы','Чехлы / Чехлы на сиденья']);
   assert.deepEqual(shop.categories[1].daily,shop.daily);
@@ -74,4 +76,14 @@ test('Общая РНП складывает заказы Ozon и WB по точ
   const hidden = await load({...params,search:'hidden'},scope);
   assert.equal(hidden.matched,false);
   assert.deepEqual(hidden.options,[]);
+});
+
+
+test('Средний чек учитывает сумму и количество только выкупов с известной ценой', async () => {
+  const data = await load({dateFrom:dates[0],dateTo:dates[1],layout:'full',market:'ozon'}, {alex:{allowed}});
+  const [shop] = data.shops;
+  assert.deepEqual(shop.daily[0].slice(11),[480,5,1]);
+  assert.deepEqual(shop.categories[1].daily[0].slice(11),[480,5,1]);
+  assert.deepEqual(shop.articles[0].totals.slice(11),[280,3,1]);
+  assert.deepEqual(shop.daily[1].slice(11),[null,null,null]);
 });

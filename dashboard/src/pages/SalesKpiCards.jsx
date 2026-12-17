@@ -1,7 +1,8 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
-import { getDailySalesPrices, getWbDiscounts } from '../api';
+import { getDiscountOverview, getWbDiscounts } from '../api';
 import { isWbCabinet } from '../lib/cabinets';
+import { ozonCoinvestStats } from '../lib/ozonCoinvest';
 import { Delta, fmtInt, fmtPct } from './AdsStats2';
 
 const SEP = ' / ';
@@ -104,9 +105,8 @@ export function OrderMixKpi({ articles, category, onPick }) {
 
 async function loadSpp(cabinet, dateFrom, dateTo, signal) {
   if (!isWbCabinet(cabinet)) {
-    const response = await getDailySalesPrices(cabinet, { dateFrom, dateTo, summary: 'spp' }, signal);
-    return new Map(response.data.data.rows.map(([offer, sum, count, previous, previousCount]) =>
-      [offer, [ratio(sum, count), ratio(previous, previousCount)]]));
+    const response = await getDiscountOverview(cabinet, signal);
+    return new Map(response.data.data.items.map(item => [item.o, item]));
   }
   const days = dayjs(dateTo).diff(dayjs(dateFrom), 'day') + 1;
   const previousFrom = dayjs(dateFrom).subtract(days, 'day').format('YYYY-MM-DD');
@@ -135,19 +135,21 @@ function coInvestStats(pairs) {
 
 export function CoInvestKpi({ selection, dateFrom, dateTo, active }) {
   const ids = [...selection.keys()].sort().join('|');
-  const key = [ids, dateFrom, dateTo].join('/');
+  const hasWb = [...selection.keys()].some(isWbCabinet);
+  const wbFrom = hasWb ? dateFrom : null, wbTo = hasWb ? dateTo : null;
+  const key = [ids, wbFrom, wbTo].join('/');
   const [report, setReport] = useState(null);
   useEffect(() => {
     if (!active || !ids) return undefined;
     const controller = new AbortController();
     const cabinets = ids.split('|');
-    Promise.allSettled(cabinets.map(id => loadSpp(id, dateFrom, dateTo, controller.signal))).then(results => {
+    Promise.allSettled(cabinets.map(id => loadSpp(id, wbFrom, wbTo, controller.signal))).then(results => {
       if (!controller.signal.aborted) setReport({ key, results, cabinets });
     });
     return () => controller.abort();
-  }, [key, active, ids, dateFrom, dateTo]);
+  }, [key, active, ids, wbFrom, wbTo]);
   const ready = ids && report?.key === key;
-  const { overall, platforms, incomplete } = useMemo(() => {
+  const { ozon, wb, incomplete } = useMemo(() => {
     const rows = { Ozon: [], WB: [] };
     let incomplete = false;
     if (ready) report.results.forEach((result, i) => {
@@ -158,21 +160,25 @@ export function CoInvestKpi({ selection, dateFrom, dateTo, active }) {
         if (pair) rows[isWbCabinet(cabinet) ? 'WB' : 'Ozon'].push(pair);
       }
     });
-    return { overall: coInvestStats([...rows.Ozon, ...rows.WB]), incomplete,
-      platforms: Object.entries(rows).map(([name, pairs]) => ({ name, ...coInvestStats(pairs) })).filter(row => row.count > 0) };
+    const latest = ozonCoinvestStats(rows.Ozon);
+    return { ozon: { avg: latest.avgCardW, change: latest.c7, count: latest.n }, wb: coInvestStats(rows.WB), incomplete };
   }, [ready, report, selection]);
-  const mixed = [...selection.keys()].some(isWbCabinet) && [...selection.keys()].some(id => !isWbCabinet(id));
-  const coverage = [...selection.values()].reduce((sum, offers) => sum + offers.size, 0);
-  return <div className="a-kpi" title="Скидка по цене с Ozon Картой или WB Кошельком относительно цены продавца. Среднее по замерам каждого артикула, затем по артикулам. Изменение по артикулам с замерами в обоих периодах.">
-    <span className="lbl">Средний Соинвест</span>
+  const hasOzon = [...selection.keys()].some(id => !isWbCabinet(id));
+  const mainIsOzon = hasOzon && (ozon.count > 0 || !wb.count);
+  const main = mainIsOzon ? ozon : wb;
+  const changeLabel = mainIsOzon ? 'За неделю' : 'К предыдущему периоду';
+  return <div className="a-kpi" title={mainIsOzon
+    ? 'Последний СПП с Ozon Картой, взвешенный по выручке за 30 дней. Динамика за неделю, как во вкладке «Соинвест».'
+    : 'Скидка с WB Кошельком относительно цены продавца за выбранный период. Динамика по артикулам с замерами в обоих периодах.'}>
+    <span className="lbl">{mainIsOzon ? 'Соинвест · Ozon Карта' : 'Средний Соинвест'}</span>
     <div className="s-coinvest-value">
-      <span className="val n">{ids && !ready ? '…' : fmtPct(overall.avg)}</span>
-      <Delta value={overall.change} unit="pp" goodWhen="neutral" title="К прошлому периоду по тем же артикулам" />
+      <span className="val n">{ids && !ready ? '…' : fmtPct(main.avg)}</span>
+      <Delta value={main.change} unit="pp" goodWhen="neutral" title={changeLabel} />
     </div>
-    <span className="sub">{overall.count > 0 ? `Замеры по ${fmtInt(overall.count)} из ${fmtInt(coverage)} арт.`
-      : incomplete ? 'Не удалось загрузить замеры' : ready || !ids ? 'Нет замеров за период' : 'Загружаем замеры…'}</span>
-    {incomplete && overall.count > 0 && <span className="sub">Показаны данные доступных кабинетов</span>}
-    {mixed && platforms.map(row => <div key={row.name} className="s-coinvest-platform"><span>{row.name}</span>
-      <b className="n">{fmtPct(row.avg)}</b><Delta value={row.change} unit="pp" goodWhen="neutral" /></div>)}
+    <span className="sub">{main.count ? (mainIsOzon ? 'Последний замер · ∆ за неделю' : 'За выбранный период')
+      : incomplete ? 'Не удалось загрузить замеры' : ready || !ids ? 'Нет замеров' : 'Загружаем замеры…'}</span>
+    {incomplete && main.count > 0 && <span className="sub">Замеры загружены частично</span>}
+    {mainIsOzon && hasWb && wb.count > 0 && <div className="s-coinvest-platform"><span>WB за период</span>
+      <b className="n">{fmtPct(wb.avg)}</b><Delta value={wb.change} unit="pp" goodWhen="neutral" title="К предыдущему периоду" /></div>}
   </div>;
 }

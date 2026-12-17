@@ -640,7 +640,7 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
     const pTo = dayjs(dateFrom).subtract(1, 'day').format('YYYY-MM-DD'), pFrom = dayjs(dateFrom).subtract(len, 'day').format('YYYY-MM-DD');
     const adsBasis = isWbCabinet(cabinet) ? 'activity' : undefined;
     Promise.all([getFinancePnl(cabinet, { dateFrom, dateTo, adsBasis }).catch(() => null), getFinanceCoefs(cabinet).catch(() => null)])
-      .then(([p, c]) => { if (!off) setFin(f => ({ ...(f || {}), pnl: p?.data?.data || null, coefs: c?.data?.data || null })); });
+      .then(([p, c]) => { if (!off) setFin(f => ({ ...(f || {}), pnl: p?.data?.data || null, pnlLoaded: true, coefs: c?.data?.data || null })); });
     getFinancePnl(cabinet, { dateFrom: pFrom, dateTo: pTo, adsBasis }).then(p => {
       // Финансы за прошлый период есть не целиком (история короче) — не сравниваем,
       // иначе получаются «+354%».
@@ -654,7 +654,7 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
       try {
         const response = await getFinancePnl(cabinet, { dateFrom, dateTo });
         const pnl = response.data?.data;
-        if (!off && pnl) setFin(previous => ({ ...previous, pnl }));
+        if (!off && pnl) setFin(previous => ({ ...previous, pnl, pnlLoaded: true }));
       } catch { /* При временной ошибке остаётся последний полученный отчёт. */ }
     }, 15 * 60 * 1000);
     return () => { off = true; if (timer) clearInterval(timer); };
@@ -1264,8 +1264,11 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
         </div>
         <div className="a-kpi" title={fin?.pnl?.buyoutPrices ? BUYOUT_CHECK_HINT : "Выкупы, ₽ / выкупы, шт"}>
           <span className="lbl">Ср. чек выкупа, ₽</span>
-          <span className="val n">{finK?.has ? fmtInt(finK.checkSale) : (isWbCabinet(cabinet) ? '—' : '…')}</span>
-          <span className="sub"><Delta value={finKP?.has && finK?.has && !finK.checkMissing && !finKP.checkMissing ? dP(finK.checkSale, finKP.checkSale) : null} /> {finK?.checkMissing ? (finK.checkSale == null ? 'Предельная цена ещё не загружена' : 'По доступным предельным ценам') : fin?.pnl?.buyoutPrices ? 'По предельной цене' : 'По выкупленным товарам'}</span>
+          <span className="val n">{finK?.has ? fmtInt(finK.checkSale) : (fin?.pnlLoaded ? '—' : '…')}</span>
+          <span className="sub"><Delta value={finKP?.has && finK?.has && !finK.checkMissing && !finKP.checkMissing ? dP(finK.checkSale, finKP.checkSale) : null} /> {finK?.checkMissing ? <>{finK.checkSale == null ? 'Ожидаем предельные цены Ozon' : 'По доступным предельным ценам'} · без цены {fmtInt(finK.checkMissing)} шт.</>
+            : fin?.pnlLoaded && !finK?.has ? 'Не удалось загрузить начисления'
+            : finK?.has && finK.sQty <= 0 ? 'Нет выкупов за вычетом возвратов'
+            : fin?.pnl?.buyoutPrices ? 'По предельной цене' : 'По выкупленным товарам'}</span>
         </div>
         <div className="a-kpi" title="Прогноз по заказам периода: ожидаемая выручка (заказы × % выкупа) минус комиссия, логистика, эквайринг, хранение и реклама, делённая на ожидаемое число выкупов. Сравнима с фактическим поступлением с выкупа справа.">
           <span className="lbl">Ср. поступление с выкупа (прогноз), ₽</span>

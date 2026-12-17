@@ -253,15 +253,21 @@ const ANALYTICS_METRICS_ = ['hits_view', 'hits_view_search', 'hits_view_pdp', 'h
 // отмечаем (свойство NOPREM_<ID>) и дальше спрашиваем только эти две
 // метрики; лимит без Premium — 1 запрос в минуту, поэтому между страницами ждём.
 const ANALYTICS_FREE_METRICS_ = ['ordered_units', 'revenue'];
+const ANALYTICS_PREMIUM_CABINETS_ = ['alex', 'fullgas'];
 function noPremium_(cab, set) {
   const props = PropertiesService.getScriptProperties(), k = 'NOPREM_' + cab.id.toUpperCase();
-  if (set) props.setProperty(k, '1');
-  return props.getProperty(k) === '1';
+  if (!ANALYTICS_PREMIUM_CABINETS_.includes(cab.id)) {
+    if (set) props.setProperty(k, '1');
+    return props.getProperty(k) === '1';
+  }
+  if (set) props.setProperty(k, String(Date.now()));
+  // Старый постоянный флаг после установки новой версии проверяем сразу.
+  return Date.now() - Number(props.getProperty(k) || 0) < 86400000;
 }
 function collectAnalyticsWindow_(cab, from, to, out, deadline, info) {
   const headers = sellerHeaders_(cab);
   if (!headers) return 0;
-  let free = noPremium_(cab);
+  let free = !info?.premiumOnly && noPremium_(cab);
   let offset = 0, n = 0, retried429 = false;
   if (info) info.complete = false;
   for (let guard = 0; guard < 60; guard++) {
@@ -282,8 +288,10 @@ function collectAnalyticsWindow_(cab, from, to, out, deadline, info) {
     }
     const rows = (data.result && data.result.data) || [];
     // Ответ без премиум-метрик (их Ozon выкинул) — переключаемся на бесплатные.
-    if (!free && rows.length && (rows[0].metrics || []).length < metrics.length) {
-      noPremium_(cab, true); free = true;
+    if (!free && rows.some(function (r) { return (r.metrics || []).length < metrics.length; })) {
+      noPremium_(cab, true);
+      if (info?.premiumOnly) throw new Error('Ozon вернул аналитику без воронки для ' + cab.id);
+      free = true;
       Logger.log('Аналитика ' + cab.id + ': без Premium — беру только заказы и выручку');
       continue;
     }
@@ -344,6 +352,56 @@ function syncAnalyticsHistory() {
     Logger.log('syncAnalyticsHistory: готово (' + DAYS + ' дн), строк ' + rows.length);
   }
 }
+
+// Разовый догон для Alex/Fullgas из настроенных кабинетов этого проекта.
+// Сохраняет только полностью полученные окна и продолжает с той же даты.
+function syncPremiumAnalyticsHistory90d() {
+  const props = PropertiesService.getScriptProperties();
+  const key = 'AN_PREMIUM_90D';
+  const handler = 'T_syncPremiumAnalyticsHistory90d';
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return;
+  try {
+    ScriptApp.getProjectTriggers().forEach(function (t) {
+      if (t.getHandlerFunction() === handler) ScriptApp.deleteTrigger(t);
+    });
+    const cabinets = getCabinets_().filter(function (cab) {
+      return ANALYTICS_PREMIUM_CABINETS_.includes(cab.id) && sellerHeaders_(cab);
+    });
+    if (!cabinets.length) throw new Error('В проекте нет настроенного Seller API кабинета Alex или Fullgas');
+    const progress = JSON.parse(props.getProperty(key) || '{}');
+    progress.anchor = progress.anchor || mskDate_(0);
+    progress.days = progress.days || {};
+    const dateAt = function (i) {
+      return new Date(Date.parse(progress.anchor + 'T00:00:00Z') - i * 86400000).toISOString().slice(0, 10);
+    };
+    const deadline = Date.now() + 4 * 60000;
+    const rows = [];
+    let delay = 0, error;
+    for (const cab of cabinets) {
+      let done = progress.days[cab.id] || 0;
+      while (done < 90) {
+        if (Date.now() > deadline - 30000) { delay = 5; break; }
+        const end = Math.min(90, done + 7);
+        const batch = [], info = {premiumOnly: true};
+        try { collectAnalyticsWindow_(cab, dateAt(end - 1), dateAt(done), batch, deadline, info); }
+        catch (e) { error = e; break; }
+        if (!info.complete) { delay = info.rateLimited ? 180 : 5; break; }
+        for (const row of batch) rows.push(row);
+        progress.days[cab.id] = done = end;
+        if (batch.length) props.deleteProperty('NOPREM_' + cab.id.toUpperCase());
+      }
+      if (delay || error) break;
+    }
+    if (rows.length) mergeIntoSheet_(SHEET_NAMES.analyticsHist, ANALYTICS_HEADERS, rows, [0, 1, 2]);
+    if (delay || error) props.setProperty(key, JSON.stringify(progress));
+    else props.deleteProperty(key);
+    if (delay) ScriptApp.newTrigger(handler).timeBased().after(delay * 60000).create();
+    Logger.log('История Alex/Fullgas: ' + JSON.stringify(progress.days) + ' из 90 дней, записано строк: ' + rows.length);
+    if (error) throw error;
+  } finally { lock.releaseLock(); }
+}
+function T_syncPremiumAnalyticsHistory90d() { return timed_('syncPremiumAnalyticsHistory90d', syncPremiumAnalyticsHistory90d); }
 
 // Список отправлений FBO. /v2/posting/fbo/list для новых ключей Ozon отключил
 // («obsolete method») — тогда /v3/posting/fbo/list (листание по cursor).

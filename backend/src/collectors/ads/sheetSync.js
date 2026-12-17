@@ -151,13 +151,23 @@ async function syncAnalyticsFromSheet(cabinet) {
   const cur = await fetchSheetRows('Analytics', cabinet);
   if (cur === null) return { rows: 0 };
   // История (вкладка AnalyticsHistory, её пишет syncAnalyticsHistory и не обрезает
-  // по сроку хранения) + свежая вкладка; при совпадении дня и SKU — свежая.
+  // по сроку хранения) + свежая вкладка. Пропущенная воронка в свежих
+  // данных не должна затирать уже собранные показатели за тот же день.
+  const funnelColumns = ['hits_view', 'hits_view_search', 'hits_view_pdp', 'hits_tocart', 'position_category'];
+  const empty = value => value == null || String(value).trim() === '';
   const hist = await fetchSheetRows('AnalyticsHistory', cabinet).catch(() => null);
   let rows = cur;
   if (hist && hist.length) {
     const m = new Map();
     for (const r of hist) m.set(r.cabinet + '|' + r.date + '|' + r.sku, r);
-    for (const r of cur) m.set(r.cabinet + '|' + r.date + '|' + r.sku, r);
+    for (const r of cur) {
+      const key = r.cabinet + '|' + r.date + '|' + r.sku;
+      const prev = m.get(key);
+      if (!prev || cabinet === 'licio') { m.set(key, r); continue; }
+      const merged = { ...r };
+      for (const col of funnelColumns) if (empty(merged[col])) merged[col] = prev[col];
+      m.set(key, merged);
+    }
     rows = [...m.values()];
   }
   const mine = rows.filter(r => r.cabinet === cabinet);
@@ -166,17 +176,22 @@ async function syncAnalyticsFromSheet(cabinet) {
   if (same.same) return { rows: 0 };
   const catalog = await query(`SELECT sku, offer_id FROM ad_product_catalog WHERE cabinet = $1 AND platform = 'ozon' AND sku IS NOT NULL`, [cabinet]);
   const offerBySku = await require('../../lib/skuAlias').extend(new Map(catalog.map(r => [String(r.sku), r.offer_id])), cabinet);
+  const funnelValue = value => cabinet !== 'licio' && empty(value) ? null : num(value);
   const out = rows
     .filter(r => r.cabinet === cabinet && r.sku && /^\d{4}-\d{2}-\d{2}$/.test(r.date))
     .map(r => [
       cabinet, 'ozon', r.date, r.sku, offerBySku.get(String(r.sku)) || null,
-      num(r.hits_view), num(r.hits_view_search), num(r.hits_view_pdp), num(r.hits_tocart),
+      funnelValue(r.hits_view), funnelValue(r.hits_view_search), funnelValue(r.hits_view_pdp), funnelValue(r.hits_tocart),
       num(r.orders_item), num(r.revenue), r.position_category || null, new Date(),
     ]);
+  const keepFunnel = cabinet === 'licio' ? undefined : [
+    'offer_id', 'orders_item', 'revenue', 'collected_at',
+    ...funnelColumns.map(col => `${col} = COALESCE(EXCLUDED.${col}, product_analytics_daily.${col})`),
+  ];
   const saved = await bulkUpsert('product_analytics_daily',
     ['cabinet', 'platform', 'date', 'sku', 'offer_id', 'hits_view', 'hits_view_search', 'hits_view_pdp',
      'hits_tocart', 'orders_item', 'revenue', 'position_category', 'collected_at'],
-    out, ['cabinet', 'platform', 'date', 'sku'], undefined, { diff: `pad:${cabinet}`, skip: ['collected_at'] });
+    out, ['cabinet', 'platform', 'date', 'sku'], keepFunnel, { diff: `pad:${cabinet}`, skip: ['collected_at'] });
   same.save();
   console.log(`[SheetAnalytics:${cabinet}] ${saved} (из Google-таблицы)`);
   return { rows: saved };

@@ -151,7 +151,7 @@ function rich(source, dates, matched, whole, dailyOnly = false) {
     ...Array(2).fill(known(finRanges,d) ? 0 : null),
     ...Array(4).fill(known(adsRanges,d) ? 0 : null),
     ...Array(3).fill(funnelByDay.has(d) ? 0 : null),
-    known(finRanges,d) ? 0 : null,
+    ...Array(3).fill(known(finRanges,d) ? 0 : null),
   ]);
   const funnelByDay = new Set(sales.rows.filter(r=>sales._wb ? Number.isFinite(r[2]) : r[2] > 0).map(r=>sales.dates[r[1]]));
   const daily = series(), category = new Map(), articles = new Map();
@@ -159,7 +159,7 @@ function rich(source, dates, matched, whole, dailyOnly = false) {
   for (const art of matched) {
     if (articles.has(art.o)) continue;
     const a = {o:art.o,n:art.n,sku:art.sku,category:paths.get(art.o),stock:null,
-      totals: Array(12).fill(null), buckets:dailyOnly ? [] : groupNames(paths.get(art.o)).map(path => {
+      totals: Array(14).fill(null), buckets:dailyOnly ? [] : groupNames(paths.get(art.o)).map(path => {
         if (!category.has(path)) category.set(path, {path,daily:series(),stock:null});
         return category.get(path);
       })};
@@ -182,14 +182,17 @@ function rich(source, dates, matched, whole, dailyOnly = false) {
   for (const [ai,di,bi,rub,qty] of pnl?.rows || []) {
     const t = pnl.buckets[bi], a = articles.get(String(pnl.articles[ai]?.o)), d = dayIndex.get(pnl.dates[di]);
     if (!a || d === undefined || !['sale','return'].includes(t) || daily[d][2] === null) continue;
-    add(a,2,d,qty == null ? null : Math.abs(qty) * (t === 'return' ? -1 : 1)); add(a,3,d,rub);
-    if (!pnl.buyoutPrices) add(a,11,d,rub);
+    const netQty = qty == null ? null : Math.abs(qty) * (t === 'return' ? -1 : 1);
+    add(a,2,d,netQty); add(a,3,d,rub);
+    if (!pnl.buyoutPrices && Number.isFinite(rub) && Number.isFinite(netQty)) {
+      add(a,11,d,rub); add(a,12,d,netQty);
+    }
   }
-  for (const [ai,di,amount] of pnl?.buyoutPrices || []) {
+  for (const [ai,di,amount,qty] of pnl?.buyoutPrices || []) {
     const a = articles.get(String(pnl.articles[ai]?.o)), d = dayIndex.get(pnl.dates[di]);
     if (!a || d === undefined) continue;
-    if (Number.isFinite(amount)) add(a,11,d,amount);
-    else for (const item of [daily,...a.buckets.map(g=>g.daily)]) item[d][11] = null;
+    if (Number.isFinite(amount)) { add(a,11,d,amount); add(a,12,d,qty); }
+    else add(a,13,d,Math.abs(qty));
   }
   if (whole) for (const [d,date] of dates.entries()) {
     const extra = sales.unallocated?.byDate?.[date];
