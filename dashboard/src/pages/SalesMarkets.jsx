@@ -153,7 +153,7 @@ function SharePanel({ markets, shops, scope, category, dates, buckets, gran, Sta
     comparable:g.daily.filter(row => Number.isFinite(row[idx])).length === g.previous.filter(row => Number.isFinite(row[idx])).length }));
   const total = sum(lines.map(g => g.value));
   const prior = sum(lines.map(g => g.prev));
-  return <section className="a-card s-card">
+  return <section className="a-card s-card" aria-label="Доли заказов">
     <div className="a-bar">
       <b>Доли{category ? ' · ' + labelOf(category) : ''}</b>
       <nav className="sales-market-breadcrumb" aria-label="Уровень долей">
@@ -347,9 +347,8 @@ function CategoriesByPeriod({ shops, dates, buckets, gran, category, onCategory 
   </section>;
 }
 
-export default function SalesMarkets({ scope, search, setSearch, dateFrom, dateTo, setDateRange, gran, setGran, control, active, StackChart, bucketsOf }) {
+export default function SalesMarkets({ scope, category, setCategory, search, setSearch, dateFrom, dateTo, setDateRange, gran, setGran, control, active, StackChart, bucketsOf }) {
   const [report,setReport] = useState({ key:null,data:null,error:null });
-  const [category,setCategory] = useState('');
   const [metric,setMetric] = useState('revenue');
   const [grouping,setGrouping] = useState('platform');
   const [retry,setRetry] = useState(0);
@@ -451,8 +450,8 @@ export default function SalesMarkets({ scope, search, setSearch, dateFrom, dateT
         {graphs.length > 1 && <div className="sales-market-legend">{graphs.map(g => <span className="sales-market-label" key={g.key}><i style={{ background:g.color }} />{g.name}</span>)}</div>}
         {tip.node}
       </section>
-      <SharePanel key={scope+'|'+category} {...{ markets,shops,scope,category,dates:data.dates,buckets,gran,StackChart }} />
-      <Assortment key={scope + '|' + category} shops={shops} dates={data.dates} category={category} />
+      <SharePanel key={'shares|'+scope+'|'+category} {...{ markets,shops,scope,category,dates:data.dates,buckets,gran,StackChart }} />
+      <Assortment key={'assortment|' + scope + '|' + category} shops={shops} dates={data.dates} category={category} />
       <CategoriesByPeriod {...{ shops,dates:data.dates,buckets,gran,category,onCategory:setCategory }} />
     </> : <div className="a-empty">По этим фильтрам товары не найдены.</div>)}
   </div>;

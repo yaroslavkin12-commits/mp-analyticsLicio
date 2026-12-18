@@ -550,6 +550,7 @@ const FINDER_HINT = {
 // ═════════════════════════════════════════════════════════════════════════
 export default function SalesAnalytics({ cabinet, view, active = true }) {
   const [scope, setScope] = useState('cabinet');
+  const [category, setCategory] = useState('');
   const [dateFrom, setDateFrom] = useState(() => dayjs().subtract(29, 'day').format('YYYY-MM-DD'));
   const [dateTo, setDateTo] = useState(() => dayjs().format('YYYY-MM-DD'));
   const [search, setSearch] = useState('');
@@ -561,17 +562,16 @@ export default function SalesAnalytics({ cabinet, view, active = true }) {
   if (control && scope !== 'cabinet' && view === 'rnp') return <RnpMarkets
     {...{scope,search,setSearch,dateFrom,dateTo,setDateRange,gran,setGran,control,active,bucketsOf}} />;
   if (control && scope !== 'cabinet') return <SalesMarkets
-    {...{scope,search,setSearch,dateFrom,dateTo,setDateRange,gran,setGran,control,active,StackChart,bucketsOf}} />;
-  return <CabinetSales {...{cabinet,view,active,control,dateFrom,dateTo,setDateFrom,setDateTo,search,setSearch,gran,setGran}} />;
+    {...{scope,category,setCategory,search,setSearch,dateFrom,dateTo,setDateRange,gran,setGran,control,active,StackChart,bucketsOf}} />;
+  return <CabinetSales {...{cabinet,view,active,control,dateFrom,dateTo,setDateFrom,setDateTo,search,setSearch,gran,setGran,sel:category,setSel:setCategory}} />;
 }
 
-function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDateFrom, setDateTo, search, setSearch, gran, setGran }) {
+function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDateFrom, setDateTo, search, setSearch, gran, setGran, sel, setSel }) {
   const today = dayjs().format('YYYY-MM-DD');
   const grp=useGroups(cabinet);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [sel, setSel] = useState('');
   const [brand, setBrand] = useState('');
   const [chartMode, setChartMode] = useState('cats');
   // Тумблер: столбцы целиком (итог) или с разбивкой по категориям.
@@ -625,7 +625,7 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
     return () => { current = false; clearInterval(timer); };
   }, [cabinet, active]);
   const ratings = cardRatings?.cabinet === cabinet ? cardRatings.entries : null;
-  useEffect(() => { setSel(''); setBrand(''); setOpenArt(null); }, [cabinet]);
+  useEffect(() => { setBrand(''); setOpenArt(null); }, [cabinet]);
 
   // Выкупы, поступления на счёт и прибыль — из финансовых данных Ozon (как во
   // вкладках «Средний чек» и «P&L») и коэффициентов «Юнит-экономики».
@@ -755,7 +755,8 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
     return out;
   }, [fullTree]);
 
-  const node = tree.byPath.get(sel) || tree.root;
+  // Если выбранной категории нет в кабинете или после поиска, её итоги пусты.
+  const node = useMemo(() => tree.byPath.get(sel) || { ...tree.root, path: sel, name: sel.split(SEP).at(-1), arts: [], kids: [], children: new Map() }, [tree, sel]);
   const mixArticles = useMemo(() => {
     const hasPrevious = node.arts.some(a => a.prev);
     return node.arts.map(a => ({
