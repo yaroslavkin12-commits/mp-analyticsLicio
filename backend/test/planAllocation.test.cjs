@@ -79,3 +79,24 @@ test('Отдельное количество кабинета видно в и�
   assert.equal(wb(PLAN_METRICS[0],data.dates).plan,31);
   assert.equal(wb(PLAN_METRICS[0],data.dates.slice(0,7)).plan,7);
 });
+
+test('Направление складывает выкупы и учитывает поступления категории без выкупов', async () => {
+  const {combinePlanComparisons,preparePlanComparison,PLAN_METRICS} = await model;
+  const date = '2026-12-01';
+  const make = (path, count, target, qty, payout) => {
+    const data = report({all:{[path]:{all:{buyouts:count,payout:target}}}});
+    data.shops = [{id:'defly',platform:'ozon',daily:[{date,buyouts:qty,payout}]}];
+    return preparePlanComparison([data],path,'all');
+  };
+  const group = combinePlanComparisons([
+    make('Дефлекторы / 2D',310,1000,10,12000),
+    make('Дефлекторы / 3D',620,1600,0,-2000),
+  ]);
+  const buyouts = group(PLAN_METRICS.find(metric=>metric.id==='buyouts'),[date]);
+  const payout = group(PLAN_METRICS.find(metric=>metric.id==='payout'),[date]);
+  assert.equal(buyouts.plan,30);
+  assert.equal(buyouts.fact,10);
+  assert.equal(payout.plan,1400);
+  assert.equal(payout.fact,1000);
+  assert.equal(payout.difference,-400);
+});

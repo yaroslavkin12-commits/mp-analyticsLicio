@@ -762,6 +762,57 @@
 .mpui .plan-compare-table .plan-grid-bad{background:color-mix(in srgb,var(--a-bad) 19%,var(--a-panel));color:var(--a-bad)}
 .mpui .plan-grid-result sup{line-height:0}
 .mpui .plan-compare-note{margin:9px 14px}
+
+/* План / факт: направления, сравнение категорий и иерархия чисел. */
+.mpui .op-plan-shop-filters{display:grid;gap:6px;margin:6px 0}
+.mpui .op-plan-filter-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mpui .op-plan-filter-row>span{min-width:42px;font-size:12px;color:var(--a-ink3)}
+.mpui .op-plan-filter-row .a-seg{flex-wrap:wrap;max-width:100%}
+.mpui .op-plan-mode{margin:8px 0;border-top:1px solid var(--a-line);padding-top:8px}
+.mpui .op-directions-board{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:10px;margin-top:12px}
+.mpui .op-direction-card{display:flex;flex-direction:column;gap:10px;text-align:left;color:var(--a-ink);padding:14px;cursor:pointer;min-width:0;font:inherit}
+.mpui .op-direction-card.selected,.mpui .op-direction-category.selected{border-color:var(--a-accent);background:var(--a-accent-soft)}
+.mpui .op-direction-title{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.mpui .op-direction-title h3{margin:0;font-size:15px}
+.mpui .op-direction-title>span{font-size:11px;color:var(--a-ink3)}
+.mpui .op-direction-title>b{font-size:14px;overflow-wrap:anywhere}
+.mpui .op-directions-comparison,.mpui .op-plan-overview,.mpui .op-directions-editor{padding:14px;margin-top:12px}
+.mpui .op-direction-category-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;margin-top:12px}
+.mpui .op-direction-category{display:flex;flex-direction:column;gap:10px;text-align:left;border:1px solid var(--a-line2);border-radius:8px;padding:12px;background:var(--a-panel2);color:var(--a-ink);font:inherit;cursor:pointer;min-width:0}
+.mpui .op-direction-category>b{overflow-wrap:anywhere}
+.mpui .op-direction-values{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;min-width:0;width:100%;margin-top:5px}
+.mpui .op-direction-values.compact{grid-template-columns:1fr;gap:9px}
+.mpui .op-direction-values>div{display:grid;gap:5px;min-width:0}
+.mpui .op-direction-values strong{font-family:var(--a-num);font-size:18px;font-weight:650;line-height:1.35;overflow-wrap:anywhere}
+.mpui .op-direction-values strong em{font-size:12px;font-style:normal;font-weight:400;color:var(--a-ink2)}
+.mpui .op-direction-values small{font-size:11px;color:var(--a-ink2);line-height:1.4}
+.mpui .op-plan-overview .op-direction-values strong{font-size:30px;letter-spacing:-.03em}
+.mpui .op-plan-overview .op-direction-values strong em{font-size:16px;letter-spacing:0}
+.mpui .op-direction-forecast{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px;padding-top:7px;border-top:1px solid var(--a-line)}
+.mpui .op-direction-forecast b{font-family:var(--a-num);font-size:15px;color:var(--a-ink)}
+.mpui .op-direction-meter{height:6px;background:var(--a-line2);border-radius:4px;overflow:hidden}
+.mpui .op-direction-meter i{display:block;height:100%;background:var(--a-accent);border-radius:4px}
+.mpui .op-direction-good{color:var(--a-good)!important}.mpui .op-direction-bad{color:var(--a-bad)!important}
+.mpui .op-direction-meter.op-direction-good i{background:var(--a-good)}.mpui .op-direction-meter.op-direction-bad i{background:var(--a-bad)}
+.mpui .op-direction-editor-grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:14px;margin:12px 0}
+.mpui .op-direction-paths{display:grid;max-height:420px;overflow:auto;gap:3px;margin-top:8px}
+.mpui .op-direction-paths button{display:flex;justify-content:space-between;align-items:center;text-align:left;gap:8px;border:1px solid var(--a-line);border-radius:6px;background:var(--a-panel2);color:var(--a-ink);font:inherit;padding:8px;cursor:pointer}
+.mpui .op-direction-paths button.selected{border-color:var(--a-accent);background:var(--a-accent-soft)}
+.mpui .op-direction-paths button small,.mpui .op-direction-edit-group small{font-size:11px;color:var(--a-ink3);overflow-wrap:anywhere}
+.mpui .op-direction-edit-group{display:grid;gap:6px;border:1px solid var(--a-line);border-radius:7px;padding:10px;margin:8px 0}
+.mpui .op-direction-edit-group input{width:100%;min-width:0}
+.mpui .op-direction-edit-group .a-btn{justify-self:start}
+.mpui .plan-compare-table .plan-grid-target td.n{font-weight:400;color:var(--a-ink2)}
+.mpui .plan-compare-table .plan-grid-target .plan-grid-label{color:var(--a-ink2)}
+.mpui .plan-compare-table .plan-grid-result td.n{font-weight:600}
+.mpui .plan-compare-table .plan-grid-main.plan-grid-target>*{border-top:2px solid var(--a-line2)}
+.mpui .plan-compare-table .plan-grid-main .plan-grid-total{font-weight:700}
+.mpui .plan-compare-table .plan-grid-result .plan-grid-label{color:var(--a-ink)}
+.mpui .plan-compare-table .plan-grid-target td,.mpui .plan-compare-table .plan-grid-target th{border-bottom:0}
+.mpui .plan-compare-table .plan-grid-result td,.mpui .plan-compare-table .plan-grid-result th{border-bottom:1px solid var(--a-line2)}
+.mpui .plan-compare-table .plan-grid-good{background:color-mix(in srgb,var(--a-good) 12%,var(--a-panel))}
+.mpui .plan-compare-table .plan-grid-bad{background:color-mix(in srgb,var(--a-bad) 12%,var(--a-panel))}
+@media(max-width:720px){.mpui .op-direction-editor-grid{grid-template-columns:1fr}.mpui .op-direction-values strong{font-size:16px}.mpui .op-plan-overview .op-direction-values strong{font-size:23px}}
 .mpui .plan-allocation label{display:flex;align-items:center;gap:8px}
 .mpui .plan-allocation td input{width:88px}
 .mpui .plan-allocation table.a-t{min-width:0}

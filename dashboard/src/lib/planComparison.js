@@ -181,10 +181,12 @@ export function preparePlanComparison(reports, category, scope) {
     }
   }
   return (metric, dates) => {
-    const targets = days => targetValue(days.map(day => {
+    const targetEntries = days => days.map(day => {
       const report = byMonth.get(day.slice(0,7));
       return report ? monthlyTarget(report,metric,scope,day,allocations.get(report)) : { value:null };
-    }), metric);
+    });
+    const targets = days => targetValue(targetEntries(days), metric);
+    const targetWeight = days => sum(targetEntries(days).map(entry => entry.weight));
     const plan = targets(dates);
     const actual = days => {
       const rows = days.flatMap(day => byDay.get(day) || []);
@@ -202,15 +204,44 @@ export function preparePlanComparison(reports, category, scope) {
         row.orders > 0 && row.pricedOrders === row.orders && Number.isFinite(row.seller) && Number.isFinite(row.card)
       )).length : valid.length;
       const partial = covered < expected;
-      return { fact, partial };
+      return { fact, partial, weight: divisor, numerator };
     };
     const past = dates.filter(day => day <= today);
     const closed = past.filter(day => day < today);
-    const { fact, partial } = actual(past);
-    const finished = closed.length === past.length ? {fact,partial} : actual(closed);
+    const { fact, partial, weight: factWeight, numerator: factNumerator } = actual(past);
+    const finished = closed.length === past.length ? {fact,partial,weight:factWeight,numerator:factNumerator} : actual(closed);
     const elapsedPlan = targets(closed);
     const difference = !finished.partial && Number.isFinite(finished.fact) && Number.isFinite(elapsedPlan) ? finished.fact-elapsedPlan : null;
-    return { plan, fact, difference, partial, elapsedPlan };
+    return { plan, fact, difference, partial, elapsedPlan, planWeight:targetWeight(dates), elapsedWeight:targetWeight(closed),
+      factWeight, factNumerator, closedFact:finished.fact, closedWeight:finished.weight, closedNumerator:finished.numerator, closedPartial:finished.partial };
 
+  };
+}
+
+// Направление состоит из непересекающихся категорий. Суммы складываются,
+// средние взвешиваются по тем же основаниям, что и отдельные категории.
+export function combinePlanComparisons(comparisons) {
+  return (metric, dates) => {
+    const rows = comparisons.map(compare => compare(metric, dates));
+    const combine = (value, weight) => {
+      if (metric.spread) return sum(rows.map(row => row[value]));
+      if (!rows.length) return null;
+      if (rows.every(row => Number.isFinite(row[value]) && row[value] === rows[0][value])) return rows[0][value];
+      const active = rows.filter(row => row[weight] !== 0);
+      if (active.some(row => !Number.isFinite(row[value]) || !Number.isFinite(row[weight]))) return null;
+      const total = sum(active.map(row => row[weight]));
+      return total > 0 ? sum(active.map(row => row[value] * row[weight])) / total : null;
+    };
+    const actual = (value, numerator, denominator) => {
+      if (metric.spread) return sumConfigured(rows.map(row => row[value]));
+      const total = sumConfigured(rows.map(row => row[numerator]));
+      const divisor = sumConfigured(rows.map(row => row[denominator]));
+      return Number.isFinite(total) && divisor > 0 ? metric.id === 'spp' ? (1-total/divisor)*100 : total/divisor : null;
+    };
+    const plan = combine('plan','planWeight'), fact = actual('fact','factNumerator','factWeight');
+    const elapsedPlan = combine('elapsedPlan','elapsedWeight'), closedFact = actual('closedFact','closedNumerator','closedWeight');
+    const partial = rows.some(row => row.partial), closedPartial = rows.some(row => row.closedPartial);
+    const difference = !closedPartial && Number.isFinite(closedFact) && Number.isFinite(elapsedPlan) ? closedFact - elapsedPlan : null;
+    return { plan, fact, elapsedPlan, difference, partial, closedFact, closedPartial };
   };
 }

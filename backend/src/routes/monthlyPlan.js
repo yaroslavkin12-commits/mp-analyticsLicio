@@ -29,6 +29,37 @@ const COUNT_FIELDS = new Set(['orders','buyouts']);
 const cabinetList = () => listCabinets().filter(s => s.family === 'defly' && s.connected && ['ozon', 'wb'].includes(s.platform));
 const bundleOf = s => s.id.replace(/_wb$/, '');
 const contains = (path, parent) => path === parent || path.startsWith(parent + ' / ');
+const DIRECTIONS_KEY = 'plan:monthly:directions:v1';
+async function loadDirections() {
+  const [row] = await query('SELECT value FROM app_settings WHERE key = $1', [DIRECTIONS_KEY]);
+  return row ? JSON.parse(row.value) : { revision: 0, groups: [] };
+}
+
+router.post('/directions', wrap(async req => {
+  if (req.categoryContexts || req.user?.accessScope) throw fail('Настройки направлений доступны только владельцу', 403);
+  const { groups, revision } = req.body || {};
+  if (!Number.isSafeInteger(revision) || revision < 0 || !Array.isArray(groups) || groups.length > 50) throw fail('Проверьте направления');
+  const ids = new Set(), names = new Set(), paths = [];
+  const normalized = groups.map(group => {
+    const name = typeof group?.name === 'string' ? group.name.trim() : '';
+    const id = group?.id;
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(id) || ids.has(id) || !name || name.length > 80 || names.has(name.toLocaleLowerCase('ru')) || !Array.isArray(group.paths) || group.paths.length > 250) throw fail('У каждого направления должно быть уникальное название');
+    ids.add(id); names.add(name.toLocaleLowerCase('ru'));
+    const members = group.paths.map(path => {
+      if (typeof path !== 'string' || !path.trim() || path.length > 256 || paths.some(other => contains(path, other) || contains(other, path))) throw fail('Категории в направлениях не должны пересекаться');
+      paths.push(path);
+      return path;
+    });
+    return { id, name, paths: members };
+  });
+  const value = { revision: revision + 1, groups: normalized };
+  const [saved] = revision === 0 ? await query(`INSERT INTO app_settings AS current_directions (key,value,updated_at)
+    VALUES ($1,$2,NOW()) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=NOW()
+    WHERE (current_directions.value::jsonb->>'revision')::int = 0 RETURNING value`, [DIRECTIONS_KEY, JSON.stringify(value)]) : await query(`UPDATE app_settings SET value=$2, updated_at=NOW()
+    WHERE key=$1 AND (value::jsonb->>'revision')::int=$3 RETURNING value`, [DIRECTIONS_KEY, JSON.stringify(value), revision]);
+  if (!saved) throw fail('Направления изменились в другом окне. Обновите страницу и повторите сохранение.', 409);
+  return JSON.parse(saved.value);
+}));
 
 function requestScope(input) {
   const { bundle, month, category = '', market = 'all', volume = 'orders' } = input;
@@ -61,10 +92,11 @@ router.get('/', wrap(async req => {
   const to = [start.endOf('month').format('YYYY-MM-DD'), (detailed ? dayjs(cutoff()).add(1, 'day').format('YYYY-MM-DD') : cutoff())].sort()[0];
   const dates = Array.from({ length: start.daysInMonth() }, (_, i) => start.add(i, 'day').format('YYYY-MM-DD'));
   const closed = dates.filter(d => d <= to);
-  const [stored, fact] = await Promise.all([
+  const [stored, fact, directions] = await Promise.all([
     query(`SELECT key, value FROM app_settings
       WHERE EXISTS (SELECT 1 FROM unnest($1::text[]) AS p(prefix) WHERE starts_with(key,p.prefix))`, [prefixes]),
     planFacts(visible, closed.length ? closed : [dates[0]], category, ctx, { detailed }),
+    detailed ? loadDirections() : null,
   ]);
   if (!closed.length) for (const shop of fact.shops) { shop.daily = []; shop.byPath = {}; }
   const storedTargets = Object.create(null);
@@ -93,8 +125,14 @@ router.get('/', wrap(async req => {
       || Object.values(goal?.allocation?.quantities || {}).some(counts => Object.keys(counts).length > 0);
   });
   const history = usesHistory ? await planHistory(eligible,month,category,ctx) : undefined;
+  const visibleDirections = directions && ctx ? { ...directions, groups: directions.groups.map(group => ({
+    ...group, paths: group.paths.filter(path => fact.categories.some(visiblePath => contains(visiblePath, path)) && visible.some(shop => {
+      const scope = ctx[shop.id]?.scope;
+      return scope?.allCategories || scope?.paths.some(allowed => contains(path, allowed));
+    })),
+  })).filter(group => group.paths.length) } : directions;
   return { ...fact, dates, bundles, to: closed.at(-1) || null, goals: goalsByPath[category] || {}, goalsByPath,
-    ...(detailed ? { targets, cabinetOptions, history } : {}), _categoryFiltered: !!ctx };
+    ...(detailed ? { targets, cabinetOptions, history, directions: visibleDirections } : {}), _categoryFiltered: !!ctx };
 }));
 
 router.post('/', wrap(async req => {

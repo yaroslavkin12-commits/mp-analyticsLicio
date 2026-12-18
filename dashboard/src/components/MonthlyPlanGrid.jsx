@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { formatPlanValue, preparePlanComparison } from '../lib/planComparison';
 
-export default function MonthlyPlanGrid({ reports, category, shops, scope, metrics, columns }) {
+export default function MonthlyPlanGrid({ reports, category, shops, scope, metrics, columns, comparisonForScope }) {
   const [expanded,setExpanded] = useState({});
   const comparisons = useMemo(() => new Map([scope,'ozon','wb',...shops.map(shop => shop.id)].map(id => [
-    id,preparePlanComparison(reports,category,id),
-  ])), [reports,category,scope,shops]);
+    id,comparisonForScope ? comparisonForScope(id) : preparePlanComparison(reports,category,id),
+  ])), [reports,category,scope,shops,comparisonForScope]);
   const dates = columns.flatMap(column => column.dates);
   const markets = [['ozon','Ozon'],['wb','WB']].filter(([id]) => shops.some(s => s.platform === id));
   const toggle = (id,open) => setExpanded(prev => ({...prev,[id]:!open}));
@@ -23,7 +23,7 @@ export default function MonthlyPlanGrid({ reports, category, shops, scope, metri
       </td>;
     }
     return <React.Fragment key={scope}>
-      <tr className="plan-grid-target">
+      <tr className={`plan-grid-target${depth === 0 ? ' plan-grid-main' : ''}`}>
         <th scope="row" className="plan-grid-label" style={indent} title={label + ' · План'}>
           {drill ? <button className="rnp-drill" type="button" aria-expanded={drill.open} onClick={() => toggle(drill.key,drill.open)}>
             <span aria-hidden="true">{drill.open ? '▾' : '▸'}</span> {label} · План
@@ -32,7 +32,7 @@ export default function MonthlyPlanGrid({ reports, category, shops, scope, metri
         <td className="n r plan-grid-total">{formatPlanValue(total.plan,metric)}</td>
         {periods.map((value,i) => <td className="n r" key={columns[i].key}>{formatPlanValue(value.plan,metric)}</td>)}
       </tr>
-      <tr className="plan-grid-result">
+      <tr className={`plan-grid-result${depth === 0 ? ' plan-grid-main' : ''}`}>
         <th scope="row" className="plan-grid-label" style={indent} title={label + ' · Факт'}>{label} · Факт</th>
         {factCell(total,'total',true)}
         {periods.map((value,i) => factCell(value,columns[i].key))}

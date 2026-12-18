@@ -285,3 +285,4 @@ export const replaceProductionOrder = (cabinet, replacement) => api.post('/produ
 
 export const getMonthlyPlan = (params, signal) => api.get('/plan/monthly', { params, signal, timeout: 120000 });
 export const saveMonthlyPlan = data => api.post('/plan/monthly', data);
+export const savePlanDirections = data => api.post('/plan/monthly/directions', data);
