@@ -1,0 +1,161 @@
+<!doctype html><html lang="ru"><meta charset=utf-8><meta name="viewport" content="width=device-width, initial-scale=1"><title>Licio • Склады</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6fa;color:#192237;font:14px Arial,sans-serif;font-variant-numeric:tabular-nums}main,nav{max-width:1450px;margin:auto;padding:0 4%}header{background:#192139;color:white}nav,.bar,.filter,.cards,.cols{display:flex;align-items:center;gap:10px;flex-wrap:wrap}nav{padding-block:14px}strong{font-size:23px;letter-spacing:3px;margin-right:22px}button,input,select{font:inherit;padding:10px 12px;border:1px solid #dfe3ec;border-radius:8px;color:inherit;background:white;max-width:100%;min-width:0}button,select{cursor:pointer}button:hover{border-color:#6865da}nav button{background:none;border-color:transparent;color:#cdd3e3}nav .on,.primary{background:#5b54d8;color:white;border-color:#5b54d8}nav span{margin-left:auto;color:#dfdcff;font-size:12px}.bar{justify-content:space-between;margin:24px 0 16px}h1{font-size:26px;margin:0}h2{font-size:17px;margin:0 0 14px}small,.hint{display:block;color:#69748c;line-height:1.55;font-size:13px}section,.cards div,dialog{background:white;border:1px solid #e0e4ef;border-radius:14px;padding:18px;margin:14px 0;overflow:auto}.cards div{margin:0;flex:1;min-width:145px}.cards b{display:block;font-size:26px;margin-top:8px}.cards div:nth-child(3){color:#5b54d8}.filter{margin:14px 0}.filter>*{flex:1;min-width:130px}.filter input[type=search]{flex:2}table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{text-align:left;padding:13px 10px;border-bottom:1px solid #edf0f5}th{background:#f6f7fb;color:#606b83;font-size:12px}tr[data-i]{cursor:pointer}tr[data-i]:hover{background:#f6f5ff}.oz{color:#175dee}.wb{color:#a525ab}.warn{color:#99550c;background:#fff3d9}.tag{display:inline-block;padding:5px 8px;border-radius:6px;font-size:12px;background:#eeedff;color:#554cc5}.ok{color:#087564;background:#e6f8f2}dialog{margin:auto;max-height:88vh;width:min(820px,96%);color:inherit}dialog::backdrop{background:#111b3977}.cols>*{flex:1;min-width:115px}label{color:#5c6780;font-size:13px}label>*{display:block;width:100%;margin-top:5px;color:#192237}svg{display:block;width:100%;min-width:590px}#msg{color:#925016;line-height:1.6}a{color:#5149c5}button:disabled{opacity:.5}footer{margin:20px 0 45px}.scroll{overflow:auto}#err{color:#a42b24} @media(max-width:700px){nav{gap:2px}strong{width:100%;margin-bottom:7px}nav button{padding:8px}nav span{margin:7px}section,.cards div{padding:10px}.cards div{min-width:42%}td,th{padding:10px 7px}.filter>*{min-width:42%}input,select{font-size:13px}}
+.toggle{display:inline-flex;align-items:center;gap:7px;min-width:94px}.toggle i{display:inline-block;width:28px;height:16px;border-radius:20px;background:#a5a9b5;position:relative}.toggle i:after{content:"";position:absolute;width:12px;height:12px;background:white;border-radius:50%;top:2px;left:2px}.toggle.enabled i{background:#087564}.toggle.enabled i:after{left:14px}.toggle.enabled{color:#087564}</style>
+<header><nav id=nav></nav></header><main><div class=bar><h1 id=title></h1><div id=actions></div></div><div id=msg></div><div class=filter id=filters></div><div id=body></div><footer class=hint id=foot></footer></main>
+<dialog id=pop><button style="float:right" onclick="pop.close()">Закрыть</button><div id=inside></div><p id=err></p></dialog>
+<script>
+const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),day=(n=0)=>new Date(Date.now()+10800000-n*86400000).toISOString().slice(0,10),time=()=>new Date(Date.now()+10800000).toISOString().slice(0,19).replace('T',' '),demo=location.protocol==='file:'||!/^\/stocks\/?$/.test(location.pathname)
+const names=['Остатки','Заказы','Динамика','История','Связи','Обмен'],mp=['Ozon','WB'],categories=['Футболки','Лонгсливы','Худи','Свитшоты','Брюки','Шорты','Прочее','Без категории']
+let page=0,F={},D,version=0,current=[],busy=false,report=null
+function sample(){
+let W=['Видное','Новосибирск','Казань'].map((name,i)=>({name,id:'w'+i,o:'a'+i,b:'b'+i})),P=['Tee-01-M','Tee-01-L','Long-3-S','Hood-2-XL','Sweet-1-L','JoggMen-4XL','Short-2-M'].map((sku,i)=>({sku,cat:categories[Math.max(0,i-1)],name:['Футболка чёрная','Футболка чёрная','Лонгслив белый','Худи бордо','Свитшот серый','Джоггеры чёрные','Шорты хаки'][i],wb:sku.split('-').slice(0,-1).join('-'),bar:String(2000000000100+i),ch:i+301}))
+let E=[],O=[]
+for(let j=0;j<W.length;j++)for(let i=0;i<P.length;i++){
+let w=W[j].id,sku=P[i].sku
+function add(d,h,n,r,why,m='',id='',unit=''){E.push({at:day(d)+' '+h,w,sku,n,r,why,m,id,unit})}
+add(13,'08:00',i+j?9+3*i+j:3,0,'Ввод остатков')
+add(9,'13:20',-1,0,'Отгрузка','WB','WB-'+j+i,'D-'+j+i)
+add(6,'16:00',i+j?4:1,0,'Поступление')
+add(2,'11:00',-1,0,'Отгрузка','Ozon','OZ-'+j+i)
+if(j===0||i===j){let m=mp[(j+i)%2],id='L-'+j+i,t=day()+' '+String(10+i).padStart(2,'0')+':12',sch=i===2?'FBO':'FBS',cancel=i===3
+O.push({at:t,sku,w:sch==='FBS'?w:'',wh:sch==='FBS'?W[j].name:'Коледино',m,id,sch,qty:1,name:P[i].name,status:cancel?'Отменён':sch==='FBO'?'Доставляется':'Ожидает сборки'})
+if(sch==='FBS'){add(0,t.slice(11),0,1,'Резерв',m,id,'U-'+j+i);if(cancel)add(0,'13:32',0,-1,'Отмена',m,id,'U-'+j+i)}
+}}
+return {W,P,E,O,A:W.map((x,i)=>({id:x.o,name:['Видное FBS','НСК основной','Казань 01'][i]})),B:W.map((x,i)=>({id:x.b,name:['Москва Юг','Новосибирск','Казань'][i]})),rules:{},warnings:['Пример на условных данных. Изменения действуют до перезагрузки.']}}
+const opt=(arr,v,all='')=>(all?'<option value="">'+all+'</option>':'')+arr.map(x=>{let [k,l]=Array.isArray(x)?x:[x,x];return '<option value="'+esc(k)+'" '+(k===v?'selected':'')+'>'+esc(l)+'</option>'}).join('')
+const table=(heads,rows,click=false)=>'<div class=scroll><table><thead><tr>'+heads.split('|').map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map((r,i)=>'<tr '+(click?'data-i="'+i+'" onclick="detail('+i+')"':'')+'>'+r.map(s=>'<td>'+s+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+(rows.length?'':'<p class=hint>Нет данных по выбранным условиям</p>')
+const wh=id=>D.W.find(x=>x.id===id)?.name||'—',prod=s=>D.P.find(x=>x.sku===s)||{},rule=s=>(Object.hasOwn(D.rules,s)?D.rules[s]:null)||{limit:2,priority:'Ozon'},key=(s,w)=>JSON.stringify([s,w]),signed=n=>n>0?'+'+n:String(n)
+function count(events){let totals=new Map;for(let e of events){let k=key(e.sku,e.w),x=totals.get(k)||{n:0,r:0};x.n+=e.n;x.r+=e.r;totals.set(k,x)}return totals}
+function rows(events){
+let sums=count(events),R=[]
+for(let p of D.P)for(let w of D.W){if(!matches(p,w.id))continue
+let a=sums.get(key(p.sku,w.id)),v=a?Math.max(0,a.n-a.r):null,r=rule(p.sku),low=v>0&&v<r.limit
+R.push({...p,...a,w:w.id,v,low,Ozon:low&&r.priority==='WB'?0:v,WB:!p.ch?null:low&&r.priority==='Ozon'?0:v})}return R}
+function matches(p,w){return (!F.w||F.w===w)&&(!F.cat||p.cat===F.cat)&&(!F.sku||p.sku===F.sku)&&(!F.q||[p.sku,p.name,p.bar,p.wb,p.id].join(' ').toLowerCase().includes(F.q.toLowerCase()))}
+function go(i){page=i;F={};draw();if(i===5&&!demo)refreshReport()}
+function draw(){
+$('nav').innerHTML='<strong>LICIO</strong>'+names.map((n,i)=>'<button class="'+(page===i?'on':'')+'" onclick="go('+i+')">'+n+'</button>').join('')+'<span>'+(demo?'Демо':'Пилот · ручной обмен')+'</span>'
+$('title').textContent=names[page];$('msg').textContent=D.warnings.join(' · ')
+$('actions').innerHTML=page===0?'<button class=primary onclick="upload()">＋ Загрузить остатки</button>':page===4?'<button class=primary onclick="pair()">Связать склады</button>':page===1?'<button onclick="init()">Обновить</button>':''
+let sel=(k,l,a)=>'<select aria-label="'+l+'" onchange="F.'+k+'=this.value;render()">'+opt(a,F[k],l)+'</select>'
+$('filters').innerHTML=(page>=4?'':'<input type=search placeholder="Артикул, название, штрихкод" oninput="F.q=this.value;render()">'+sel('cat','Все категории',D.categories||categories)+sel('w','Все склады',D.W.map(x=>[x.id,x.name]))+sel('m','Обе площадки',mp))+
+[page===0?sel('low','Все позиции',['Малый остаток','Нет в наличии','Нет связи WB']):'',page===1?'<input type=date value="'+day()+'" onchange="F.date=this.value;render()">'+sel('sch','FBS и FBO',['FBS','FBO'])+sel('st','Все статусы',[...new Set(D.O.map(x=>x.status))])+sel('wh','Склад площадки',[...new Set(D.O.map(x=>x.wh).filter(Boolean))]):'',page===2?sel('sku','Все артикулы',D.P.map(x=>x.sku))+sel('days','14 дней',['7','30','90']):'',page===3?'<input type=date title="С" onchange="F.start=this.value;render()"><input type=date title="По" onchange="F.end=this.value;render()"><input placeholder="Код единицы или заказ" oninput="F.unit=this.value;render()">':''].join('')+(page>=4?'':'<button onclick="go(page)">Сбросить</button>')
+render()}
+function eventTable(E){return table('Дата и время|Артикул|Склад|Операция|Факт Δ|Резерв Δ|Площадка|Заказ / документ|Код единицы',E.slice().sort((a,b)=>b.at.localeCompare(a.at)).map(e=>[e.at,e.sku,wh(e.w),e.why,signed(e.n),signed(e.r),e.m||'—',e.id||'—',e.unit||'—'].map(esc)))}
+function render(){
+let out='',note='Время по Москве. '+(demo?'Данные условные.':'Изменения остатков на площадки не отправляются.')
+if(page===0){
+current=rows(D.E).filter(x=>!F.low||(F.low==='Малый остаток'?x.low:F.low==='Нет в наличии'?x.v===0:!x.ch))
+let sum=k=>current.reduce((t,x)=>t+(x[k]||0),0),a=current.some(x=>x.v!==null)
+out='<div class=cards>'+['На складе','В резерве','Доступно','Мало товара, позиций'].map((v,i)=>'<div><small>'+v+'</small><b>'+(a?[sum('n'),sum('r'),sum('v'),current.filter(x=>x.low).length][i]:'—')+'</b></div>').join('')+'</div><section>'+table('Артикул Ozon|Наименование|Склад|Факт|Резерв|Доступно|'+(F.m||'Ozon|WB')+'|Правило',current.map(x=>['<b>'+esc(x.sku)+'</b><small>'+esc(x.bar)+'</small>',esc(x.name),esc(wh(x.w)),x.n??'—',x.r??'—','<b class="'+(x.low?'warn':'')+'">'+(x.v??'—')+'</b>',...(F.m?[F.m]:mp).map(m=>'<b class="'+(m==='WB'?'wb':'oz')+'">'+(x[m]??'—')+'</b>'),'<span class=tag>'+(x.ch?'&lt; '+rule(x.sku).limit+' → '+rule(x.sku).priority:'Проверить WB')+'</span>']),true)+'</section>'
+note+=' Нажмите строку для истории и настройки порога. Ozon и WB показывают расчётный доступ к одному запасу. Прочерк — нет данных. Итоги только по введённым остаткам.'}
+if(page===1){let O=D.O.filter(x=>x.at.startsWith(F.date||day())&&matches({...prod(x.sku),...x},x.w)&&(!F.m||x.m===F.m)&&(!F.sch||x.sch===F.sch)&&(!F.st||x.status===F.st)&&(!F.wh||x.wh===F.wh)).sort((a,b)=>b.at.localeCompare(a.at))
+out='<section><h2>'+esc(F.date||day())+' · '+O.length+' строк</h2>'+table('Время|Площадка|Заказ|Артикул|Название|Шт.|Схема|Склад|Последний статус',O.map(x=>[esc(x.at.slice(11)),esc(x.m),esc(x.id),esc(x.sku),esc(x.name),esc(x.qty),esc(x.sch),esc(x.wh),'<span class=tag>'+esc(x.status)+'</span>']))+'</section>';note+=' FBO не уменьшает собственный склад. '+esc(D.sync||'')}
+if(page===2){out='<section><h2>Доступный остаток по дням, шт.</h2>'+chart()+'</section>';note+=' Срез на конец дня, сегодня — на текущий момент. По площадкам показан расчёт по текущему правилу, без подтверждения API.'}
+if(page===3)out='<section>'+eventTable(D.E.filter(e=>matches(prod(e.sku),e.w)&&(!F.m||e.m===F.m)&&(!F.start||e.at.slice(0,10)>=F.start)&&(!F.end||e.at.slice(0,10)<=F.end)&&(!F.unit||[e.unit,e.id].join(' ').includes(F.unit))))+'</section>'
+if(page===5){out=exchangePage();note+=' Выключенные склады и площадки не изменяются. В пилоте отправка только вручную.'}
+if(page===4){out='<section><h2>Одна строка — один физический склад</h2>'+table('Наше название|Ozon|WB|',D.W.map((w,i)=>[esc(w.name),esc(D.A.find(x=>x.id===w.o)?.name||'Проверить'),esc(D.B.find(x=>x.id===w.b)?.name||'Проверить'),'<button onclick="pair('+i+')">Изменить</button>']))+'</section><section><h2>Связи по штрихкоду</h2>'+table('Полный артикул|Название|Штрихкод|Артикул WB|ID размера WB',D.P.map(p=>[p.sku,p.name,p.bar,p.wb||'Проверить',p.ch||'—'].map(esc)))+'</section>';note+=' Склад связывается по ID. Штрихкод связывает размер, но не различает две одинаковые вещи.'}
+$('body').innerHTML=out;$('foot').textContent=note}
+function chart(){
+let days=Number(F.days||14),points=Array.from({length:days},(_,i)=>{let d=day(days-1-i),r=rows(D.E.filter(e=>e.at.slice(0,10)<=d)).filter(x=>x[F.m||'v']!=null);return {d,v:r.length?r.reduce((a,x)=>a+x[F.m||'v'],0):null}})
+let max=Math.max(1,...points.map(x=>x.v)),X=i=>50+700*i/(days-1),Y=v=>230-190*v/max
+return '<div class=scroll><svg viewBox="0 0 800 280" font-size="12" fill="#63708a">'+[0,.5,1].map(f=>'<path stroke="#e6e9f1" d="M50 '+Y(f*max)+'H760"/><text x="8" y="'+Y(max*f)+'">'+Math.round(max*f)+'</text>').join('')+'<path stroke="#6057d9" stroke-width="3" fill="none" d="'+points.map(({v},i)=>v==null?'':(points[i-1]?.v==null?'M':'L')+X(i)+' '+Y(v)).join(' ')+'"/>'+points.map(({v,d},i)=>(v!=null?'<circle cx="'+X(i)+'" cy="'+Y(v)+'" r="4" fill="#6057d9"><title>'+d+' · '+v+' шт.</title></circle>':'')+(i%Math.ceil(days/10)===0||i===days-1?'<text text-anchor="middle" x="'+X(i)+'" y="257">'+d.slice(5).split('-').reverse().join('.')+'</text>'+(v!=null?'<text text-anchor="middle" x="'+X(i)+'" y="'+(Y(v)-10)+'">'+v+'</text>':''):'' )).join('')+'</svg></div>'}
+function show(html){$('inside').innerHTML=html;$('err').textContent='';$('pop').showModal()}
+function pair(i=-1){let w=D.W[i]||{},choices=(k,a)=>opt(a.filter(x=>!D.W.some(y=>y!==w&&y[k]===x.id)).map(x=>[x.id,x.name+' · '+x.id]),w[k],'Выбрать')
+show('<h2>Связать склады</h2><p>Выберите два названия одного склада. Остатки площадок не складываются.</p><div class=cols><label>Название<input id=label maxlength=70 value="'+esc(w.name)+'"></label><label>Ozon<select id=oa>'+choices('o',D.A)+'</select></label><label>WB<select id=bb>'+choices('b',D.B)+'</select></label></div><p><button class=primary id=save>Сохранить</button></p>')
+$('save').onclick=()=>save({type:'pair',id:w.id,name:$('label').value.trim(),o:$('oa').value,b:$('bb').value})}
+function detail(i){let x=current[i],r=rule(x.sku)
+show('<h2>'+esc(x.sku)+' · '+esc(wh(x.w))+'</h2><p>Правило для этого размера на всех складах. После пополнения или снятия резерва обе площадки включаются автоматически.</p><div class=cols><label>Меньше, шт.<input type=number min=1 max=999 id=lim value="'+r.limit+'"></label><label>Оставить на<select id=prio>'+opt(mp,r.priority)+'</select></label><button id=save>Применить</button></div><hr><h2>Поступление на выбранный склад</h2><div class=cols><input type=number id=amount min=1 value=1><input placeholder="Код единицы (для 1 шт.)" id=unit><input placeholder="№ документа" id=doc><button class=primary id=add>Принять</button></div><h2>Операция с конкретной вещью</h2><p class=hint>Укажите выше код принятой вещи. Для возврата подтверждайте физическую приёмку.</p><div class=cols><select id=act><option>Резерв</option><option>Отмена</option><option>Отгрузка</option><option>Возврат</option></select><select id=market><option>Ozon</option><option>WB</option></select><input id=oid placeholder="№ заказа"><button id=move>Провести</button></div><p>История · '+esc(x.name)+'</p>'+eventTable(D.E.filter(e=>e.w===x.w&&e.sku===x.sku)))
+$('save').onclick=()=>save({type:'rule',sku:x.sku,priority:$('prio').value,limit:+$('lim').value})
+$('move').onclick=()=>save({type:'move',sku:x.sku,w:x.w,action:$('act').value,m:$('market').value,id:$('oid').value.trim(),unit:$('unit').value.trim()})
+$('add').onclick=()=>save({type:'in',w:x.w,id:$('doc').value.trim(),items:[{sku:x.sku,bar:x.bar,n:+$('amount').value,unit:$('unit').value.trim()}]})}
+function upload(){show('<h2>Поступление из файла</h2><p>Выберите склад, скачайте шаблон CSV для Excel. Заполните только количество к добавлению. Пустые строки пропускаются. Сохраните CSV UTF-8.</p><div class=cols><select id=dest>'+opt(D.W.map(w=>[w.id,w.name]),F.w,'Выберите склад')+'</select><button id=download>Скачать шаблон</button></div><p><input id=documentId placeholder="Номер накладной"> <input type=file id=file accept=".csv"></p><div id=preview></div>')
+let items=[]
+$('dest').onchange=()=>{$('file').value='';$('preview').innerHTML=''}
+$('download').onclick=()=>{let w=$('dest').value;if(!w)return $('err').textContent='Выберите склад';$('err').textContent=''
+let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\uFEFFАртикул;Штрихкод;Добавить;Склад;Код единицы\r\n'+D.P.filter(p=>p.bar).map(p=>[p.sku,p.bar,'',w,''].map(s=>"'"+s).join(';').replace(/;';/g,';;').replace(/;'$/,';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));a.download='Licio-'+wh(w)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+$('file').onchange=async e=>{let file=e.target.files[0],w=$('dest').value;$('preview').innerHTML='';$('err').textContent='';items=[]
+try{if(!file||!w||file.size>3000000)throw Error('Выберите склад и CSV до 3 МБ')
+let lines=(await file.text()).trim().split(/\r?\n/);if(!lines.shift().startsWith('Артикул;Штрихкод;Добавить;Склад;Код единицы'))throw Error('Нужен шаблон CSV с разделителем ;')
+for(let [i,line] of lines.entries()){if(!line.trim())continue;let a=line.split(';').map(v=>v.trim().replace(/^"|"$/g,'').replace(/^'/,'')),[sku,bar,n,id,unit]=a
+if(a.length!==5||id!==w||!D.P.some(p=>p.sku===sku&&p.bar===bar&&bar))throw Error('Проверьте склад, артикул и штрихкод в строке '+(i+2))
+if(!n||n==='0')continue;if(!/^\d+$/.test(n))throw Error('Неверное количество в строке '+(i+2));items.push({sku,bar,n:+n,unit})}
+if(!items.length)throw Error('Нет поступлений')
+$('preview').innerHTML='<p>'+esc(wh(w))+' · добавить '+items.reduce((a,b)=>a+b.n,0)+' шт.</p>'+table('Артикул|Добавить',items.map(x=>[esc(x.sku),x.n]))+'<button id=accept class=primary>Подтвердить приход</button>'
+$('accept').onclick=()=>save({type:'in',w,items,id:$('documentId').value.trim()})
+}catch(e){$('err').textContent=e.message}}}
+function apply(D,a,stamp,uid){
+const check=(x,m)=>{if(!x)throw Error(m)},valid=x=>typeof x==='string'&&x.trim()&&x.length<=180
+if(a.type==='exchange'){
+ check(['WB','Ozon'].includes(a.m)&&typeof a.on==='boolean','Проверьте параметры обмена')
+ D.exchange ||= {platforms:{},warehouses:{}}
+ if(a.w){
+  check(D.W.some(x=>x.id===a.w),'Неизвестный склад')
+  D.exchange.warehouses[a.w] ||= {}
+  D.exchange.warehouses[a.w][a.m]=a.on
+ }else D.exchange.platforms[a.m]=a.on
+}else if(a.type==='pair'){
+check(valid(a.name)&&D.A.some(x=>x.id===a.o)&&D.B.some(x=>x.id===a.b),'Выберите оба склада и введите название')
+let prev=D.W.find(x=>x.id===a.id)
+check(!D.W.some(x=>x!==prev&&(x.o===a.o||x.b===a.b||x.name.toLowerCase()===a.name.toLowerCase())),'Склад уже привязан')
+check(!prev||!D.E.some(e=>e.w===prev.id)||(prev.o===a.o&&prev.b===a.b),'У склада есть движения. Изменять привязку без сверки нельзя')
+let w={id:prev?.id||uid,name:a.name,o:a.o,b:a.b};if(prev)Object.assign(prev,w);else D.W.push(w)
+}else if(a.type==='rule'){
+check(D.P.some(p=>p.sku===a.sku)&&Number.isInteger(a.limit)&&a.limit>0&&a.limit<=999&&['WB','Ozon'].includes(a.priority),'Проверьте порог и артикул')
+Object.defineProperty(D.rules,a.sku,{value:{priority:a.priority,limit:a.limit},enumerable:true,configurable:true})
+}else if(a.type==='move'){
+ const {w,sku,id,unit,m,action}=a
+ check(valid(id)&&valid(unit)&&['Ozon','WB'].includes(m),'Укажите заказ, площадку и код вещи')
+ const events=D.E.filter(e=>e.unit===unit)
+ const last=events.at(-1)
+ check(last&&last.w===w&&last.sku===sku,'Единица не принята на этот склад или отличается размер')
+ const free=['Поступление','Отмена','Возврат'].includes(last.why)
+ const reserved=last.why==='Резерв'
+ const linked=last.id===id&&last.m===m
+ const delta=action==='Резерв'&&free?[0,1]:action==='Отмена'&&reserved&&linked?[0,-1]:action==='Отгрузка'&&reserved&&linked?[-1,-1]:action==='Возврат'&&last.why==='Отгрузка'&&linked?[1,0]:null
+ check(delta,'Проверьте последовательность операций, площадку и номер заказа')
+ const stock=D.E.filter(e=>e.sku===sku&&e.w===w).reduce((n,e)=>n+e.n-e.r,0)
+ check(action!=='Резерв'||stock>0,'Нет доступного остатка')
+ D.E.push({w,sku,id,unit,m,at:stamp,n:delta[0],r:delta[1],why:action})
+}else{
+check(a.type==='in'&&D.W.some(x=>x.id===a.w)&&valid(a.id)&&Array.isArray(a.items)&&a.items.length&&a.items.length<=10000,'Нужны склад, номер накладной и позиции')
+check(!D.E.some(e=>e.w===a.w&&e.id===a.id),'Накладная уже проведена')
+let seen=new Set(),units=new Set(D.E.map(e=>e.unit))
+let batch=a.items.map(({sku,bar,n,unit})=>{
+check(valid(bar)&&D.P.filter(p=>p.bar===bar).length===1&&D.P.some(p=>p.sku===sku&&p.bar===bar)&&Number.isSafeInteger(n)&&n>0&&n<=100000,'Проверьте артикул, штрихкод и количество')
+check(!unit||valid(unit)&&!units.has(unit)&&n===1,'Повтор кода или количество не равно 1')
+check(unit||!seen.has(sku),'Повтор артикула без кода единицы')
+units.add(unit);seen.add(sku)
+return {w:a.w,at:stamp,id:a.id,sku,n,r:0,unit:unit||'',why:'Поступление'}})
+D.E.push(...batch)
+}}
+
+function switcher(w,m){
+ const on=w?D.exchange?.warehouses?.[w]?.[m]===true:D.exchange?.platforms?.[m]===true
+ return '<button role="switch" aria-checked="'+on+'" class="toggle '+(on?'enabled':'')+'" data-w="'+esc(w||'')+'" data-m="'+m+'" onclick="toggle(this)"><i></i>'+ (on?'Вкл':'Выкл')+'</button>'
+}
+function toggle(el){save({type:'exchange',w:el.dataset.w,m:el.dataset.m,on:el.getAttribute('aria-checked')!=='true'})}
+function exchangePage(){
+ let r=report,ready=demo||D.writeReady,canSend=r?.finished&&r.mode==='check'&&r.rows?.some(x=>x.status==='Расхождение')&&r.rows.every(x=>['Выключен','Совпадает','Расхождение'].includes(x.status))
+ let out='<section><h2>Площадки</h2>'+table('Площадка|API чтения|Обмен остатками',mp.map(m=>[m,demo?'Демо':D.connected?.[m]?'Ключ задан':'Нет ключа',switcher('',m)]))+'<p class=hint>Выключение общей площадки останавливает все её склады.</p></section>'
+ out+='<section><h2>Настройки складов</h2>'+table('Склад|Ozon|WB',D.W.map(w=>[esc(w.name),switcher(w.id,'Ozon'),switcher(w.id,'WB')]))+'<p class=hint>Видное и другие склады выключены по умолчанию. Включение только разрешает участие в операциях обмена; остатки не меняются сразу.</p></section>'
+ out+='<section><h2>Синхронизация</h2><p class=hint>Сначала сравните рассчитанный доступный остаток и данные API. После этого подтвердите отправку. Нет введённого остатка — позиция пропускается.</p><div class=cols><button onclick="doSync(false)">Сверить остатки</button><button class=primary '+(ready&&canSend?'':'disabled')+' onclick="confirmSend()">Отправить и проверить</button></div>'
+ if(!ready)out+='<p class=hint>Запись закрыта на сервере до проверки резервов. Сверка доступна.</p>'
+ if(r){let done=r.rows.filter(x=>['Совпадает','Подтверждено'].includes(x.status)).length,off=r.rows.filter(x=>x.status==='Выключен').length
+ out+='<p>'+ (r.finished?'Сверка завершена':'Обработка…')+' · совпало '+done+' · выключено '+off+' · требуют внимания '+(r.rows.length-done-off)+'</p>'+table('Склад|МП|Артикул|Нужно|Было|Сейчас|Статус',r.rows.map(x=>[x.name,x.m,x.sku,x.target,x.before??'—',x.actual??'—',x.status].map(esc)))}
+ return out+'</section>'
+}
+async function refreshReport(){try{report=await api('sync-report');if(page===5)render();if(report&&!report.finished&&page===5)setTimeout(refreshReport,3000)}catch(e){$('msg').textContent=e.message}}
+function confirmSend(){show('<h2>Подтвердите отправку</h2><p>Перед отправкой убедитесь, что все заказы учтены в остатках и прежний обмен для включённых складов остановлен. Сервис повторно прочитает остатки и остановится при изменениях после сверки.</p><button class="primary" onclick="pop.close();doSync(true)">Подтверждаю, отправить</button>')}
+async function doSync(write){if(busy)return;busy=true;try{
+ if(demo){
+  const rr=[];for(const x of rows(D.E))for(const m of mp){let active=D.exchange?.platforms?.[m]&&D.exchange?.warehouses?.[x.w]?.[m];rr.push({name:wh(x.w),m,sku:x.sku,target:x[m],before:active?x[m]+1:null,actual:active?(write?x[m]:x[m]+1):null,status:!active?'Выключен':write?'Подтверждено':'Расхождение'})}
+  report={mode:write?'send':'check',rows:rr,finished:true};render()
+ }else{await api('sync',{version:D.version,mode:write?'send':'check',previewId:report?.id,reconciled:write});await refreshReport()}
+ }catch(e){$('msg').textContent=e.message}finally{busy=false}}
+async function api(path,body){let r=await fetch('/api/licio-stock/'+path,{method:body?'POST':'GET',headers:{'X-Licio-Stock':'1','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store'});if(!r.headers.get('content-type')?.includes('application/json'))throw Error('Проверьте вход в сервис');let a=await r.json();if(!r.ok)throw Error(a.error||'Нет доступа');return a}
+async function save(a){if(busy)return;busy=true;try{if(demo)apply(D,a,time(),'w'+Date.now());else D=await api('save',{version:D.version,a});report=null;$('pop').close();go(page)}catch(e){$('err').textContent=e.message}finally{busy=false}}
+async function init(){if(busy||$('pop').open)return;busy=true;try{if(demo)D=D||sample();else D=await api('data');if(!$('nav').children.length)draw();else {render();$('msg').textContent=D.warnings.join(' · ')}}catch(e){$('msg').textContent='Обновление не выполнено. '+e.message}finally{busy=false}}
+init();if(!demo)setInterval(()=>{if(page===1&&!document.hidden)init()},65000)
+</script></html>

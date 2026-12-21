@@ -1,0 +1,28 @@
+const assert=require('node:assert/strict')
+const {link}=require('./source')
+const apply=require('./ops')
+const a=[{sku:'X-M',bars:['0001']},{sku:'X-L',bars:['0002']}],b=[{wb:'X',ch:'42',bars:['0001']},{wb:'X',ch:'43',bars:['0002']}]
+assert.deepEqual(link(a,b).map(x=>x.ch),['42','43'])
+assert.equal(link(a,b.concat(b[0]))[0].ch,'')
+assert.equal(link(a,[{wb:'X',ch:'44',bars:['0001','0002']}])[0].ch,'')
+const d={W:[],rules:{},A:[{id:'a'}],B:[{id:'b'}],P:link(a,b),E:[]}
+const pair={type:'pair',name:'Видное',o:'a',b:'b'}
+apply(d,pair,'now','1')
+assert.throws(()=>apply(d,pair,'now','2'))
+const doc={type:'in',w:'1',id:'001',items:[{sku:'X-M',n:1,bar:'0001',unit:'unit1'}]}
+apply(d,doc,'now')
+assert.throws(()=>apply(d,doc,'now'))
+assert.throws(()=>apply(d,{...doc,id:'002'},'now'))
+assert.throws(()=>apply(d,{...doc,id:'003',items:[{sku:'X-L',n:2,bar:'0002'},{sku:'X-M',n:-1,bar:'0001'}]},'now'))
+assert.equal(d.E.length,1)
+console.log('OK')
+const move=action=>apply(d,{type:'move',action,sku:'X-M',w:'1',unit:'unit1',id:'order1',m:'WB'},'now')
+move('Резерв')
+assert.throws(()=>move('Резерв'))
+move('Отмена')
+move('Резерв')
+move('Отгрузка')
+assert.throws(()=>move('Отмена'))
+move('Возврат')
+assert.throws(()=>move('Возврат'))
+assert.equal(d.E.reduce((n,e)=>n+e.n-e.r,0),1)
