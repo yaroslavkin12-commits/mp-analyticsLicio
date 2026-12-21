@@ -1,6 +1,14 @@
 function apply(D,a,stamp,uid){
 const check=(x,m)=>{if(!x)throw Error(m)},valid=x=>typeof x==='string'&&x.trim()&&x.length<=180
-if(a.type==='pair'){
+if(a.type==='exchange'){
+ check(['WB','Ozon'].includes(a.m)&&typeof a.on==='boolean','Проверьте параметры обмена')
+ D.exchange ||= {platforms:{},warehouses:{}}
+ if(a.w){
+  check(D.W.some(x=>x.id===a.w),'Неизвестный склад')
+  D.exchange.warehouses[a.w] ||= {}
+  D.exchange.warehouses[a.w][a.m]=a.on
+ }else D.exchange.platforms[a.m]=a.on
+}else if(a.type==='pair'){
 check(valid(a.name)&&D.A.some(x=>x.id===a.o)&&D.B.some(x=>x.id===a.b),'Выберите оба склада и введите название')
 let prev=D.W.find(x=>x.id===a.id)
 check(!D.W.some(x=>x!==prev&&(x.o===a.o||x.b===a.b||x.name.toLowerCase()===a.name.toLowerCase())),'Склад уже привязан')
