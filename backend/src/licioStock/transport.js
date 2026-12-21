@@ -22,11 +22,11 @@ async function read(rows){
 async function write(rows){
  const m=rows[0].m,wh=rows[0].wh,errors=new Set
  if(m==='WB'){
-  const token=process.env.LICIO_STOCK_WB_WRITE
+  const token=(await require('./credentials').get('WB')).write
   if(!token)throw Error('Нет ключа записи WB')
   await request('marketplace-api.wildberries.ru','/api/v3/stocks/'+id(wh),{Authorization:token},{stocks:rows.map(x=>({chrtId:id(x.id),amount:x.target}))},'PUT')
  }else{
-  const key=process.env.LICIO_STOCK_OZON_WRITE,client=process.env.LICIO_STOCK_CLIENT_ID
+  const {write:key,clientId:client}=await require('./credentials').get('Ozon')
   if(process.env.RENDER||!key||!client)throw Error('Нет ключа записи Ozon')
   const r=await request('api-seller.ozon.ru','/v2/products/stocks',{'Client-Id':client,'Api-Key':key},{stocks:rows.map(x=>({offer_id:x.id,warehouse_id:id(wh),stock:x.target}))})
   for(const x of rows)if(!r.result?.some(y=>y.offer_id===x.id&&String(y.warehouse_id)===String(wh)&&y.updated===true&&Array.isArray(y.errors)&&!y.errors.length))errors.add(String(x.id))

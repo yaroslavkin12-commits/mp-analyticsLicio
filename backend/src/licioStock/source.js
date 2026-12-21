@@ -12,13 +12,13 @@ async function request(host,path,headers,data,method){
   if(!res.ok)throw Error('HTTP '+res.status)
   return res.status===204?{}:res.json()
 }
-const wb=(host,path,data)=>{
- const token=process.env.LICIO_STOCK_WB_READ
+const wb=async(host,path,data)=>{
+ const token=(await require('./credentials').get('WB')).read
  if(!token)throw Error('нет токена')
  return request(host+'-api.wildberries.ru',path,{Authorization:token},data)
 }
-const oz=(path,data)=>{
- const id=process.env.LICIO_STOCK_CLIENT_ID,key=process.env.LICIO_STOCK_OZON_READ
+const oz=async(path,data)=>{
+ const {clientId:id,read:key}=await require('./credentials').get('Ozon')
  if(process.env.RENDER||!id||!key)throw Error('нет подключения')
  return request('api-seller.ozon.ru',path,{'Client-Id':id,'Api-Key':key},data)
 }
@@ -108,3 +108,4 @@ async function wbDetails(){
 module.exports.wbDetails=wbDetails
 module.exports.oz=oz
 module.exports.request=request
+module.exports.clearCache=()=>cache.clear()

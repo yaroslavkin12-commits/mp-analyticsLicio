@@ -3,6 +3,8 @@ const router=require('express').Router()
 const {query,getPool}=require('../db')
 const {plan,run}=require('./sync')
 const transport=require('./transport')
+const creds=require('./credentials')
+const {request,clearCache}=require('./source')
 const {isOwner}=require('../lib/accessPolicy')
 const {ORDER,autoPath,OV_SQL,overrideArgs}=require('../lib/categories')
 const {memo,warehouses,catalog,cards,link,stamp,feed,wb,wbDetails}=require('./source')
@@ -53,8 +55,43 @@ async function data(){
  const mapped=detail&&state.W.find(y=>y.b===detail.warehouseId)?.id
  O.push({at:stamp(x.createdAt),sku:p?.sku||q?.wb||'WB '+k,name:p?.name||q?.name||'Нет связи',id:x.srid,m:'WB',qty:1,sch:x.isMp?'FBS':'FBO',w:x.isMp?mapped||lookup(B,'b',x.warehouseName):'',wh:x.warehouseName,status:x.status==='created'&&detail?.status?detail.status:status[x.status]||x.status||'Неизвестен'})
  }
- return {...state,version,A,B,P,O,warnings,writeReady:process.env.LICIO_STOCK_WRITE==='1'&&!process.env.RENDER,connected:{Ozon:!!(process.env.LICIO_STOCK_CLIENT_ID&&process.env.LICIO_STOCK_OZON_READ),WB:!!process.env.LICIO_STOCK_WB_READ},categories:[...new Set([...ORDER.licio,...P.map(x=>x.cat)])],sync:'WB · '+(orders.at||'нет данных')+'. Ozon · последняя запись аналитики, свежесть не подтверждена. Период до 30 дней.'}
+ const [oc,wc]=await Promise.all([safe('Ключ Ozon',()=>creds.get('Ozon'),{}),safe('Токен WB',()=>creds.get('WB'),{})])
+ return {...state,version,A,B,P,O,warnings,credentialForm:creds.available(),writeReady:process.env.LICIO_STOCK_WRITE!=='0'&&!process.env.RENDER&&!!(oc.write||wc.write),writeKeys:{Ozon:!!oc.write,WB:!!wc.write},connected:{Ozon:!!(oc.clientId&&oc.read),WB:!!wc.read},categories:[...new Set([...ORDER.licio,...P.map(x=>x.cat)])],sync:'WB · '+(orders.at||'нет данных')+'. Ozon · последняя запись аналитики, свежесть не подтверждена. Период до 30 дней.'}
 }
+router.post('/connect',async(req,res)=>{
+ if(!req.is('application/json')||req.get('X-Licio-Stock')!=='1'||req.get('Sec-Fetch-Site')==='cross-site')return res.sendStatus(403)
+ try{
+  const {m}=req.body,{data,save}=await creds.put(m,req.body)
+  const client=await getPool().connect()
+  try{
+   await client.query('BEGIN')
+   const lock=await client.query('SELECT pg_try_advisory_xact_lock(61729389) AS ok')
+   if(!lock.rows[0].ok){await client.query('ROLLBACK');return res.status(409).json({error:'Дождитесь окончания сверки'})}
+   // Never silently switch an existing stock ledger to a different Ozon account.
+   const old=await creds.get(m)
+   if(m==='Ozon'&&old.clientId&&old.clientId!==data.clientId)throw Error('Client ID отличается от ранее сохранённого')
+   if(m==='Ozon'){
+    const result=await request('api-seller.ozon.ru','/v2/warehouse/list',{'Client-Id':data.clientId,'Api-Key':data.read},{cursor:'',limit:1})
+    if(!Array.isArray(result.warehouses))throw Error('Ozon не вернул склады')
+    if(data.write){const probe=await request('api-seller.ozon.ru','/v2/warehouse/list',{'Client-Id':data.clientId,'Api-Key':data.write},{cursor:'',limit:1});if(!Array.isArray(probe.warehouses))throw Error('Ключ записи Ozon не прошёл проверку')}
+   }else{
+    const result=await request('marketplace-api.wildberries.ru','/api/v3/warehouses',{Authorization:data.read})
+    if(!Array.isArray(result))throw Error('WB не вернул склады')
+    if(data.write){
+     const probe=await request('marketplace-api.wildberries.ru','/api/v3/warehouses',{Authorization:data.write})
+     if(!Array.isArray(probe)||!result.length||JSON.stringify(result.map(w=>String(w.id)).sort())!==JSON.stringify(probe.map(w=>String(w.id)).sort()))throw Error('Ключи WB относятся к разным складам')
+    }
+    const [existing]=await query("SELECT state FROM licio_stock_pilot WHERE id=1")
+    if(existing?.state.W.some(w=>!result.some(r=>String(r.id)===w.b)))throw Error('Кабинет не совпадает с текущими складами')
+   }
+   await save()
+   await query('UPDATE licio_stock_pilot SET version=version+1 WHERE id=1')
+   clearCache()
+   await client.query('COMMIT')
+   res.json({ok:true})
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e}finally{client.release()}
+ }catch(e){res.status(400).json({error:/^HTTP \d+$/.test(e.message)?'API не принял ключ: '+e.message:'Не удалось сохранить ключ. Проверьте права, кабинет и доступность сервера.'})}
+})
 router.get('/data',async(req,res,next)=>{try{res.json(await data())}catch(e){next(e)}})
 router.post('/save',async(req,res,next)=>{
  if(!req.is('application/json')||req.get('X-Licio-Stock')!=='1'||req.get('Sec-Fetch-Site')==='cross-site')return res.sendStatus(403)
@@ -81,7 +118,7 @@ router.get('/sync-report',async(req,res,next)=>{
 router.post('/sync',async(req,res,next)=>{
  if(!req.is('application/json')||req.get('X-Licio-Stock')!=='1'||req.get('Sec-Fetch-Site')==='cross-site')return res.sendStatus(403)
  const write=req.body.mode==='send'
- if(write&&(process.env.LICIO_STOCK_WRITE!=='1'||process.env.RENDER||req.body.reconciled!==true))return res.status(403).json({error:'Отправка недоступна до проверки резервов и отключения старого обмена'})
+ if(write&&(process.env.LICIO_STOCK_WRITE==='0'||process.env.RENDER||req.body.reconciled!==true))return res.status(403).json({error:'Отправка недоступна до проверки резервов и отключения старого обмена'})
  let client,id
  try{
   await initRuns()
@@ -97,7 +134,7 @@ router.post('/sync',async(req,res,next)=>{
    if(rows.some(r=>r.status!=='Выключен'&&r.status!=='Готов к сверке'))return res.status(409).json({error:'Исправьте ошибки связей и остатков'})
    if(previous.rows.some(r=>!['Выключен','Совпадает','Расхождение'].includes(r.status)))return res.status(409).json({error:'Сначала исправьте ошибки чтения площадок'})
    baseline=new Map(previous.rows.map(r=>[JSON.stringify([r.w,r.m,r.sku]),r.actual]))
-   if(rows.some(r=>r.status==='Готов к сверке'&&!process.env[r.m==='Ozon'?'LICIO_STOCK_OZON_WRITE':'LICIO_STOCK_WB_WRITE']))return res.status(400).json({error:'Нет ключа записи для включённой площадки'})
+   if(rows.some(r=>r.status==='Готов к сверке'&&!d.writeKeys[r.m]))return res.status(400).json({error:'Нет ключа записи для включённой площадки'})
   }
   client=await getPool().connect()
   await client.query('BEGIN')

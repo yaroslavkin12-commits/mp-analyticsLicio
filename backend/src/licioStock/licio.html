@@ -138,7 +138,7 @@ function switcher(w,m){
 function toggle(el){save({type:'exchange',w:el.dataset.w,m:el.dataset.m,on:el.getAttribute('aria-checked')!=='true'})}
 function exchangePage(){
  let r=report,ready=demo||D.writeReady,canSend=r?.finished&&r.mode==='check'&&r.rows?.some(x=>x.status==='Расхождение')&&r.rows.every(x=>['Выключен','Совпадает','Расхождение'].includes(x.status))
- let out='<section><h2>Площадки</h2>'+table('Площадка|API чтения|Обмен остатками',mp.map(m=>[m,demo?'Демо':D.connected?.[m]?'Ключ задан':'Нет ключа',switcher('',m)]))+'<p class=hint>Выключение общей площадки останавливает все её склады.</p></section>'
+ let out='<section><h2>Площадки</h2>'+table('Площадка|API чтения|Ключ записи|Обмен остатками|',mp.map(m=>[m,demo?'Демо':D.connected?.[m]?'Ключ задан':'Нет ключа',demo?'Демо':D.writeKeys?.[m]?'Ключ задан':'Нет ключа',switcher('',m),'<button '+(demo||D.credentialForm?'':'disabled')+' onclick="connectForm(\''+m+'\')">API-ключи</button>']))+'<p class=hint>Выключение общей площадки останавливает все её склады.</p></section>'
  out+='<section><h2>Настройки складов</h2>'+table('Склад|Ozon|WB',D.W.map(w=>[esc(w.name),switcher(w.id,'Ozon'),switcher(w.id,'WB')]))+'<p class=hint>Видное и другие склады выключены по умолчанию. Включение только разрешает участие в операциях обмена; остатки не меняются сразу.</p></section>'
  out+='<section><h2>Синхронизация</h2><p class=hint>Сначала сравните рассчитанный доступный остаток и данные API. После этого подтвердите отправку. Нет введённого остатка — позиция пропускается.</p><div class=cols><button onclick="doSync(false)">Сверить остатки</button><button class=primary '+(ready&&canSend?'':'disabled')+' onclick="confirmSend()">Отправить и проверить</button></div>'
  if(!ready)out+='<p class=hint>Запись закрыта на сервере до проверки резервов. Сверка доступна.</p>'
@@ -147,6 +147,10 @@ function exchangePage(){
  return out+'</section>'
 }
 async function refreshReport(){try{report=await api('sync-report');if(page===5)render();if(report&&!report.finished&&page===5)setTimeout(refreshReport,3000)}catch(e){$('msg').textContent=e.message}}
+function connectForm(m){
+ show('<h2>Подключение '+m+'</h2><p class=hint>Ключи хранятся в зашифрованном виде на сервере. Пустое поле оставляет сохранённый ключ без изменения. Введите ключи только кабинета Licio.</p>'+(m==='Ozon'?'<label>Client ID<input id=cid autocomplete=off></label>':'')+'<label>Ключ чтения<input type=password id=cread autocomplete=new-password></label><p></p><label>Ключ записи остатков<input type=password id=cwrite autocomplete=new-password></label><p class=hint>Ключ записи может совпадать с ключом чтения, если вы включили нужные права. Запись произойдёт только при подтверждённой ручной отправке.</p><button class=primary id=cconnect>Проверить и сохранить</button>')
+ $('cconnect').onclick=async()=>{if(busy)return;busy=true;try{if(!demo)await api('connect',{m,clientId:$('cid')?.value,read:$('cread').value,write:$('cwrite').value});$('cread').value='';$('cwrite').value='';$('pop').close();$('msg').textContent=demo?'Демо — ключи никуда не переданы':'Ключ сохранён. Обновляю данные.';report=null}catch(e){$('err').textContent=e.message}finally{busy=false}if(!$('pop').open&&!demo)await init()}
+}
 function confirmSend(){show('<h2>Подтвердите отправку</h2><p>Перед отправкой убедитесь, что все заказы учтены в остатках и прежний обмен для включённых складов остановлен. Сервис повторно прочитает остатки и остановится при изменениях после сверки.</p><button class="primary" onclick="pop.close();doSync(true)">Подтверждаю, отправить</button>')}
 async function doSync(write){if(busy)return;busy=true;try{
  if(demo){
