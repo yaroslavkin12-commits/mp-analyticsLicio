@@ -7,10 +7,10 @@ async function memo(key,ms,work) {
   cache.set(key,{promise,expiry:Date.now()+ms})
   return promise
 }
-async function request(host,path,headers,data){
-  const res=await fetch('https://'+host+path,{method:data?'POST':'GET',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(data),redirect:'error',signal:AbortSignal.timeout(18000)})
+async function request(host,path,headers,data,method){
+  const res=await fetch('https://'+host+path,{method:method||(data?'POST':'GET'),headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(data),redirect:'error',signal:AbortSignal.timeout(18000)})
   if(!res.ok)throw Error('HTTP '+res.status)
-  return res.json()
+  return res.status===204?{}:res.json()
 }
 const wb=(host,path,data)=>{
  const token=process.env.LICIO_STOCK_WB_READ
@@ -106,3 +106,5 @@ async function wbDetails(){
  return result
 }
 module.exports.wbDetails=wbDetails
+module.exports.oz=oz
+module.exports.request=request
