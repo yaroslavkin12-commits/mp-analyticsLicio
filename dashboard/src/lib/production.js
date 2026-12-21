@@ -16,7 +16,7 @@
 
 export const SHOPS = ['Гурьевская', 'Ельцовка', 'Искитим'];
 export const MATERIALS = ['экокожа', 'жаккард'];
-export const TOPS = ['TOP 10', 'TOP 20', 'TOP 50', 'TOP 100', 'ТОП по РЫНКУ', 'НОВИНКА', 'ХВОСТ'];
+export const TOPS = ['TOP 10', 'TOP 20', 'TOP 50', 'TOP 100', 'ТОП по РЫНКУ', 'НОВИНКА', 'ХВОСТ', 'выводим'];
 export const DEFAULT_SETTINGS = {
   capacity: { 'Ельцовка': 160, 'Гурьевская': 300, 'Искитим': 280 }, // шт в неделю
   transitK: 0.5,      // «в пути» учитывается на 50%
