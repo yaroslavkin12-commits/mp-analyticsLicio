@@ -1,13 +1,13 @@
 <!doctype html><html lang="ru"><meta charset=utf-8><meta name="viewport" content="width=device-width, initial-scale=1"><title>Licio • Склады</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f5f6fa;color:#192237;font:14px Arial,sans-serif;font-variant-numeric:tabular-nums}main,nav{max-width:1450px;margin:auto;padding:0 4%}header{background:#192139;color:white}nav,.bar,.filter,.cards,.cols{display:flex;align-items:center;gap:10px;flex-wrap:wrap}nav{padding-block:14px}strong{font-size:23px;letter-spacing:3px;margin-right:22px}button,input,select{font:inherit;padding:10px 12px;border:1px solid #dfe3ec;border-radius:8px;color:inherit;background:white;max-width:100%;min-width:0}button,select{cursor:pointer}button:hover{border-color:#6865da}nav button{background:none;border-color:transparent;color:#cdd3e3}nav .on,.primary{background:#5b54d8;color:white;border-color:#5b54d8}nav span{margin-left:auto;color:#dfdcff;font-size:12px}.bar{justify-content:space-between;margin:24px 0 16px}h1{font-size:26px;margin:0}h2{font-size:17px;margin:0 0 14px}small,.hint{display:block;color:#69748c;line-height:1.55;font-size:13px}section,.cards div,dialog{background:white;border:1px solid #e0e4ef;border-radius:14px;padding:18px;margin:14px 0;overflow:auto}.cards div{margin:0;flex:1;min-width:145px}.cards b{display:block;font-size:26px;margin-top:8px}.cards div:nth-child(3){color:#5b54d8}.filter{margin:14px 0}.filter>*{flex:1;min-width:130px}.filter input[type=search]{flex:2}table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{text-align:left;padding:13px 10px;border-bottom:1px solid #edf0f5}th{background:#f6f7fb;color:#606b83;font-size:12px}tr[data-i]{cursor:pointer}tr[data-i]:hover{background:#f6f5ff}.oz{color:#175dee}.wb{color:#a525ab}.warn{color:#99550c;background:#fff3d9}.tag{display:inline-block;padding:5px 8px;border-radius:6px;font-size:12px;background:#eeedff;color:#554cc5}.ok{color:#087564;background:#e6f8f2}dialog{margin:auto;max-height:88vh;width:min(820px,96%);color:inherit}dialog::backdrop{background:#111b3977}.cols>*{flex:1;min-width:115px}label{color:#5c6780;font-size:13px}label>*{display:block;width:100%;margin-top:5px;color:#192237}svg{display:block;width:100%;min-width:590px}#msg{color:#925016;line-height:1.6}a{color:#5149c5}button:disabled{opacity:.5}footer{margin:20px 0 45px}.scroll{overflow:auto}#err{color:#a42b24} @media(max-width:700px){nav{gap:2px}strong{width:100%;margin-bottom:7px}nav button{padding:8px}nav span{margin:7px}section,.cards div{padding:10px}.cards div{min-width:42%}td,th{padding:10px 7px}.filter>*{min-width:42%}input,select{font-size:13px}}
-</style>
+.toggle{display:inline-flex;align-items:center;gap:7px;min-width:94px}.toggle i{display:inline-block;width:28px;height:16px;border-radius:20px;background:#a5a9b5;position:relative}.toggle i:after{content:"";position:absolute;width:12px;height:12px;background:white;border-radius:50%;top:2px;left:2px}.toggle.enabled i{background:#087564}.toggle.enabled i:after{left:14px}.toggle.enabled{color:#087564}</style>
 <header><nav id=nav></nav></header><main><div class=bar><h1 id=title></h1><div id=actions></div></div><div id=msg></div><div class=filter id=filters></div><div id=body></div><footer class=hint id=foot></footer></main>
 <dialog id=pop><button style="float:right" onclick="pop.close()">Закрыть</button><div id=inside></div><p id=err></p></dialog>
 <script>
 const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),day=(n=0)=>new Date(Date.now()+10800000-n*86400000).toISOString().slice(0,10),time=()=>new Date(Date.now()+10800000).toISOString().slice(0,19).replace('T',' '),demo=location.protocol==='file:'||!/^\/stocks\/?$/.test(location.pathname)
-const names=['Остатки','Заказы','Динамика','История','Связи'],mp=['Ozon','WB'],categories=['Футболки','Лонгсливы','Худи','Свитшоты','Брюки','Шорты','Прочее','Без категории']
-let page=0,F={},D,version=0,current=[],busy=false
+const names=['Остатки','Заказы','Динамика','История','Связи','Обмен'],mp=['Ozon','WB'],categories=['Футболки','Лонгсливы','Худи','Свитшоты','Брюки','Шорты','Прочее','Без категории']
+let page=0,F={},D,version=0,current=[],busy=false,report=null
 function sample(){
 let W=['Видное','Новосибирск','Казань'].map((name,i)=>({name,id:'w'+i,o:'a'+i,b:'b'+i})),P=['Tee-01-M','Tee-01-L','Long-3-S','Hood-2-XL','Sweet-1-L','JoggMen-4XL','Short-2-M'].map((sku,i)=>({sku,cat:categories[Math.max(0,i-1)],name:['Футболка чёрная','Футболка чёрная','Лонгслив белый','Худи бордо','Свитшот серый','Джоггеры чёрные','Шорты хаки'][i],wb:sku.split('-').slice(0,-1).join('-'),bar:String(2000000000100+i),ch:i+301}))
 let E=[],O=[]
@@ -33,14 +33,14 @@ for(let p of D.P)for(let w of D.W){if(!matches(p,w.id))continue
 let a=sums.get(key(p.sku,w.id)),v=a?Math.max(0,a.n-a.r):null,r=rule(p.sku),low=v>0&&v<r.limit
 R.push({...p,...a,w:w.id,v,low,Ozon:low&&r.priority==='WB'?0:v,WB:!p.ch?null:low&&r.priority==='Ozon'?0:v})}return R}
 function matches(p,w){return (!F.w||F.w===w)&&(!F.cat||p.cat===F.cat)&&(!F.sku||p.sku===F.sku)&&(!F.q||[p.sku,p.name,p.bar,p.wb,p.id].join(' ').toLowerCase().includes(F.q.toLowerCase()))}
-function go(i){page=i;F={};draw()}
+function go(i){page=i;F={};draw();if(i===5&&!demo)refreshReport()}
 function draw(){
-$('nav').innerHTML='<strong>LICIO</strong>'+names.map((n,i)=>'<button class="'+(page===i?'on':'')+'" onclick="go('+i+')">'+n+'</button>').join('')+'<span>'+(demo?'Демо':'Пилот · без отправки остатков')+'</span>'
+$('nav').innerHTML='<strong>LICIO</strong>'+names.map((n,i)=>'<button class="'+(page===i?'on':'')+'" onclick="go('+i+')">'+n+'</button>').join('')+'<span>'+(demo?'Демо':'Пилот · ручной обмен')+'</span>'
 $('title').textContent=names[page];$('msg').textContent=D.warnings.join(' · ')
 $('actions').innerHTML=page===0?'<button class=primary onclick="upload()">＋ Загрузить остатки</button>':page===4?'<button class=primary onclick="pair()">Связать склады</button>':page===1?'<button onclick="init()">Обновить</button>':''
 let sel=(k,l,a)=>'<select aria-label="'+l+'" onchange="F.'+k+'=this.value;render()">'+opt(a,F[k],l)+'</select>'
-$('filters').innerHTML=(page===4?'':'<input type=search placeholder="Артикул, название, штрихкод" oninput="F.q=this.value;render()">'+sel('cat','Все категории',D.categories||categories)+sel('w','Все склады',D.W.map(x=>[x.id,x.name]))+sel('m','Обе площадки',mp))+
-[page===0?sel('low','Все позиции',['Малый остаток','Нет в наличии','Нет связи WB']):'',page===1?'<input type=date value="'+day()+'" onchange="F.date=this.value;render()">'+sel('sch','FBS и FBO',['FBS','FBO'])+sel('st','Все статусы',[...new Set(D.O.map(x=>x.status))])+sel('wh','Склад площадки',[...new Set(D.O.map(x=>x.wh).filter(Boolean))]):'',page===2?sel('sku','Все артикулы',D.P.map(x=>x.sku))+sel('days','14 дней',['7','30','90']):'',page===3?'<input type=date title="С" onchange="F.start=this.value;render()"><input type=date title="По" onchange="F.end=this.value;render()"><input placeholder="Код единицы или заказ" oninput="F.unit=this.value;render()">':''].join('')+'<button onclick="go(page)">Сбросить</button>'
+$('filters').innerHTML=(page>=4?'':'<input type=search placeholder="Артикул, название, штрихкод" oninput="F.q=this.value;render()">'+sel('cat','Все категории',D.categories||categories)+sel('w','Все склады',D.W.map(x=>[x.id,x.name]))+sel('m','Обе площадки',mp))+
+[page===0?sel('low','Все позиции',['Малый остаток','Нет в наличии','Нет связи WB']):'',page===1?'<input type=date value="'+day()+'" onchange="F.date=this.value;render()">'+sel('sch','FBS и FBO',['FBS','FBO'])+sel('st','Все статусы',[...new Set(D.O.map(x=>x.status))])+sel('wh','Склад площадки',[...new Set(D.O.map(x=>x.wh).filter(Boolean))]):'',page===2?sel('sku','Все артикулы',D.P.map(x=>x.sku))+sel('days','14 дней',['7','30','90']):'',page===3?'<input type=date title="С" onchange="F.start=this.value;render()"><input type=date title="По" onchange="F.end=this.value;render()"><input placeholder="Код единицы или заказ" oninput="F.unit=this.value;render()">':''].join('')+(page>=4?'':'<button onclick="go(page)">Сбросить</button>')
 render()}
 function eventTable(E){return table('Дата и время|Артикул|Склад|Операция|Факт Δ|Резерв Δ|Площадка|Заказ / документ|Код единицы',E.slice().sort((a,b)=>b.at.localeCompare(a.at)).map(e=>[e.at,e.sku,wh(e.w),e.why,signed(e.n),signed(e.r),e.m||'—',e.id||'—',e.unit||'—'].map(esc)))}
 function render(){
@@ -54,6 +54,7 @@ if(page===1){let O=D.O.filter(x=>x.at.startsWith(F.date||day())&&matches({...pro
 out='<section><h2>'+esc(F.date||day())+' · '+O.length+' строк</h2>'+table('Время|Площадка|Заказ|Артикул|Название|Шт.|Схема|Склад|Последний статус',O.map(x=>[esc(x.at.slice(11)),esc(x.m),esc(x.id),esc(x.sku),esc(x.name),esc(x.qty),esc(x.sch),esc(x.wh),'<span class=tag>'+esc(x.status)+'</span>']))+'</section>';note+=' FBO не уменьшает собственный склад. '+esc(D.sync||'')}
 if(page===2){out='<section><h2>Доступный остаток по дням, шт.</h2>'+chart()+'</section>';note+=' Срез на конец дня, сегодня — на текущий момент. По площадкам показан расчёт по текущему правилу, без подтверждения API.'}
 if(page===3)out='<section>'+eventTable(D.E.filter(e=>matches(prod(e.sku),e.w)&&(!F.m||e.m===F.m)&&(!F.start||e.at.slice(0,10)>=F.start)&&(!F.end||e.at.slice(0,10)<=F.end)&&(!F.unit||[e.unit,e.id].join(' ').includes(F.unit))))+'</section>'
+if(page===5){out=exchangePage();note+=' Выключенные склады и площадки не изменяются. В пилоте отправка только вручную.'}
 if(page===4){out='<section><h2>Одна строка — один физический склад</h2>'+table('Наше название|Ozon|WB|',D.W.map((w,i)=>[esc(w.name),esc(D.A.find(x=>x.id===w.o)?.name||'Проверить'),esc(D.B.find(x=>x.id===w.b)?.name||'Проверить'),'<button onclick="pair('+i+')">Изменить</button>']))+'</section><section><h2>Связи по штрихкоду</h2>'+table('Полный артикул|Название|Штрихкод|Артикул WB|ID размера WB',D.P.map(p=>[p.sku,p.name,p.bar,p.wb||'Проверить',p.ch||'—'].map(esc)))+'</section>';note+=' Склад связывается по ID. Штрихкод связывает размер, но не различает две одинаковые вещи.'}
 $('body').innerHTML=out;$('foot').textContent=note}
 function chart(){
@@ -86,7 +87,15 @@ $('accept').onclick=()=>save({type:'in',w,items,id:$('documentId').value.trim()}
 }catch(e){$('err').textContent=e.message}}}
 function apply(D,a,stamp,uid){
 const check=(x,m)=>{if(!x)throw Error(m)},valid=x=>typeof x==='string'&&x.trim()&&x.length<=180
-if(a.type==='pair'){
+if(a.type==='exchange'){
+ check(['WB','Ozon'].includes(a.m)&&typeof a.on==='boolean','Проверьте параметры обмена')
+ D.exchange ||= {platforms:{},warehouses:{}}
+ if(a.w){
+  check(D.W.some(x=>x.id===a.w),'Неизвестный склад')
+  D.exchange.warehouses[a.w] ||= {}
+  D.exchange.warehouses[a.w][a.m]=a.on
+ }else D.exchange.platforms[a.m]=a.on
+}else if(a.type==='pair'){
 check(valid(a.name)&&D.A.some(x=>x.id===a.o)&&D.B.some(x=>x.id===a.b),'Выберите оба склада и введите название')
 let prev=D.W.find(x=>x.id===a.id)
 check(!D.W.some(x=>x!==prev&&(x.o===a.o||x.b===a.b||x.name.toLowerCase()===a.name.toLowerCase())),'Склад уже привязан')
@@ -121,8 +130,32 @@ units.add(unit);seen.add(sku)
 return {w:a.w,at:stamp,id:a.id,sku,n,r:0,unit:unit||'',why:'Поступление'}})
 D.E.push(...batch)
 }}
+
+function switcher(w,m){
+ const on=w?D.exchange?.warehouses?.[w]?.[m]===true:D.exchange?.platforms?.[m]===true
+ return '<button role="switch" aria-checked="'+on+'" class="toggle '+(on?'enabled':'')+'" data-w="'+esc(w||'')+'" data-m="'+m+'" onclick="toggle(this)"><i></i>'+ (on?'Вкл':'Выкл')+'</button>'
+}
+function toggle(el){save({type:'exchange',w:el.dataset.w,m:el.dataset.m,on:el.getAttribute('aria-checked')!=='true'})}
+function exchangePage(){
+ let r=report,ready=demo||D.writeReady,canSend=r?.finished&&r.mode==='check'&&r.rows?.some(x=>x.status==='Расхождение')&&r.rows.every(x=>['Выключен','Совпадает','Расхождение'].includes(x.status))
+ let out='<section><h2>Площадки</h2>'+table('Площадка|API чтения|Обмен остатками',mp.map(m=>[m,demo?'Демо':D.connected?.[m]?'Ключ задан':'Нет ключа',switcher('',m)]))+'<p class=hint>Выключение общей площадки останавливает все её склады.</p></section>'
+ out+='<section><h2>Настройки складов</h2>'+table('Склад|Ozon|WB',D.W.map(w=>[esc(w.name),switcher(w.id,'Ozon'),switcher(w.id,'WB')]))+'<p class=hint>Видное и другие склады выключены по умолчанию. Включение только разрешает участие в операциях обмена; остатки не меняются сразу.</p></section>'
+ out+='<section><h2>Синхронизация</h2><p class=hint>Сначала сравните рассчитанный доступный остаток и данные API. После этого подтвердите отправку. Нет введённого остатка — позиция пропускается.</p><div class=cols><button onclick="doSync(false)">Сверить остатки</button><button class=primary '+(ready&&canSend?'':'disabled')+' onclick="confirmSend()">Отправить и проверить</button></div>'
+ if(!ready)out+='<p class=hint>Запись закрыта на сервере до проверки резервов. Сверка доступна.</p>'
+ if(r){let done=r.rows.filter(x=>['Совпадает','Подтверждено'].includes(x.status)).length,off=r.rows.filter(x=>x.status==='Выключен').length
+ out+='<p>'+ (r.finished?'Сверка завершена':'Обработка…')+' · совпало '+done+' · выключено '+off+' · требуют внимания '+(r.rows.length-done-off)+'</p>'+table('Склад|МП|Артикул|Нужно|Было|Сейчас|Статус',r.rows.map(x=>[x.name,x.m,x.sku,x.target,x.before??'—',x.actual??'—',x.status].map(esc)))}
+ return out+'</section>'
+}
+async function refreshReport(){try{report=await api('sync-report');if(page===5)render();if(report&&!report.finished&&page===5)setTimeout(refreshReport,3000)}catch(e){$('msg').textContent=e.message}}
+function confirmSend(){show('<h2>Подтвердите отправку</h2><p>Перед отправкой убедитесь, что все заказы учтены в остатках и прежний обмен для включённых складов остановлен. Сервис повторно прочитает остатки и остановится при изменениях после сверки.</p><button class="primary" onclick="pop.close();doSync(true)">Подтверждаю, отправить</button>')}
+async function doSync(write){if(busy)return;busy=true;try{
+ if(demo){
+  const rr=[];for(const x of rows(D.E))for(const m of mp){let active=D.exchange?.platforms?.[m]&&D.exchange?.warehouses?.[x.w]?.[m];rr.push({name:wh(x.w),m,sku:x.sku,target:x[m],before:active?x[m]+1:null,actual:active?(write?x[m]:x[m]+1):null,status:!active?'Выключен':write?'Подтверждено':'Расхождение'})}
+  report={mode:write?'send':'check',rows:rr,finished:true};render()
+ }else{await api('sync',{version:D.version,mode:write?'send':'check',previewId:report?.id,reconciled:write});await refreshReport()}
+ }catch(e){$('msg').textContent=e.message}finally{busy=false}}
 async function api(path,body){let r=await fetch('/api/licio-stock/'+path,{method:body?'POST':'GET',headers:{'X-Licio-Stock':'1','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store'});if(!r.headers.get('content-type')?.includes('application/json'))throw Error('Проверьте вход в сервис');let a=await r.json();if(!r.ok)throw Error(a.error||'Нет доступа');return a}
-async function save(a){if(busy)return;busy=true;try{if(demo)apply(D,a,time(),'w'+Date.now());else D=await api('save',{version:D.version,a});$('pop').close();go(page)}catch(e){$('err').textContent=e.message}finally{busy=false}}
+async function save(a){if(busy)return;busy=true;try{if(demo)apply(D,a,time(),'w'+Date.now());else D=await api('save',{version:D.version,a});report=null;$('pop').close();go(page)}catch(e){$('err').textContent=e.message}finally{busy=false}}
 async function init(){if(busy||$('pop').open)return;busy=true;try{if(demo)D=D||sample();else D=await api('data');if(!$('nav').children.length)draw();else {render();$('msg').textContent=D.warnings.join(' · ')}}catch(e){$('msg').textContent='Обновление не выполнено. '+e.message}finally{busy=false}}
 init();if(!demo)setInterval(()=>{if(page===1&&!document.hidden)init()},65000)
 </script></html>
