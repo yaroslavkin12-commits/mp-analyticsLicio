@@ -4,7 +4,8 @@ const {query,getPool}=require('../db')
 const {plan,run}=require('./sync')
 const transport=require('./transport')
 const creds=require('./credentials')
-const {diagnose}=require('./check')
+const {diagnose,wbMode}=require('./check')
+const {selectRows,inspect,proposed,errorText}=require('./stockProbe')
 const {orderStatus,wbStatus}=require('./orderStatus')
 const {request,clearCache}=require('./source')
 const {isOwner}=require('../lib/accessPolicy')
@@ -194,4 +195,75 @@ router.post('/sync',async(req,res,next)=>{
   finally{client.release()}
  }catch(e){if(client){await client.query('ROLLBACK').catch(()=>{});client.release()}if(!res.headersSent)next(e)}
 })
+// Isolated manual probe: never turns on the normal stock exchange.
+const testTable=()=>query("CREATE TABLE IF NOT EXISTS licio_stock_probe(id uuid PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now(), rows jsonb NOT NULL, fingerprints jsonb NOT NULL)")
+router.get('/stock-probe',async(req,res,next)=>{
+ try{await testTable();const [r]=await query("SELECT id,created_at,rows FROM licio_stock_probe ORDER BY created_at DESC LIMIT 1");res.json(r||null)}catch(e){next(e)}
+})
+router.post('/stock-probe',async(req,res,next)=>{
+ if(!req.is('application/json')||req.get('X-Licio-Stock')!=='1'||req.get('Sec-Fetch-Site')==='cross-site')return res.sendStatus(403)
+ try{
+  await testTable()
+  const [prior]=await query("SELECT rows FROM licio_stock_probe ORDER BY created_at DESC LIMIT 1")
+  if(prior?.rows.some(r=>['Тест подтверждён','Тестовая запись начата','Восстановление начато'].includes(r.status)||r.status.startsWith('Результат не подтверждён')||r.status.startsWith('Запись не подтверждена')))return res.status(409).json({error:'Завершите или вручную сверите предыдущий тест перед новой проверкой'})
+  const d=await data()
+  let rows
+  try{rows=selectRows(d,req.body.prefix,req.body.warehouses)}catch(e){return res.status(400).json({error:e.message})}
+  const keys={Ozon:await creds.get('Ozon'),WB:await creds.get('WB')}
+  await inspect(rows,transport,keys)
+  const fingerprints=Object.fromEntries(['Ozon','WB'].map(m=>[m,creds.fingerprint(m,keys[m])]))
+  const id=randomUUID()
+  const [saved]=await query("INSERT INTO licio_stock_probe(id,rows,fingerprints) VALUES($1,$2::jsonb,$3::jsonb) RETURNING id,created_at,rows",[id,JSON.stringify(rows),JSON.stringify(fingerprints)])
+  res.json(saved)
+ }catch(e){next(e)}
+})
+router.post('/stock-probe-action',async(req,res,next)=>{
+ if(!req.is('application/json')||req.get('X-Licio-Stock')!=='1'||req.get('Sec-Fetch-Site')==='cross-site')return res.sendStatus(403)
+ const {id,index,action,confirmed}=req.body
+ if(process.env.LICIO_STOCK_WRITE==='0'||process.env.RENDER||confirmed!==true||!['reduce','restore'].includes(action)||!Number.isSafeInteger(index)||index<0||!/^[a-f0-9-]{36}$/i.test(id||''))return res.status(400).json({error:'Нужны подтверждение и выбранная строка теста'})
+ let client
+ try{
+  await testTable()
+  client=await getPool().connect()
+  await client.query('BEGIN')
+  const lock=await client.query('SELECT pg_try_advisory_xact_lock(61729389) AS ok')
+  if(!lock.rows[0].ok)return res.status(409).json({error:'Дождитесь окончания обмена'})
+  const [test]=await query("SELECT id,created_at,rows,fingerprints FROM licio_stock_probe WHERE id=$1 AND id=(SELECT id FROM licio_stock_probe ORDER BY created_at DESC LIMIT 1)",[id])
+  const row=test?.rows[index]
+  if(!row)return res.status(404).json({error:'Тест не найден'})
+  // Explicitly scope this pilot to the user's authorized ZIPHood / Novosibirsk test.
+  if(!/^ZIPHood/i.test(row.sku)||!/новосибирск/i.test(row.name))return res.status(403).json({error:'Реальная запись пока разрешена только для ZIPHood на складах Новосибирска'})
+  const credential=await creds.get(row.m)
+  if(!credential.write||row.m==='WB'&&wbMode(credential.write)!=='write')return res.status(400).json({error:'Ключ записи не подтверждён'})
+  if(creds.fingerprint(row.m,credential)!==test.fingerprints[row.m])return res.status(409).json({error:'Ключи изменились. Выполните новую проверку'})
+  let target
+  try{target=proposed(row,action)}catch(e){return res.status(409).json({error:e.message})}
+  if(action==='reduce'&&Date.now()-new Date(test.created_at).getTime()>15*60000)return res.status(409).json({error:'Тест устарел, выполните новую проверку'})
+  if(action==='restore'&&Date.now()-Date.parse(row.changedAt)<125000)return res.status(409).json({error:'Подождите минимум 2 минуты после тестовой записи'})
+  const actual=(await transport.read([row])).get(String(row.id))
+  if(actual!==target.expected)return res.status(409).json({error:'Остаток изменился после проверки. Запись отменена.'})
+  // Persist the attempted mutation before sending. If the process crashes, do not replay automatically.
+  row.status=action==='reduce'?'Тестовая запись начата':'Восстановление начато'
+  row.target=target.target;row.changedAt=new Date().toISOString()
+  const save=()=>query("UPDATE licio_stock_probe SET rows=$2::jsonb WHERE id=$1",[id,JSON.stringify(test.rows)])
+  await save()
+  try{
+   const errors=await transport.write([{...row,target:target.target}])
+   if(errors.has(String(row.id))){row.status='API отклонил запись'}
+   else{
+    // One write only; poll readback to allow for delayed application.
+    for(const delay of [0,1500,3500,5000]){
+     if(delay)await new Promise(resolve=>setTimeout(resolve,delay))
+     row.actual=(await transport.read([row])).get(String(row.id))??null
+     if(row.actual===target.target)break
+    }
+    row.status=row.actual===target.target?(action==='reduce'?'Тест подтверждён':'Восстановлено'):'Запись не подтверждена — проверьте кабинет вручную'
+   }
+  }catch(e){row.status='Результат не подтверждён: '+errorText(e)+' — проверьте кабинет вручную'}
+  await save()
+  res.json({id,created_at:test.created_at,rows:test.rows})
+ }catch(e){if(!res.headersSent)next(e)}
+ finally{if(client){await client.query('ROLLBACK').catch(()=>{});client.release()}}
+})
 module.exports=router
+
