@@ -1,4 +1,4 @@
-import { ozonCoinvestStats as stats } from '../lib/ozonCoinvest';
+import { ozonCoinvestStats as stats, coinvestPeriodChanges, summarizeCoinvestChanges } from '../lib/ozonCoinvest';
 import DateRangePicker from '../components/DateRangePicker';
 import QuickPeriods from '../components/QuickPeriods';
 import { createPortal } from 'react-dom';
@@ -22,6 +22,7 @@ import './sales.css';
 const SEP = ' / ';
 const OTHER = 'var(--a-ink3)';
 const pct = v => (v === null || v === undefined || !Number.isFinite(v)) ? '—' : `${v.toFixed(1).replace('.', ',')}%`;
+const PeriodDelta = ({value}) => Number.isFinite(value) ? <Delta value={value} unit="pp" goodWhen="up" /> : <span className="muted">—</span>;
 
 // График СПП по дням для выбранного набора товаров (среднее с весом по
 // выручке за 30 дней): две линии — с Ozon Картой и по картам других банков.
@@ -68,7 +69,7 @@ export default function SoinvestCats({ cabinet, active = true, headerTarget }) {
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState(() => new Set());
   const [sort, setSort] = useState({ key: 'rev', dir: -1 });
-  const [hist, setHist] = useState(null);
+  const [historyResult, setHist] = useState(null);
   const [histFrom,setHistFrom]=useState(dayjs().subtract(29,'day').format('YYYY-MM-DD'));
   const [histTo,setHistTo]=useState(dayjs().format('YYYY-MM-DD'));
   const [histError,setHistError]=useState('');
@@ -77,7 +78,10 @@ export default function SoinvestCats({ cabinet, active = true, headerTarget }) {
   const [newGroup, setNewGroup] = useState(null);
   const requestId = useRef(0);
   const tip = useTip();
-  useEffect(() => { let cancelled=false;setHist(null);setHistError('');getDiscountHistory(cabinet,{dateFrom:histFrom,dateTo:histTo}).then(r=>{if(!cancelled)setHist(r.data.data);}).catch(e=>{if(!cancelled){setHistError(e.response?.data?.error || 'История не загрузилась');setHist({dates:[],rows:[],base:[]});}});return()=>{cancelled=true;};},[cabinet,histFrom,histTo]);
+  const historyKey = JSON.stringify([cabinet,histFrom,histTo]);
+  const hist = historyResult?.key === historyKey ? historyResult.data : null;
+  const changes = useMemo(() => coinvestPeriodChanges(hist),[hist]);
+  useEffect(() => { let cancelled=false;setHist(null);setHistError('');getDiscountHistory(cabinet,{dateFrom:histFrom,dateTo:histTo}).then(r=>{if(!cancelled)setHist({key:historyKey,data:r.data.data});}).catch(e=>{if(!cancelled){setHistError(e.response?.data?.error || 'История не загрузилась');setHist({key:historyKey,data:{dates:[],rows:[],base:[]}});}});return()=>{cancelled=true;};},[cabinet,histFrom,histTo,historyKey]);
   useEffect(() => { getAdsGroups(cabinet).then(r => setGroupsData(r.data.data || { groups: [], members: {} })).catch(() => {}); }, [cabinet]);
 
   const load = useCallback(() => {
@@ -142,6 +146,9 @@ export default function SoinvestCats({ cabinet, active = true, headerTarget }) {
 
   const depth = sel ? sel.split(SEP).length : 0;
   const all = stats(filtered);
+  const selectedChanges = summarizeCoinvestChanges(filtered,changes);
+  const dateFormat = histFrom.slice(0,4) === histTo.slice(0,4) ? 'DD.MM' : 'DD.MM.YYYY';
+  const periodLabel = `${dayjs(histFrom).format(dateFormat)}–${dayjs(histTo).format(dateFormat)}`;
   const groupBy = (list, d) => {
     const m = new Map();
     for (const a of list) { const k = a.parts[d]; if (!k) continue; if (!m.has(k)) m.set(k, []); m.get(k).push(a); }
@@ -149,15 +156,16 @@ export default function SoinvestCats({ cabinet, active = true, headerTarget }) {
   };
   const sortVal = (st, a) => {
     switch (sort.key) {
-      case 'avg': return st.avgW ?? -1; case 'card': return st.avgCardW ?? -1; case 'd1': return st.c1 ?? -999; case 'd7': return st.c7 ?? -999; case 'n': return st.n;
+      case 'avg': return st.avgW ?? -1; case 'card': return st.avgCardW ?? -1; case 'd1': return st.c1 ?? -999; case 'd7': return st.c7 ?? -999; case 'period': return st.period ?? -999; case 'n': return st.n;
       default: return st.rev + (a ? 0 : 0);
     }
   };
   const rows = [];
-  const sortArts = l => [...l].sort((x, y) => (sort.key === 'avg' ? y.pct - x.pct : sort.key === 'card' ? y.pctCard - x.pctCard : sort.key === 'd1' ? (y.c1 ?? -999) - (x.c1 ?? -999) : y.revenue30 - x.revenue30));
+  const comparePeriod = (a,b) => Number.isFinite(a) && Number.isFinite(b) ? (a-b)*sort.dir : Number.isFinite(a) ? -1 : Number.isFinite(b) ? 1 : 0;
+  const sortArts = l => [...l].sort((x, y) => sort.key === 'period' ? comparePeriod(changes.get(x.o)?.card,changes.get(y.o)?.card) : (sort.key === 'avg' ? y.pct - x.pct : sort.key === 'card' ? y.pctCard - x.pctCard : sort.key === 'd1' ? (y.c1 ?? -999) - (x.c1 ?? -999) : y.revenue30 - x.revenue30));
   const pushLevel = (list, d, prefix) => {
     const m = groupBy(list, d);
-    const groups = [...m.entries()].map(([k, l]) => ({ k, l, st: stats(l) })).sort((x, y) => (sortVal(x.st) - sortVal(y.st)) * sort.dir);
+    const groups = [...m.entries()].map(([k, l]) => ({ k, l, st: {...stats(l), period:summarizeCoinvestChanges(l,changes).card} })).sort((x, y) => sort.key === 'period' ? comparePeriod(x.st.period,y.st.period) : (sortVal(x.st) - sortVal(y.st)) * sort.dir);
     groups.forEach(({ k, l, st }, gi) => {
       const path = prefix ? prefix + SEP + k : k;
       const isOpen = open.has(path);
@@ -170,6 +178,7 @@ export default function SoinvestCats({ cabinet, active = true, headerTarget }) {
           <td className="r"><b className="n sv-card">{pct(st.avgCardW)}</b></td>
           <td className="r"><Delta value={st.c1} unit="pp" goodWhen="up" /></td>
           <td className="r"><Delta value={st.c7} unit="pp" goodWhen="up" /></td>
+          <td className="r"><PeriodDelta value={st.period} /></td>
           <td className="n r muted">{pct(st.min)} – {pct(st.max)}</td>
           <td className="n r">{fmtInt(st.rev)}</td>
           <td colSpan={4} />
@@ -200,6 +209,7 @@ export default function SoinvestCats({ cabinet, active = true, headerTarget }) {
             <td className="r"><b className="n sv-card">{pct(a.pctCard)}</b></td>
             <td className="r"><Delta value={a.c1} unit="pp" goodWhen="up" /></td>
             <td className="r"><Delta value={a.c7} unit="pp" goodWhen="up" /></td>
+            <td className="r"><PeriodDelta value={changes.get(a.o)?.card} /></td>
             <td />
             <td className="n r">{fmtInt(a.revenue30)}</td>
             <td className="n r">{fmtInt(a.seller)}</td>
@@ -255,25 +265,29 @@ export default function SoinvestCats({ cabinet, active = true, headerTarget }) {
       </div>}
       <div className="a-hint" style={{ marginTop: -8 }}>Группы общие с вкладкой «Реклама»: созданная здесь группа появится и там.</div>
 
+      <div className="a-bar" style={{gap:8,flexWrap:'wrap'}}>
+        <b>Период изменения СПП</b>
+        <QuickPeriods from={histFrom} to={histTo} onChange={(f,t)=>{setHistFrom(f);setHistTo(t);}} periods={[1,7,14,30,90]}/>
+        <DateRangePicker from={histFrom} to={histTo} onChange={(f,t)=>{setHistFrom(f);setHistTo(t);}}/>
+        <span className="a-hint">{hist ? `Сопоставимых товаров: ${fmtInt(selectedChanges.cards)} из ${fmtInt(filtered.length)}` : 'Загружаем историю…'}</span>
+      </div>
+
       <div className="a-kpis s-kpis">
         <div className="a-kpi"><span className="lbl">СПП с Ozon Картой (по выручке)</span><span className="val n sv-card">{pct(all.avgCardW)}</span>
-          <span className="sub"><Delta value={all.c1} unit="pp" goodWhen="up" /> за сутки · <Delta value={all.c7} unit="pp" goodWhen="up" /> за неделю</span></div>
+          <span className="sub"><PeriodDelta value={selectedChanges.card} /> за {periodLabel} · <Delta value={all.c1} unit="pp" goodWhen="up" /> за сутки</span></div>
         <div className="a-kpi"><span className="lbl">СПП по картам других банков</span><span className="val n">{pct(all.avgW)}</span>
-          <span className="sub"><Delta value={all.d1} unit="pp" goodWhen="up" /> за сутки · простое среднее {pct(all.avg)}</span></div>
+          <span className="sub"><PeriodDelta value={selectedChanges.bank} /> за {periodLabel} · простое среднее {pct(all.avg)}</span></div>
         <div className="a-kpi"><span className="lbl">Товаров с СПП</span><span className="val n">{fmtInt(filtered.filter(a => a.pctCard >= 0.05).length)} <small className="s-of">из {fmtInt(filtered.length)}</small></span>
           <span className="sub">разброс (Ozon Карта) {pct(all.min)} – {pct(all.max)}</span></div>
-        <div className="a-kpi"><span className="lbl">Изменилось за сутки</span><span className="val n">{fmtInt(all.up + all.down)}</span>
-          <span className="sub"><span style={{ color: 'var(--a-good)' }}>▲ {all.up}</span> · <span style={{ color: 'var(--a-bad)' }}>▼ {all.down}</span> (на 0,5 п.п. и больше)</span></div>
+        <div className="a-kpi"><span className="lbl">Изменилось за период</span><span className="val n">{selectedChanges.cards ? fmtInt(selectedChanges.up + selectedChanges.down) : '—'}</span>
+          <span className="sub"><span style={{ color: 'var(--a-good)' }}>▲ {selectedChanges.cards ? selectedChanges.up : '—'}</span> · <span style={{ color: 'var(--a-bad)' }}>▼ {selectedChanges.cards ? selectedChanges.down : '—'}</span> (на 0,5 п.п. и больше)</span></div>
       </div>
 
       <div className="a-card" style={{ padding: 14 }}>
         <div className="a-bar" style={{ marginBottom: 8 }}>
           <b style={{ fontSize: 14 }}>Как менялся СПП{group ? ` · ${(groupsData.groups.find(g => g.id === group) || {}).name || ''}` : sel ? ` · ${sel.split(SEP).pop()}` : ''}</b>
           <span className="a-hint">среднее по выбранным товарам с весом по выручке за 30 дней</span>
-          <span style={{marginLeft:'auto',display:'flex',gap:8,flexWrap:'wrap'}}>
-            <QuickPeriods from={histFrom} to={histTo} onChange={(f,t)=>{setHistFrom(f);setHistTo(t);}} periods={[7,14,30,90]}/>
-            <DateRangePicker from={histFrom} to={histTo} onChange={(f,t)=>{setHistFrom(f);setHistTo(t);}}/>
-          </span>
+          <span className="a-hint" style={{marginLeft:'auto'}}>{periodLabel}</span>
         </div>
         {histError && <div className="c-msg bad">{histError}</div>}
         {hist?.available?.mn && <div className="a-hint">История сохранена с {dayjs(hist.available.mn).format('DD.MM.YYYY')} · снимки накапливаются при сборе цен</div>}
@@ -284,7 +298,7 @@ export default function SoinvestCats({ cabinet, active = true, headerTarget }) {
         <div className="a-scroll">
           <table className="a-t s-tree">
             <thead><tr>
-              <th>Категория / артикул</th>{TH('avg', 'СПП: другие банки')}{TH('card', 'СПП: Ozon Карта')}{TH('d1', 'За сутки')}{TH('d7', 'За неделю')}{TH(null, 'Разброс')}
+              <th>Категория / артикул</th>{TH('avg', 'СПП: другие банки')}{TH('card', 'СПП: Ozon Карта')}{TH('d1', 'За сутки')}{TH('d7', 'За неделю')}{TH('period', `Δ ${periodLabel}`)}{TH(null, 'Разброс')}
               {TH('rev', 'Выручка 30 дн, ₽')}{TH(null, 'Цена реализации')}{TH(null, 'Цена: другие банки')}{TH(null, 'Цена: Ozon Карта')}{TH(null, 'Схема')}
             </tr></thead>
             <tbody>{rows}</tbody>
@@ -295,6 +309,7 @@ export default function SoinvestCats({ cabinet, active = true, headerTarget }) {
       <div className="a-hint" style={{ lineHeight: 1.5 }}>
         СПП (Соинвест) = (цена реализации − цена клиента) / цена реализации, в двух уровнях: по картам других банков и с Ozon Картой.
         Цена берётся по схеме доставки, где товар в наличии (её и видит покупатель). В строках категорий — среднее с весом по выручке за 30 дней.
+        Изменение за выбранный период — разница между известными замерами в начале и конце периода, в п.п.; для категории — среднее изменение сопоставимых артикулов.
         На сайте цена может отличаться на ~0,5–1% в зависимости от адреса доставки покупателя.
       </div>
     </div>

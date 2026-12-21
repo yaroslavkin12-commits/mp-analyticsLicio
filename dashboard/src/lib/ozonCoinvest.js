@@ -17,3 +17,38 @@ export function ozonCoinvestStats(list) {
     min: n ? min : null, max: n ? max : null, up, down,
   };
 }
+
+// Изменение от последнего известного замера до начала периода до конца периода.
+// Если история начинается в первый день, используем его замер как начало
+// многодневного периода. Без начального значения изменение неизвестно.
+export function coinvestPeriodChanges(history) {
+  const changes = new Map();
+  if (!history?.dates?.length) return changes;
+  const start = new Map(history.base.map(([offer, bank, card]) => [offer, [bank, card]]));
+  const end = new Map(start);
+  const rows = [...history.rows].sort((a,b) => a[1] - b[1]);
+  for (const [offer, day, bank, card] of rows) {
+    if (day === 0 && history.dates.length > 1 && !start.has(offer)) start.set(offer,[bank,card]);
+    end.set(offer,[bank,card]);
+  }
+  const delta = (before, after) => Number.isFinite(before) && Number.isFinite(after) ? Math.round((after-before)*100)/100 : null;
+  for (const [offer, first] of start) {
+    const last = end.get(offer);
+    changes.set(offer,{ bank:delta(first[0],last[0]),card:delta(first[1],last[1]) });
+  }
+  return changes;
+}
+
+export function summarizeCoinvestChanges(list, changes) {
+  let bank = 0, card = 0, banks = 0, cards = 0, up = 0, down = 0;
+  for (const item of list) {
+    const change = changes.get(item.o);
+    if (Number.isFinite(change?.bank)) { bank += change.bank; banks++; }
+    if (Number.isFinite(change?.card)) {
+      card += change.card; cards++;
+      if (change.card >= 0.5) up++;
+      if (change.card <= -0.5) down++;
+    }
+  }
+  return {bank:banks ? bank/banks : null,card:cards ? card/cards : null,cards,up,down};
+}
