@@ -10,7 +10,7 @@ async function readDetailed(rows){
   let cursor=''
   for(let i=0;i<100;i++){
    const r=await oz('/v2/product/info/stocks-by-warehouse/fbs',{offer_id:rows.map(x=>x.id),limit:1000,cursor})
-   for(const p of r.products)if(String(p.warehouse_id)===String(wh)&&Number.isSafeInteger(p.free_stock)&&p.free_stock>=0)out.set(String(p.offer_id),{free:p.free_stock,reserved:Number.isSafeInteger(p.reserved_stock)&&p.reserved_stock>=0?p.reserved_stock:null})
+   for(const p of r.products)if(String(p.warehouse_id)===String(wh)&&Number.isSafeInteger(p.free_stock)&&p.free_stock>=0)out.set(String(p.offer_id),{free:p.free_stock,reserved:Number.isSafeInteger(p.reserved)&&p.reserved>=0?p.reserved:Number.isSafeInteger(p.reserved_stock)&&p.reserved_stock>=0?p.reserved_stock:null})
    if(!r.has_next)return out
    if(!r.cursor||r.cursor===cursor)throw Error('Неполная выдача')
    cursor=r.cursor
