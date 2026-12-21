@@ -4,6 +4,7 @@ const {query,getPool}=require('../db')
 const {plan,run}=require('./sync')
 const transport=require('./transport')
 const creds=require('./credentials')
+const {diagnose}=require('./check')
 const {request,clearCache}=require('./source')
 const {isOwner}=require('../lib/accessPolicy')
 const {ORDER,autoPath,OV_SQL,overrideArgs}=require('../lib/categories')
@@ -58,6 +59,34 @@ async function data(){
  const [oc,wc]=await Promise.all([safe('Ключ Ozon',()=>creds.get('Ozon'),{}),safe('Токен WB',()=>creds.get('WB'),{})])
  return {...state,version,A,B,P,O,warnings,credentialForm:creds.available(),writeReady:process.env.LICIO_STOCK_WRITE!=='0'&&!process.env.RENDER&&!!(oc.write||wc.write),writeKeys:{Ozon:!!oc.write,WB:!!wc.write},connected:{Ozon:!!(oc.clientId&&oc.read),WB:!!wc.read},categories:[...new Set([...ORDER.licio,...P.map(x=>x.cat)])],sync:'WB · '+(orders.at||'нет данных')+'. Ozon · последняя запись аналитики, свежесть не подтверждена. Период до 30 дней.'}
 }
+const initChecks=()=>query("CREATE TABLE IF NOT EXISTS licio_stock_api_checks(platform text PRIMARY KEY, fingerprint text NOT NULL, result jsonb NOT NULL)")
+async function savedChecks(){
+ if(!creds.available())return {}
+ await initChecks()
+ const rows=await query("SELECT platform,fingerprint,result FROM licio_stock_api_checks")
+ const result={}
+ for(const r of rows)if(['Ozon','WB'].includes(r.platform)&&r.fingerprint===creds.fingerprint(r.platform,await creds.get(r.platform)))result[r.platform]=r.result
+ return result
+}
+const checking=new Set()
+router.get('/api-check',async(req,res,next)=>{try{res.json(await savedChecks())}catch(e){next(e)}})
+router.post('/api-check',async(req,res,next)=>{
+ if(!req.is('application/json')||req.get('X-Licio-Stock')!=='1'||req.get('Sec-Fetch-Site')==='cross-site')return res.sendStatus(403)
+ const {m}=req.body
+ if(!['Ozon','WB'].includes(m))return res.status(400).json({error:'Неизвестная площадка'})
+ if(checking.has(m))return res.status(409).json({error:'Проверка уже выполняется'})
+ checking.add(m)
+ try{
+  const c=await creds.get(m),fingerprint=creds.fingerprint(m,c)
+  // Reuse the same order-feed request as the dashboard, within its rate limit.
+  const fp=()=>Promise.race([memo('feed',Math.max(65000,Number(process.env.LICIO_FEED_INTERVAL_MS)||90000),feed),new Promise((_,reject)=>{const t=setTimeout(()=>reject(Error('timeout')),20000);t.unref()})])
+  const result=await diagnose(m,c,request,fp)
+  if(fingerprint!==creds.fingerprint(m,await creds.get(m)))return res.status(409).json({error:'Ключи изменились. Повторите проверку.'})
+  await initChecks()
+  await query("INSERT INTO licio_stock_api_checks(platform,fingerprint,result) VALUES($1,$2,$3::jsonb) ON CONFLICT(platform) DO UPDATE SET fingerprint=EXCLUDED.fingerprint,result=EXCLUDED.result",[m,fingerprint,JSON.stringify(result)])
+  res.json(result)
+ }catch(e){next(e)}finally{checking.delete(m)}
+})
 router.post('/connect',async(req,res)=>{
  if(!req.is('application/json')||req.get('X-Licio-Stock')!=='1'||req.get('Sec-Fetch-Site')==='cross-site')return res.sendStatus(403)
  try{
@@ -88,7 +117,7 @@ router.post('/connect',async(req,res)=>{
    await query('UPDATE licio_stock_pilot SET version=version+1 WHERE id=1')
    clearCache()
    await client.query('COMMIT')
-   res.json({ok:true})
+   res.json({ok:true,read:true,write:!!data.write})
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e}finally{client.release()}
  }catch(e){res.status(400).json({error:/^HTTP \d+$/.test(e.message)?'API не принял ключ: '+e.message:'Не удалось сохранить ключ. Проверьте права, кабинет и доступность сервера.'})}
 })

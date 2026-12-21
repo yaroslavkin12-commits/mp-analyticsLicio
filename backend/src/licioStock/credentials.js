@@ -37,4 +37,5 @@ async function put(m,a){
  if(!data.read)throw Error('Введите ключ чтения')
  return {data,save:async()=>query("INSERT INTO licio_stock_credentials(platform,encrypted) VALUES($1,$2) ON CONFLICT(platform) DO UPDATE SET encrypted=EXCLUDED.encrypted",[m,seal(m,data)])}
 }
-module.exports={get,put,available}
+const fingerprint=(m,data)=>crypto.createHmac('sha256',master()).update(JSON.stringify([m,...names[m].map(k=>data[k]||'')])).digest('hex')
+module.exports={get,put,available,fingerprint}
