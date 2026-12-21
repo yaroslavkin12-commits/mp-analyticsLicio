@@ -23,6 +23,14 @@ app.get('/health', health.route);
 app.use(health.requireStarted);
 app.get('/login', (req, res) => { res.setHeader('Cache-Control', 'no-store'); res.type('html').send(require('./loginPage')()); });
 app.use(auth.middleware());
+if (process.env.LICIO_STOCK_PILOT === '1') {
+  const pilot = require('./licioStock/router');
+  app.get('/stocks', (req, res, next) => {
+    req.url = '/';
+    pilot(req, res, next);
+  });
+  app.use('/api/licio-stock', pilot);
+}
 app.use('/api/fbs-operations', require('./routes/fbsOperations'));
 app.use(require('./lib/categoryAccess').middleware());
 app.use('/api/auth', require('./routes/auth'));
