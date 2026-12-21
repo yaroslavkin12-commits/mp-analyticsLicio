@@ -23,7 +23,8 @@ app.get('/health', health.route);
 app.use(health.requireStarted);
 app.get('/login', (req, res) => { res.setHeader('Cache-Control', 'no-store'); res.type('html').send(require('./loginPage')()); });
 app.use(auth.middleware());
-if (process.env.LICIO_STOCK_PILOT === '1') {
+// Licio stock pilot: owner-only on Yandex, opt out with LICIO_STOCK_PILOT=0.
+if (process.env.LICIO_STOCK_PILOT !== '0' && (!process.env.RENDER || process.env.LICIO_STOCK_PILOT === '1')) {
   const pilot = require('./licioStock/router');
   app.get('/stocks', (req, res, next) => {
     req.url = '/';
