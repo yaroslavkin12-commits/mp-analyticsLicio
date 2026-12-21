@@ -265,5 +265,6 @@ router.post('/stock-probe-action',async(req,res,next)=>{
  }catch(e){if(!res.headersSent)next(e)}
  finally{if(client){await client.query('ROLLBACK').catch(()=>{});client.release()}}
 })
+require('./marketEditorRoutes')(router,data)
 module.exports=router
 

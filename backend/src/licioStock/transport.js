@@ -1,16 +1,16 @@
 'use strict'
 const {oz,wb,request}=require('./source')
 function id(s){if(!/^\d+$/.test(String(s))||!Number.isSafeInteger(Number(s)))throw Error('Неверный ID');return Number(s)}
-async function read(rows){
+async function readDetailed(rows){
  const m=rows[0].m,wh=rows[0].wh,out=new Map
  if(m==='WB'){
   const r=await wb('marketplace','/api/v3/stocks/'+id(wh),{chrtIds:rows.map(x=>id(x.id))})
-  for(const x of r.stocks)if(Number.isSafeInteger(x.amount)&&x.amount>=0)out.set(String(x.chrtId),x.amount)
+  for(const x of r.stocks)if(Number.isSafeInteger(x.amount)&&x.amount>=0)out.set(String(x.chrtId),{free:x.amount,reserved:null})
  }else{
   let cursor=''
   for(let i=0;i<100;i++){
    const r=await oz('/v2/product/info/stocks-by-warehouse/fbs',{offer_id:rows.map(x=>x.id),limit:1000,cursor})
-   for(const p of r.products)if(String(p.warehouse_id)===String(wh)&&Number.isSafeInteger(p.free_stock)&&p.free_stock>=0)out.set(String(p.offer_id),p.free_stock)
+   for(const p of r.products)if(String(p.warehouse_id)===String(wh)&&Number.isSafeInteger(p.free_stock)&&p.free_stock>=0)out.set(String(p.offer_id),{free:p.free_stock,reserved:Number.isSafeInteger(p.reserved_stock)&&p.reserved_stock>=0?p.reserved_stock:null})
    if(!r.has_next)return out
    if(!r.cursor||r.cursor===cursor)throw Error('Неполная выдача')
    cursor=r.cursor
@@ -19,6 +19,7 @@ async function read(rows){
  }
  return out
 }
+async function read(rows){return new Map([...await readDetailed(rows)].map(([k,v])=>[k,v.free]))}
 async function write(rows){
  const m=rows[0].m,wh=rows[0].wh,errors=new Set
  if(m==='WB'){
@@ -33,4 +34,4 @@ async function write(rows){
  }
  return errors
 }
-module.exports={read,write}
+module.exports={read,write,readDetailed}
