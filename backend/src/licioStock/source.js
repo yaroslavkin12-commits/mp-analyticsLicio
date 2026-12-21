@@ -100,7 +100,7 @@ async function wbDetails(){
   for(const s of r.orders){
    const o=found.get(s.id)
    const k=o?.srid||o?.rid
-   if(k)result.set(k,{status:[s.supplierStatus,s.wbStatus].filter(Boolean).join(' / '),warehouseId:String(o.warehouseId)})
+   if(k)result.set(String(k),{status:[s.supplierStatus,s.wbStatus].filter(Boolean).join(' / '),supplierStatus:s.supplierStatus,wbStatus:s.wbStatus,warehouseId:String(o.warehouseId),createdAt:o.createdAt,chrtId:o.chrtId??o.product?.chrtId,article:o.article??o.product?.article,at:stamp(new Date())})
   }
  }
  return result

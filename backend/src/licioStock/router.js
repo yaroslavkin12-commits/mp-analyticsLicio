@@ -5,6 +5,7 @@ const {plan,run}=require('./sync')
 const transport=require('./transport')
 const creds=require('./credentials')
 const {diagnose}=require('./check')
+const {orderStatus,wbStatus}=require('./orderStatus')
 const {request,clearCache}=require('./source')
 const {isOwner}=require('../lib/accessPolicy')
 const {ORDER,autoPath,OV_SQL,overrideArgs}=require('../lib/categories')
@@ -25,7 +26,7 @@ async function data(){
  safe('Склады WB',()=>memo('ba',600000,async()=>(await wb('marketplace','/api/v3/warehouses')).filter(w=>!w.isDeleted).map(w=>({id:String(w.id),name:w.name})))),
  safe('Каталог Ozon',()=>memo('oc',900000,catalog)),safe('Карточки WB',()=>memo('bc',900000,cards)),
  safe('Лента WB',()=>memo('feed',Math.max(65000,Number(process.env.LICIO_FEED_INTERVAL_MS)||90000),feed),{items:[]}),
- safe('Лента Ozon',()=>query("SELECT posting_number,offer_id,name,qty,status,warehouse,created_at,scheme FROM order_feed WHERE cabinet='licio' AND created_at>=now()-interval '30 days' ORDER BY created_at DESC")),
+ safe('Лента Ozon',()=>query("SELECT posting_number,offer_id,name,qty,status,warehouse,created_at,updated_at,scheme FROM order_feed WHERE cabinet='licio' AND created_at>=now()-interval '30 days' ORDER BY created_at DESC")),
  safe('Категории',()=>query(OV_SQL,overrideArgs('licio'))),
  safe('Статусы Ozon FBS',()=>query("SELECT id,created_at,observed_at,info FROM licio_fbs_postings WHERE created_at>=now()-interval '30 days'")),
  safe('Статусы WB FBS',()=>memo('statuses',60000,wbDetails),new Map())])
@@ -36,8 +37,7 @@ async function data(){
  await query("INSERT INTO licio_stock_pilot VALUES(1,0,$1::jsonb) ON CONFLICT DO NOTHING",[JSON.stringify({W:[],rules:{},E:[]})])
  const [{state,version}]=await query("SELECT state,version FROM licio_stock_pilot WHERE id=1")
  const lookup=(list,k,name)=>{const a=list.filter(x=>x.name===name);return a.length===1?state.W.find(x=>x[k]===a[0].id)?.id:''}
- const status={created:'Оформлен',buyout:'Выкуплен',cancel:'Отмена',return:'Возврат',returnDefective:'Брак',cancelled:'Отменён',awaiting_packaging:'Ожидает сборки',awaiting_deliver:'Ожидает отгрузки',delivering:'Доставляется',delivered:'Доставлен'}
- const O=feedO.map(x=>({at:stamp(x.created_at),sku:x.offer_id,id:x.posting_number,m:'Ozon',name:x.name,sch:String(x.scheme||'—').toUpperCase(),wh:x.warehouse,w:/fbs/i.test(x.scheme)?lookup(A,'o',x.warehouse):'',qty:x.qty,status:status[x.status]||x.status||'Неизвестен'}))
+ const O=feedO.map(x=>({at:stamp(x.created_at),sku:x.offer_id,id:x.posting_number,m:'Ozon',name:x.name,sch:String(x.scheme||'—').toUpperCase(),wh:x.warehouse,w:/fbs/i.test(x.scheme)?lookup(A,'o',x.warehouse):'',qty:x.qty,status:orderStatus(x.status),statusRaw:x.status,statusAt:x.updated_at?stamp(x.updated_at):''}))
  const indexed=new Map(O.map(x=>[JSON.stringify([x.id,x.sku]),x]))
  for(const row of extra){
   const info=row.info
@@ -45,7 +45,7 @@ async function data(){
   for(const p of info.products||[]){
    const k=JSON.stringify([row.id,p.offer]),prev=indexed.get(k)
    if(prev&&['delivered','cancelled','Отменён','Доставлен'].includes(prev.status))continue
-   const entry={id:row.id,m:'Ozon',sku:p.offer,qty:p.qty,name:p.name,at:stamp(row.created_at),wh:info.warehouse,w:w||lookup(A,'o',info.warehouse),sch:'FBS',status:(status[info.status]||info.status)+' · '+stamp(row.observed_at)}
+   const entry={id:row.id,m:'Ozon',sku:p.offer,qty:p.qty,name:p.name,at:stamp(row.created_at),wh:info.warehouse,w:w||lookup(A,'o',info.warehouse),sch:'FBS',status:orderStatus(info.status),statusRaw:info.status,statusAt:stamp(row.observed_at)}
    if(prev)Object.assign(prev,entry)
    else {O.push(entry);indexed.set(k,entry)}
   }
@@ -54,10 +54,21 @@ async function data(){
  const k=String(x.chrtId),p=byCh.get(k),q=raw.get(k)
  const detail=details.get(x.srid)
  const mapped=detail&&state.W.find(y=>y.b===detail.warehouseId)?.id
- O.push({at:stamp(x.createdAt),sku:p?.sku||q?.wb||'WB '+k,name:p?.name||q?.name||'Нет связи',id:x.srid,m:'WB',qty:1,sch:x.isMp?'FBS':'FBO',w:x.isMp?mapped||lookup(B,'b',x.warehouseName):'',wh:x.warehouseName,status:x.status==='created'&&detail?.status?detail.status:status[x.status]||x.status||'Неизвестен'})
+ const warehouse=B.find(y=>y.id===detail?.warehouseId)?.name||x.warehouseName
+ const direct=x.isMp&&x.status==='created'&&detail
+ O.push({at:stamp(x.createdAt),sku:p?.sku||q?.wb||'WB '+k,name:p?.name||q?.name||'Нет связи',id:x.srid,m:'WB',qty:1,sch:x.isMp?'FBS':'FBO',w:x.isMp?mapped||lookup(B,'b',warehouse):'',wh:warehouse,status:direct?wbStatus(detail.supplierStatus,detail.wbStatus):orderStatus(x.status),statusRaw:direct?detail.status:x.status,statusAt:direct?detail.at:x.updatedAt?stamp(x.updatedAt):''})
  }
+ // FBS assembly orders are an independent source. Keep them visible when analytics is rate-limited.
+ const wbIds=new Set(O.filter(x=>x.m==='WB').map(x=>String(x.id)))
+ for(const [id,d] of details){
+  if(wbIds.has(String(id))||!d.createdAt)continue
+  const p=byCh.get(String(d.chrtId)),q=raw.get(String(d.chrtId)),warehouse=B.find(y=>y.id===d.warehouseId)?.name||''
+  O.push({at:stamp(d.createdAt),sku:p?.sku||q?.wb||d.article||'WB '+d.chrtId,name:p?.name||q?.name||'Нет связи',id,m:'WB',qty:1,sch:'FBS',w:state.W.find(y=>y.b===d.warehouseId)?.id||'',wh:warehouse,status:wbStatus(d.supplierStatus,d.wbStatus),statusRaw:d.status,statusAt:d.at})
+ }
+ const latestO=feedO.reduce((max,x)=>Math.max(max,new Date(x.updated_at||x.created_at).getTime()||0),0)
+ const latestFbs=extra.reduce((max,x)=>Math.max(max,new Date(x.observed_at).getTime()||0),0)
  const [oc,wc]=await Promise.all([safe('Ключ Ozon',()=>creds.get('Ozon'),{}),safe('Токен WB',()=>creds.get('WB'),{})])
- return {...state,version,A,B,P,O,warnings,credentialForm:creds.available(),writeReady:process.env.LICIO_STOCK_WRITE!=='0'&&!process.env.RENDER&&!!(oc.write||wc.write),writeKeys:{Ozon:!!oc.write,WB:!!wc.write},connected:{Ozon:!!(oc.clientId&&oc.read),WB:!!wc.read},categories:[...new Set([...ORDER.licio,...P.map(x=>x.cat)])],sync:'WB · '+(orders.at||'нет данных')+'. Ozon · последняя запись аналитики, свежесть не подтверждена. Период до 30 дней.'}
+ return {...state,version,A,B,P,O,warnings,credentialForm:creds.available(),writeReady:process.env.LICIO_STOCK_WRITE!=='0'&&!process.env.RENDER&&!!(oc.write||wc.write),writeKeys:{Ozon:!!oc.write,WB:!!wc.write},connected:{Ozon:!!(oc.clientId&&oc.read),WB:!!wc.read},categories:[...new Set([...ORDER.licio,...P.map(x=>x.cat)])],sync:'WB · '+(orders.at?'лента '+orders.at:details.size?'FBS получены напрямую; лента FBO недоступна':'нет данных')+'. Ozon · записи аналитики: '+(latestO?stamp(latestO):'нет данных')+'; последнее наблюдение FBS: '+(latestFbs?stamp(latestFbs):'нет данных')+'. Период до 30 дней.'}
 }
 const initChecks=()=>query("CREATE TABLE IF NOT EXISTS licio_stock_api_checks(platform text PRIMARY KEY, fingerprint text NOT NULL, result jsonb NOT NULL)")
 async function savedChecks(){
