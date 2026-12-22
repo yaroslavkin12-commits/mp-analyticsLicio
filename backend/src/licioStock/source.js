@@ -9,7 +9,20 @@ async function memo(key,ms,work) {
 }
 async function request(host,path,headers,data,method){
   const res=await fetch('https://'+host+path,{method:method||(data?'POST':'GET'),headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(data),redirect:'error',signal:AbortSignal.timeout(18000)})
-  if(!res.ok)throw Error('HTTP '+res.status)
+  if(!res.ok){
+   const e=Error('HTTP '+res.status)
+   // Expose only fixed, safe descriptions, never raw API responses or credentials.
+   if(host==='api-seller.ozon.ru'&&res.status===403){
+    try{
+     const message=String((await res.json()).message||'').toLowerCase()
+     if(message.includes('missing a required role'))e.reason='У ключа нет необходимой роли'
+     else if(message.includes('restricted to specific ip'))e.reason='IP сервера не разрешён для ключа'
+     else if(message.includes('offer not signed'))e.reason='Не принята оферта Ozon'
+     else if(message.includes('deactivated'))e.reason='Ключ деактивирован или истёк'
+    }catch{}
+   }
+   throw e
+  }
   return res.status===204?{}:res.json()
 }
 const wb=async(host,path,data)=>{
@@ -109,3 +122,4 @@ module.exports.wbDetails=wbDetails
 module.exports.oz=oz
 module.exports.request=request
 module.exports.clearCache=()=>cache.clear()
+

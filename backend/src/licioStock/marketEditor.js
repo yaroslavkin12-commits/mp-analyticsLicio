@@ -2,7 +2,7 @@
 const {enabled}=require('./sync')
 const {wbMode}=require('./check')
 const pause=ms=>new Promise(r=>setTimeout(r,ms))
-const errorText=e=>/^HTTP \d{3}$/.test(e?.message||'')?e.message:'API не вернул ожидаемый ответ'
+const errorText=e=>/^HTTP \d{3}$/.test(e?.message||'')?e.message+(e.reason?' · '+e.reason:''):'API не вернул ожидаемый ответ'
 const qty=n=>Number.isSafeInteger(n)&&n>=0&&n<=1000000
 function batches(rows,size=100){
  const groups=new Map()

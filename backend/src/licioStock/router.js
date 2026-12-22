@@ -4,7 +4,7 @@ const {query,getPool}=require('../db')
 const {plan,run}=require('./sync')
 const transport=require('./transport')
 const creds=require('./credentials')
-const {diagnose,wbMode}=require('./check')
+const {diagnose,wbMode,ozonStockPermission}=require('./check')
 const {selectRows,inspect,proposed,errorText}=require('./stockProbe')
 const {orderStatus,wbStatus}=require('./orderStatus')
 const {request,clearCache}=require('./source')
@@ -114,7 +114,7 @@ router.post('/connect',async(req,res)=>{
    if(m==='Ozon'){
     const result=await request('api-seller.ozon.ru','/v2/warehouse/list',{'Client-Id':data.clientId,'Api-Key':data.read},{cursor:'',limit:1})
     if(!Array.isArray(result.warehouses))throw Error('Ozon не вернул склады')
-    if(data.write){const probe=await request('api-seller.ozon.ru','/v2/warehouse/list',{'Client-Id':data.clientId,'Api-Key':data.write},{cursor:'',limit:1});if(!Array.isArray(probe.warehouses))throw Error('Ключ записи Ozon не прошёл проверку')}
+    if(data.write){const rights=await ozonStockPermission(data);if(rights.status!=='ok'){const e=Error(rights.detail);e.publicStockError=true;throw e}}
    }else{
     const result=await request('marketplace-api.wildberries.ru','/api/v3/warehouses',{Authorization:data.read})
     if(!Array.isArray(result))throw Error('WB не вернул склады')
@@ -131,7 +131,7 @@ router.post('/connect',async(req,res)=>{
    await client.query('COMMIT')
    res.json({ok:true,read:true,write:!!data.write})
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e}finally{client.release()}
- }catch(e){res.status(400).json({error:/^HTTP \d+$/.test(e.message)?'API не принял ключ: '+e.message:'Не удалось сохранить ключ. Проверьте права, кабинет и доступность сервера.'})}
+ }catch(e){res.status(400).json({error:e.publicStockError?e.message:/^HTTP \d+$/.test(e.message)?'API не принял ключ: '+e.message:'Не удалось сохранить ключ. Проверьте права, кабинет и доступность сервера.'})}
 })
 router.get('/data',async(req,res,next)=>{try{res.json(await data())}catch(e){next(e)}})
 router.post('/save',async(req,res,next)=>{

@@ -146,7 +146,7 @@ function toggle(el){save({type:'exchange',w:el.dataset.w,m:el.dataset.m,on:el.ge
 function exchangePage(){
  let r=report,ready=demo||D.writeReady,canSend=r?.finished&&r.mode==='check'&&r.rows?.some(x=>x.status==='Расхождение')&&r.rows.every(x=>['Выключен','Совпадает','Расхождение'].includes(x.status))
  let out='<section><h2>Площадки</h2>'+table('Площадка|API чтения|Ключ записи|Обмен остатками|',mp.map(m=>[m,keyStatus(m,'read'),keyStatus(m,'write'),switcher('',m),'<button '+(demo||D.credentialForm?'':'disabled')+' onclick="connectForm(\''+m+'\')">API-ключи</button>']))+'<p class=hint>Выключение общей площадки останавливает все её склады.</p></section>'
- out+='<section><div class=bar style="margin:0 0 12px"><h2 style="margin:0">Проверка API</h2><button class=primary '+(checking||demo?'disabled':'')+' onclick="verifyAll()">'+(checking?'Проверяем…':'Проверить все ключи')+'</button></div><p class=hint>Проверка не изменяет остатки. Права записи Ozon подтверждаются только при реальной отправке.</p>'+mp.map(m=>'<h3>'+m+'</h3>'+checkDetails(apiChecks[m])+'<button '+(checking||demo?'disabled':'')+' onclick="verifyAll(\''+m+'\')">Проверить '+m+'</button>').join('')+'</section>'
+ out+='<section><div class=bar style="margin:0 0 12px"><h2 style="margin:0">Проверка API</h2><button class=primary '+(checking||demo?'disabled':'')+' onclick="verifyAll()">'+(checking?'Проверяем…':'Проверить все ключи')+'</button></div><p class=hint>Проверка не изменяет остатки: Ozon проверяет разрешение на изменение остатков, WB — режим ключа. Реальная запись подтверждается только отправкой и сверкой.</p>'+mp.map(m=>'<h3>'+m+'</h3>'+checkDetails(apiChecks[m])+'<button '+(checking||demo?'disabled':'')+' onclick="verifyAll(\''+m+'\')">Проверить '+m+'</button>').join('')+'</section>'
  out+=probePanel()
  out+='<section><h2>Настройки складов</h2>'+table('Склад|Ozon|WB',D.W.map(w=>[esc(w.name),switcher(w.id,'Ozon'),switcher(w.id,'WB')]))+'<p class=hint>Видное и другие склады выключены по умолчанию. Включение только разрешает участие в операциях обмена; остатки не меняются сразу.</p></section>'
  out+='<section><h2>Синхронизация</h2><p class=hint>Сначала сравните рассчитанный доступный остаток и данные API. После этого подтвердите отправку. Нет введённого остатка — позиция пропускается.</p><div class=cols><button onclick="doSync(false)">Сверить остатки</button><button class=primary '+(ready&&canSend?'':'disabled')+' onclick="confirmSend()">Отправить и проверить</button></div>'
@@ -225,7 +225,7 @@ function keyStatus(m,key){
  if(!checks.length)return '<span class="tag">Сохранён · не проверен</span>'
  if(checks.some(x=>x.status==='error'))return '<span class="tag warn">Есть ошибки</span>'
  if(checks.some(x=>x.status!=='ok'))return '<span class="tag warn">Частично проверен</span>'
- return '<span class="tag ok">'+(key==='write'?'Авторизация подтверждена':'API доступен')+'</span>'
+ return '<span class="tag ok">'+(key==='write'?'Права проверены':'API доступен')+'</span>'
 }
 function checkDetails(r){
  if(!r)return '<p class=hint>Проверка ещё не выполнялась.</p>'
@@ -246,7 +246,7 @@ function connectForm(m){
  $('cread').value='';$('cwrite').value='';if($('cid'))$('cid').value=''
  report=null;delete apiChecks[m]
  D.connected={...D.connected,[m]:saved.read};D.writeKeys={...D.writeKeys,[m]:saved.write}
- $('inside').innerHTML='<h2>Подключение '+m+'</h2><p class="tag ok">'+(demo?'Демо':'Ключи приняты и сохранены')+'</p><p class=hint>Доступ к складам подтверждён. Проверяем остальные методы API…</p><div id=connectResult></div>'
+ $('inside').innerHTML='<h2>Подключение '+m+'</h2><p class="tag ok">'+(demo?'Демо':'Ключи приняты и сохранены')+'</p><p class=hint>Ключи прошли первичную проверку. Проверяем остальные методы API…</p><div id=connectResult></div>'
  if(!demo){
   try{apiChecks[m]=await api('api-check',{m});if($('connectResult'))$('connectResult').innerHTML=checkDetails(apiChecks[m])}
   catch(e){if($('connectResult'))$('connectResult').textContent='Ключи сохранены, но диагностика не завершена: '+e.message}

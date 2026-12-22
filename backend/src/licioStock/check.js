@@ -2,7 +2,7 @@
 const {request}=require('./source')
 function failure(e){
  const s=/^HTTP (\d{3})$/.exec(e.message||'')?.[1]
- return s==='401'?'Ключ не принят (HTTP 401)':s==='403'?'Недостаточно прав (HTTP 403)':s==='429'?'Лимит запросов (HTTP 429), повторите позже':s?'Ответ API: HTTP '+s:'Не получен ожидаемый ответ API'
+ return s==='401'?'Ключ не принят (HTTP 401)':s==='403'?(e.reason||'Доступ запрещён')+' (HTTP 403)':s==='429'?'Лимит запросов (HTTP 429), повторите позже':s?'Ответ API: HTTP '+s:'Не получен ожидаемый ответ API'
 }
 function array(v){if(!Array.isArray(v))throw Error('format');return v}
 function wbMode(token){
