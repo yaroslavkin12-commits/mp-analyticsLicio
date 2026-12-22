@@ -8,6 +8,19 @@ function array(v){if(!Array.isArray(v))throw Error('format');return v}
 function wbMode(token){
  try{const p=JSON.parse(Buffer.from(token.split('.')[1],'base64url').toString());if(!Number.isSafeInteger(p.s)||p.s<0)return null;return (p.s & (1<<30))?'read':'write'}catch{return null}
 }
+const stockMethod='/v2/products/stocks'
+async function ozonStockPermission(c,ask=request){
+ if(!c.write||!c.clientId)return {status:'missing',detail:'Не задан ключ записи или Client ID'}
+ try{
+  const result=await ask('api-seller.ozon.ru','/v1/roles',{'Client-Id':c.clientId,'Api-Key':c.write},{})
+  const roles=array(result.roles)
+  const expiry=Date.parse(result.expires_at)
+  if(Number.isFinite(expiry)&&expiry<=Date.now())return {status:'error',detail:'Срок действия ключа записи Ozon истёк'}
+  if(roles.some(r=>Array.isArray(r.methods)&&r.methods.includes(stockMethod)))return {status:'ok',detail:'Разрешено изменение остатков (Product); реальная запись ещё требует проверки'}
+  if(!roles.length||roles.every(r=>Array.isArray(r.methods)&&r.methods.every(m=>typeof m==='string')))return {status:'error',detail:'Ключ не разрешает изменение остатков. Создайте ключ Ozon с ролью Product (не Product read-only)'}
+  return {status:'error',detail:'API не вернул список методов ключа; право записи не подтверждено'}
+ }catch(e){return {status:'error',detail:'Не удалось проверить права ключа записи: '+failure(e)}}
+}
 // All probes are read-only, including POST methods used to retrieve data.
 async function diagnose(m,c,ask=request,feedProbe=null){
  const checks=[]
@@ -27,7 +40,7 @@ async function diagnose(m,c,ask=request,feedProbe=null){
    probe('read','Каталог',read,async()=>{const a=array((await oz(read,'/v3/product/list',{filter:{visibility:'ALL'},last_id:'',limit:1})).result.items);if(a.length)array((await oz(read,'/v3/product/info/list',{offer_id:[a[0].offer_id]})).items);return {value:a,detail:a.length?'Получена карточка товара':'API ответил, каталог пуст'}}),
    probe('read','Заказы FBS',read,async()=>{const a=array((await oz(read,'/v3/posting/fbs/list',{dir:'ASC',filter:period,limit:100,offset:0,with:{financial_data:true,analytics_data:true}})).result.postings);return {detail:a.length?'Заказ получен':'API ответил, заказов за сутки нет'}}),
    probe('read','Заказы FBO',read,async()=>{const a=array((await oz(read,'/v2/posting/fbo/list',{dir:'ASC',filter:period,limit:100,offset:0,with:{financial_data:true,analytics_data:true}})).result);return {detail:a.length?'Заказ получен':'API ответил, заказов за сутки нет'}}),
-   probe('write','Авторизация ключа записи',write,async()=>{array((await oz(write,'/v2/warehouse/list',{cursor:'',limit:1})).warehouses);return {detail:'Ключ принят; право изменения остатков не проверено'}})
+   probe('write','Право изменения остатков',write,async()=>ozonStockPermission(c,ask))
   ])
   if(ware?.length&&products?.[0]?.offer_id)await probe('read','Чтение остатков FBS',read,async()=>{const a=array((await oz(read,'/v2/product/info/stocks-by-warehouse/fbs',{offer_id:[products[0].offer_id],limit:1000,cursor:''})).products);return {detail:'API ответил, строк: '+a.length}})
   else skip('read','Чтение остатков FBS','Для проверки нужен товар и склад')
@@ -44,8 +57,9 @@ async function diagnose(m,c,ask=request,feedProbe=null){
   if(wh&&ch)await probe('read','Чтение остатков FBS',read,async()=>{const a=array((await wb('marketplace',read,'/api/v3/stocks/'+Number(wh.id),{chrtIds:[Number(ch)]})).stocks);return {detail:'API ответил, строк: '+a.length}})
   else skip('read','Чтение остатков FBS','Для проверки нужен товар и склад')
  }
- const order=['Склады','Каталог','Карточки товаров','Чтение остатков FBS','Заказы FBS','Заказы FBO','Лента заказов FBS/FBO','Авторизация ключа записи','Сопоставление кабинетов']
+ const order=['Склады','Каталог','Карточки товаров','Чтение остатков FBS','Заказы FBS','Заказы FBO','Лента заказов FBS/FBO','Авторизация ключа записи','Право изменения остатков','Сопоставление кабинетов']
  checks.sort((a,b)=>order.indexOf(a.label)-order.indexOf(b.label))
  return {at:new Date().toISOString(),checks}
 }
-module.exports={diagnose,wbMode}
+module.exports={diagnose,wbMode,ozonStockPermission}
+

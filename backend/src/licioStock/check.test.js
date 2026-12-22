@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict')
-const {diagnose}=require('./check')
+const {diagnose,ozonStockPermission}=require('./check')
 async function test(){
  const paths=[]
  const token=s=>'x.'+Buffer.from(JSON.stringify({s})).toString('base64url')+'.x'
@@ -10,6 +10,7 @@ async function test(){
   if(path.includes('/stocks/'))return {stocks:[{amount:2}]}
   if(path.includes('/api/v3/orders?'))return {orders:[]}
   if(path.includes('order-feed'))throw Error('HTTP 429')
+  if(path==='/v1/roles')return {roles:[{name:'Product',methods:['/v2/products/stocks']}] }
   if(path==='/v2/warehouse/list')return {warehouses:[{warehouse_id:1}]}
   if(path==='/v3/product/list')return {result:{items:[{offer_id:'a'}]}}
   if(path==='/v3/product/info/list')return {items:[{}]}
@@ -24,7 +25,10 @@ async function test(){
  assert(a.checks.some(x=>x.label==='Чтение остатков FBS'&&x.status==='ok'))
  const b=await diagnose('Ozon',{clientId:'1',read:'r',write:'w'},req)
  assert(b.checks.every(x=>x.status==='ok'))
- assert(b.checks.find(x=>x.key==='write').detail.includes('не проверено'))
+ assert(b.checks.find(x=>x.key==='write').detail.includes('Разрешено изменение остатков'))
+ for(const roles of [[{name:'Product read-only',methods:['/v2/product/info/stocks-by-warehouse/fbs']}],[]]){const x=await ozonStockPermission({clientId:'1',write:'w'},async()=>({roles}));assert.equal(x.status,'error');assert(x.detail.includes('Product'))}
+ const expired=await ozonStockPermission({clientId:'1',write:'w'},async()=>({expires_at:'2000-01-01',roles:[{methods:['/v2/products/stocks']}]}));assert.equal(expired.status,'error')
+ const unknown=await ozonStockPermission({clientId:'1',write:'w'},async()=>({roles:[{name:'Product'}]}));assert.equal(unknown.status,'error')
  assert(!paths.includes('/v2/products/stocks'))
  const c=await diagnose('Ozon',{clientId:'1',read:'r'},async()=>{throw Error('HTTP 401')})
  assert(c.checks.some(x=>x.detail.includes('401')))

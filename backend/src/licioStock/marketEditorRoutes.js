@@ -5,7 +5,7 @@ const {memo,warehouses,catalog,cards,wb}=require('./source')
 const creds=require('./credentials'),transport=require('./transport')
 const {inventory,inspect,edited,changed,send}=require('./marketEditor')
 const {xlsx,parseXlsx,changesFromGrid}=require('./editorFile')
-const {enabled}=require('./sync'),{wbMode}=require('./check')
+const {enabled}=require('./sync'),{wbMode,ozonStockPermission}=require('./check')
 const table=()=>query("CREATE TABLE IF NOT EXISTS licio_market_editor(id uuid PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now(), state text NOT NULL, revision int NOT NULL DEFAULT 0, rows jsonb NOT NULL, fingerprints jsonb NOT NULL)")
 const latest=()=>query("SELECT id,created_at,state,revision,rows FROM licio_market_editor ORDER BY created_at DESC LIMIT 1").then(r=>r[0]||null)
 const get=async id=>/^[a-f0-9-]{36}$/i.test(id||'')?(await query("SELECT id,created_at,state,revision,rows,fingerprints FROM licio_market_editor WHERE id=$1",[id]))[0]:null
@@ -85,6 +85,7 @@ module.exports=function mount(router,data){
    for(const m of new Set(selection.map(r=>r.m))){
     const c=await creds.get(m)
     if(!c.write||m==='WB'&&wbMode(c.write)!=='write'||creds.fingerprint(m,c)!==snap.fingerprints[m])return bad(res,Error('Ключ записи '+m+' не подтверждён или изменился'),409)
+    if(m==='Ozon'){const rights=await ozonStockPermission(c);if(rights.status!=='ok')return bad(res,Error(rights.detail),403)}
    }
    for(const r of selection){
     const w=d.W.find(w=>(r.m==='Ozon'?w.o:w.b)===r.wh),warehouse=(r.m==='Ozon'?d.A:d.B).find(x=>x.id===r.wh)
