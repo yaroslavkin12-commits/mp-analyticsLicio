@@ -17,7 +17,7 @@ async function ozonStockPermission(c,ask=request){
   const expiry=Date.parse(result.expires_at)
   if(Number.isFinite(expiry)&&expiry<=Date.now())return {status:'error',detail:'Срок действия ключа записи Ozon истёк'}
   if(roles.some(r=>Array.isArray(r.methods)&&r.methods.includes(stockMethod)))return {status:'ok',detail:'Разрешён метод /v2/products/stocks; реальная запись ещё требует проверки'}
-  if(!roles.length||roles.every(r=>Array.isArray(r.methods)&&r.methods.every(m=>typeof m==='string')))return {status:'error',detail:'Ключ не разрешает /v2/products/stocks. Выберите роль Stocks и проверьте наличие этого метода в её списке'}
+  if(!roles.length||roles.every(r=>Array.isArray(r.methods)&&r.methods.every(m=>typeof m==='string')))return {status:'error',detail:'Ключ не разрешает /v2/products/stocks. Создайте ключ записи с ролью Stocks'}
   return {status:'error',detail:'API не вернул список методов ключа; право записи не подтверждено'}
  }catch(e){return {status:'error',detail:'Не удалось проверить права ключа записи: '+failure(e)}}
 }
