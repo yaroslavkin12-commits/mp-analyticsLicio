@@ -223,6 +223,7 @@ function keyStatus(m,key){
  if(!has)return '<span class="tag warn">Нет ключа</span>'
  const checks=apiChecks[m]?.checks.filter(x=>x.key===key)||[]
  if(!checks.length)return '<span class="tag">Сохранён · не проверен</span>'
+ if(m==='Ozon'&&key==='write'&&!checks.some(x=>x.label==='Право изменения остатков'))return '<span class="tag warn">Проверьте права записи</span>'
  if(checks.some(x=>x.status==='error'))return '<span class="tag warn">Есть ошибки</span>'
  if(checks.some(x=>x.status!=='ok'))return '<span class="tag warn">Частично проверен</span>'
  return '<span class="tag ok">'+(key==='write'?'Права проверены':'API доступен')+'</span>'
