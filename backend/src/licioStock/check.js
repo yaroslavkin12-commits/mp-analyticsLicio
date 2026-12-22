@@ -16,8 +16,8 @@ async function ozonStockPermission(c,ask=request){
   const roles=array(result.roles)
   const expiry=Date.parse(result.expires_at)
   if(Number.isFinite(expiry)&&expiry<=Date.now())return {status:'error',detail:'Срок действия ключа записи Ozon истёк'}
-  if(roles.some(r=>Array.isArray(r.methods)&&r.methods.includes(stockMethod)))return {status:'ok',detail:'Разрешено изменение остатков (Product); реальная запись ещё требует проверки'}
-  if(!roles.length||roles.every(r=>Array.isArray(r.methods)&&r.methods.every(m=>typeof m==='string')))return {status:'error',detail:'Ключ не разрешает изменение остатков. Создайте ключ Ozon с ролью Product (не Product read-only)'}
+  if(roles.some(r=>Array.isArray(r.methods)&&r.methods.includes(stockMethod)))return {status:'ok',detail:'Разрешён метод /v2/products/stocks; реальная запись ещё требует проверки'}
+  if(!roles.length||roles.every(r=>Array.isArray(r.methods)&&r.methods.every(m=>typeof m==='string')))return {status:'error',detail:'Ключ не разрешает /v2/products/stocks. Выберите роль Stocks и проверьте наличие этого метода в её списке'}
   return {status:'error',detail:'API не вернул список методов ключа; право записи не подтверждено'}
  }catch(e){return {status:'error',detail:'Не удалось проверить права ключа записи: '+failure(e)}}
 }
@@ -32,14 +32,15 @@ async function diagnose(m,c,ask=request,feedProbe=null){
  const wb=(host,token,path,body)=>ask(host+'-api.wildberries.ru',path,{Authorization:token},body)
  const read=c.read,write=c.write
  const now=new Date(),from=new Date(now.getTime()-86400000)
- const period={since:from.toISOString(),to:now.toISOString(),status:''}
+ const period={since:from.toISOString(),to:now.toISOString()}
+ const postings=async(path)=>{const r=await oz(read,path,{filter:period,limit:100,with:{}});return array(Array.isArray(r.result)?r.result:r.result?.postings??r.postings)}
  const skip=(key,label,detail)=>checks.push({key,label,status:'skip',detail})
  if(m==='Ozon'){
   const [ware,products]=await Promise.all([
    probe('read','Склады',read,async()=>{const a=array((await oz(read,'/v2/warehouse/list',{cursor:'',limit:100})).warehouses);return {value:a,detail:'Получено складов: '+a.length}}),
    probe('read','Каталог',read,async()=>{const a=array((await oz(read,'/v3/product/list',{filter:{visibility:'ALL'},last_id:'',limit:1})).result.items);if(a.length)array((await oz(read,'/v3/product/info/list',{offer_id:[a[0].offer_id]})).items);return {value:a,detail:a.length?'Получена карточка товара':'API ответил, каталог пуст'}}),
-   probe('read','Заказы FBS',read,async()=>{const a=array((await oz(read,'/v3/posting/fbs/list',{dir:'ASC',filter:period,limit:100,offset:0,with:{financial_data:true,analytics_data:true}})).result.postings);return {detail:a.length?'Заказ получен':'API ответил, заказов за сутки нет'}}),
-   probe('read','Заказы FBO',read,async()=>{const a=array((await oz(read,'/v2/posting/fbo/list',{dir:'ASC',filter:period,limit:100,offset:0,with:{financial_data:true,analytics_data:true}})).result);return {detail:a.length?'Заказ получен':'API ответил, заказов за сутки нет'}}),
+   probe('read','Заказы FBS',read,async()=>{const a=await postings('/v4/posting/fbs/list');return {detail:a.length?'Заказ получен':'API ответил, заказов за сутки нет'}}),
+   probe('read','Заказы FBO',read,async()=>{const a=await postings('/v3/posting/fbo/list');return {detail:a.length?'Заказ получен':'API ответил, заказов за сутки нет'}}),
    probe('write','Право изменения остатков',write,async()=>ozonStockPermission(c,ask))
   ])
   if(ware?.length&&products?.[0]?.offer_id)await probe('read','Чтение остатков FBS',read,async()=>{const a=array((await oz(read,'/v2/product/info/stocks-by-warehouse/fbs',{offer_id:[products[0].offer_id],limit:1000,cursor:''})).products);return {detail:'API ответил, строк: '+a.length}})

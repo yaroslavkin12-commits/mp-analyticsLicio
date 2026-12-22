@@ -10,13 +10,13 @@ async function test(){
   if(path.includes('/stocks/'))return {stocks:[{amount:2}]}
   if(path.includes('/api/v3/orders?'))return {orders:[]}
   if(path.includes('order-feed'))throw Error('HTTP 429')
-  if(path==='/v1/roles')return {roles:[{name:'Product',methods:['/v2/products/stocks']}] }
+  if(path==='/v1/roles')return {roles:[{name:'Stocks',methods:['/v2/products/stocks']}] }
   if(path==='/v2/warehouse/list')return {warehouses:[{warehouse_id:1}]}
   if(path==='/v3/product/list')return {result:{items:[{offer_id:'a'}]}}
   if(path==='/v3/product/info/list')return {items:[{}]}
   if(path==='/v2/product/info/stocks-by-warehouse/fbs')return {products:[]}
-  if(path==='/v3/posting/fbs/list')return {result:{postings:[]}}
-  if(path==='/v2/posting/fbo/list')return {result:[]}
+  if(path==='/v4/posting/fbs/list')return {postings:[],has_next:false}
+  if(path==='/v3/posting/fbo/list')return {result:{postings:[],has_next:false}}
   throw Error('unexpected')
  }
  const a=await diagnose('WB',{read:token(1),write:token(1<<30)},req)
@@ -25,8 +25,8 @@ async function test(){
  assert(a.checks.some(x=>x.label==='Чтение остатков FBS'&&x.status==='ok'))
  const b=await diagnose('Ozon',{clientId:'1',read:'r',write:'w'},req)
  assert(b.checks.every(x=>x.status==='ok'))
- assert(b.checks.find(x=>x.key==='write').detail.includes('Разрешено изменение остатков'))
- for(const roles of [[{name:'Product read-only',methods:['/v2/product/info/stocks-by-warehouse/fbs']}],[]]){const x=await ozonStockPermission({clientId:'1',write:'w'},async()=>({roles}));assert.equal(x.status,'error');assert(x.detail.includes('Product'))}
+ assert(b.checks.find(x=>x.key==='write').detail.includes('Разрешён метод /v2/products/stocks'))
+ for(const roles of [[{name:'Product read-only',methods:['/v2/product/info/stocks-by-warehouse/fbs']}],[]]){const x=await ozonStockPermission({clientId:'1',write:'w'},async()=>({roles}));assert.equal(x.status,'error');assert(x.detail.includes('Stocks'))}
  const expired=await ozonStockPermission({clientId:'1',write:'w'},async()=>({expires_at:'2000-01-01',roles:[{methods:['/v2/products/stocks']}]}));assert.equal(expired.status,'error')
  const unknown=await ozonStockPermission({clientId:'1',write:'w'},async()=>({roles:[{name:'Product'}]}));assert.equal(unknown.status,'error')
  assert(!paths.includes('/v2/products/stocks'))
