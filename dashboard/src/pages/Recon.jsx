@@ -1,8 +1,9 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import dayjs from 'dayjs';
-import { getAdsCabinets, getFinancePnl, saveBuyerShare, deleteBuyerShare, getOzonBuyoutPriceImports, saveOzonBuyoutPrices, importFinanceArchive, getArchiveCoverage } from '../api';
+import { getAdsCabinets, getFinancePnl, saveBuyerShare, deleteBuyerShare, getOzonBuyoutPriceImports, saveOzonBuyoutPrices, importFinanceArchive, getArchiveCoverage, importOrderArchive } from '../api';
 import { parseWbReport, parseWbFinanceArchive } from '../lib/wbRecon';
 import { ozonFinanceArchive } from '../lib/financeArchive';
+import { parseOzonOrders,parseWbOrders } from '../lib/orderArchiveReport';
 import { bucketOfReport, decemberAccruals, legacyBuyerShare, OZON_ACCRUAL_CHANGE, reportBuyoutPrices } from '../lib/ozonAccrualReport';
 import { useAccess } from '../lib/AccessContext';
 import { isWbCabinet, shopOf } from '../lib/cabinets';
@@ -57,6 +58,18 @@ function readSheet(XLSX, buf) {
   const hi = out.findIndex(r => r.some(c => String(c).trim() === 'Тип начисления'));
   if (hi >= 0) out[hi].forEach((h, ci) => { if (/^Дата/.test(String(h))) for (let i = hi + 1; i < out.length; i++) { const v = out[i][ci]; if (typeof v === 'number' && v > 30000) out[i][ci] = new Date(Math.round((v - 25569) * 86400e3)); } });
   return out;
+}
+async function archiveBooks(XLSX,buffer,fileName) {
+  if(!/\.zip$/i.test(fileName))return [XLSX.read(buffer,{type:'array',cellDates:true})];
+  const {unzipSync}=await import('fflate');
+  let bytes=0;
+  const files=unzipSync(new Uint8Array(buffer),{filter:entry=>{
+    if(!/\.(xlsx|xls|csv)$/i.test(entry.name))return false;
+    bytes+=entry.originalSize;if(bytes>200*1024*1024)throw Error('ZIP-отчёт слишком большой, выгрузите меньший период');return true;
+  }});
+  const entries=Object.values(files);
+  if(!entries.length)throw Error('В ZIP-архиве не найдены XLSX или CSV отчёты');
+  return entries.map(entry=>XLSX.read(entry,{type:'array',cellDates:true}));
 }
 const ok = (a, b) => Math.abs(a - b) <= Math.max(100, Math.abs(a) * 0.01);
 const Diff = ({ a, b }) => {
@@ -133,6 +146,13 @@ export default function Recon({ cabinet, active }) {
   return <ReconReport key={chosen} cabinet={chosen} controls={controls} />;
 }
 
+function OrderArchiveUpload({cabinet,onSaved}) {
+  const wb=isWbCabinet(cabinet),[report,setReport]=useState(null),[preview,setPreview]=useState(null),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
+  async function load(file){if(!file)return;setBusy(true);setPreview(null);setReport(null);setMessage('');try{const XLSX=await import('xlsx'),books=await archiveBooks(XLSX,await file.arrayBuffer(),file.name),matrices=books.flatMap(book=>book.SheetNames.map(name=>XLSX.utils.sheet_to_json(book.Sheets[name],{header:1,raw:true})));const parsed=wb?parseWbOrders([matrices[0][0],...matrices.flatMap(matrix=>matrix.slice(1))]):parseOzonOrders(matrices[0]);setReport({...parsed,file:file.name});}catch(e){setMessage(e.message);}finally{setBusy(false);}}
+  async function submit(check){setBusy(true);setMessage('');try{const {data}=(await importOrderArchive({...report,cabinet,preview:check})).data;if(check)setPreview(data);else{setReport(null);setPreview(null);setMessage(`Восстановлено ${fmtInt(data.accepted)} периодов, ${fmtInt(data.saved)} строк.`);onSaved();}}catch(e){setMessage(e.response?.data?.error||e.message);}finally{setBusy(false);}}
+  return <div className="a-card" style={{padding:14,marginBottom:12}}><div className="a-bar" style={{gap:8,flexWrap:'wrap'}}><b>Восстановление истории заказов</b><label className="a-btn" style={{cursor:'pointer'}}>Загрузить {wb?'CSV воронки WB':'отчёт по товарам Ozon'}<input type="file" accept={wb?'.csv,.xlsx,.zip':'.xlsx'} disabled={busy} style={{display:'none'}} onChange={e=>{load(e.target.files[0]);e.target.value='';}}/></label>{report&&<><span className="a-hint">{report.file} · {report.from} – {report.to}</span><button className="a-btn" type="button" disabled={busy} onClick={()=>submit(true)}>Проверить пропуски</button></>}{preview&&<><span className="a-hint">Добавится {fmtInt(preview.missing.length)} периодов, {fmtInt(preview.rows)} строк</span><button type="button" className="a-btn primary" disabled={busy||!preview.rows} onClick={()=>submit(false)}>Сохранить историю</button></>}</div><p className="a-hint">{wb?'Полный дневной отчёт DETAIL_HISTORY_REPORT по всему ассортименту, ZIP или CSV.':'Отчёт по всем товарам за один день или полный календарный месяц, все схемы работы.'}</p>{message&&<span className="a-hint" role="status">{message}</span>}</div>;
+}
+
 function ArchiveCoverage({cabinet,version}) {
   const [year,setYear]=useState(2026),[data,setData]=useState(null),[error,setError]=useState(''),[open,setOpen]=useState(false);
   useEffect(()=>{if(!open)return;let active=true;setData(null);setError('');getArchiveCoverage(cabinet,year).then(r=>{if(active)setData(r.data.data);}).catch(e=>{if(active)setError(e.response?.data?.error||e.message);});return()=>{active=false;};},[cabinet,year,version,open]);
@@ -180,8 +200,8 @@ function ReconReport({ cabinet, controls }) {
       const XLSX = await import('xlsx');
       const buffer = await file.arrayBuffer();
       if (wb) {
-        const book = XLSX.read(buffer, { type: 'array', cellDates: true });
-        const matrices=book.SheetNames.map(name => XLSX.utils.sheet_to_json(book.Sheets[name], {header:1,raw:true}));
+        const books=await archiveBooks(XLSX,buffer,file.name);
+        const matrices=books.flatMap(book=>book.SheetNames.map(name=>XLSX.utils.sheet_to_json(book.Sheets[name],{header:1,raw:true})));
         const report = parseWbReport(matrices,day);
         let archiveRows;
         if(canArchive)try{archiveRows=parseWbFinanceArchive(matrices,day);}catch(e){setArchiveMessage(e.message);}
@@ -286,7 +306,7 @@ function ReconReport({ cabinet, controls }) {
         <h1>Сверка отчётов</h1>{controls}
         <label className="a-btn primary" style={{ cursor: 'pointer' }}>
           {rep ? 'Загрузить другой отчёт' : wb ? 'Загрузить детализацию WB' : 'Загрузить отчёт «Начисления» (xlsx)'}
-          <input type="file" accept=".xlsx,.xls" style={{ display: 'none' }} disabled={!!busy} onChange={e => { const file = e.target.files[0]; e.target.value = ''; onFile(file); }} />
+          <input type="file" accept={wb?'.xlsx,.xls,.zip':'.xlsx,.xls'} style={{ display: 'none' }} disabled={!!busy} onChange={e => { const file = e.target.files[0]; e.target.value = ''; onFile(file); }} />
         </label>
         {priceRows.length > 0 && <button className="a-btn" type="button" disabled={!!busy || priceSaved} onClick={savePrices}>{priceSaved ? 'Импорт завершён' : `Сохранить предельные цены для ${shopOf(cabinet)?.label || cabinet}`}</button>}
         {priceMsg && <span className="a-hint" role="status">{priceMsg}</span>}
@@ -296,6 +316,7 @@ function ReconReport({ cabinet, controls }) {
       </div></div>
 
       {canArchive && <ArchiveCoverage cabinet={cabinet} version={importsVersion} />}
+      {canArchive && <OrderArchiveUpload cabinet={cabinet} onSaved={()=>refreshImports(v=>v+1)} />}
       {canArchive && rep && <div className="a-card" style={{padding:14,marginBottom:12}}>
         <b>Восстановление истории начислений</b>
         <p className="a-hint">Кабинет {shopOf(cabinet)?.label || cabinet}. Сервис сохранит дни, по которым отсутствуют начисления, с указанием исходного файла.</p>

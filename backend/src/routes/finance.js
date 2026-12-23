@@ -264,6 +264,12 @@ router.get('/archive-coverage', async (req,res) => {
   try { res.json({success:true,data:await require('../lib/yearCoverage').read(req.query.cabinet,String(req.query.year||2026))}); }
   catch(e) { res.status(400).json({success:false,error:e.message}); }
 });
+router.post('/archive-orders', async (req,res) => {
+  if (!require('../lib/accessPolicy').isOwner(req)) return res.status(403).json({success:false,error:'Доступно только главному администратору'});
+  try {const {cabinet,rows,kind,from,to,file,preview}=req.body||{},archive=require('../lib/orderArchive');
+    const data=kind==='wb'?await archive.saveWb(cabinet,rows,from,to,file,preview):await archive.save(cabinet,rows,kind,file,preview);res.json({success:true,data});}
+  catch(e){res.status(400).json({success:false,error:e.message});}
+});
 router.post('/archive-report', async (req,res) => {
   if (!require('../lib/accessPolicy').isOwner(req)) return res.status(403).json({success:false,error:'Доступно только главному администратору'});
   try {

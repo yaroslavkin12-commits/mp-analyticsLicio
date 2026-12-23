@@ -1,7 +1,7 @@
 // Аналитические SELECT к Neon читаются через его HTTPS SQL API. Запись и
 // транзакции сохраняют прежнее соединение pg; типы значений берём из pg.
 const {types}=require('pg');
-const TABLES=/\b(?:finance_daily|finance_effective_daily|buyout_daily|wb_bridge_data|product_analytics_daily|ad_product_catalog|ad_stats_daily|ad_sku_stats_daily|ad_cpo_orders|ad_product_stocks|product_prices|product_costs|product_discount_latest|product_category_override|sku_alias)\b/i;
+const TABLES=/\b(?:finance_daily|finance_effective_daily|buyout_daily|wb_bridge_data|product_analytics_daily|product_analytics_effective_daily|ad_product_catalog|ad_stats_daily|ad_sku_stats_daily|ad_cpo_orders|ad_product_stocks|product_prices|product_costs|product_discount_latest|product_category_override|sku_alias)\b/i;
 function eligible(sql,url=process.env.DATABASE_URL,enabled=process.env.MP_NEON_HTTP_READS){
  if(enabled==='0'||!/^\s*SELECT\b/i.test(sql)||!TABLES.test(sql)||/\bFOR\s+(UPDATE|SHARE)\b|pg_advisory/i.test(sql))return false;
  try{return new URL(url).hostname.endsWith('.neon.tech');}catch{return false;}

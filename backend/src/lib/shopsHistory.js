@@ -26,7 +26,7 @@ async function build(params,ctx){
   [sales,pnl]=await Promise.all([timed('sales',()=>require('../routes/sales').loadSales(p,v=>{stages.salesQueries=v;},{ordersOnly:true})),timed('finance',()=>f.loadPnl(p))]);
   [coefs,bs]=await Promise.all([timed('coefficients',()=>f.loadCoefs({cabinet})),timed('buyerShare',()=>f.loadBuyerShare(cabinet))]);
   const [orders,ads]=await timed('coverage',()=>Promise.all([
-   query("SELECT MIN(date)::text mn,MAX(date)::text mx FROM product_analytics_daily WHERE cabinet=$1 AND platform='ozon'",[cabinet]),
+   query("SELECT MIN(date)::text mn,MAX(date)::text mx FROM product_analytics_effective_daily WHERE cabinet=$1 AND platform='ozon'",[cabinet]),
    query("SELECT MIN(date)::text mn,MAX(date)::text mx FROM ad_stats_daily WHERE cabinet=$1 AND platform='ozon'",[cabinet])]));
   coverage={orders:range(orders[0]),finance:range(pnl.available),ads:range(ads[0])};
   // История использует рекламную статистику и начисления за дни без неё.

@@ -17,7 +17,7 @@ api.interceptors.request.use(cfg => {
   if (access.cacheTag && ['get','head'].includes(method)) cfg.params = { ...cfg.params, _access: access.cacheTag };
   const cabinet = cfg.params?.cabinet || (cfg.data && typeof cfg.data === 'object' ? cfg.data.cabinet : null);
   if (isWbCabinet(cabinet)) {
-    if (!['/finance/archive-report','/finance/archive-coverage'].includes(cfg.url) && /^\/(sales|promo|ads|stocks|orders|clusters|finance|queries|discounts)(\/|$)/.test(cfg.url)) { cfg.url = '/wb/views' + cfg.url; cfg.timeout = Math.max(cfg.timeout || 0, 120000); }
+    if (!['/finance/archive-report','/finance/archive-coverage','/finance/archive-orders'].includes(cfg.url) && /^\/(sales|promo|ads|stocks|orders|clusters|finance|queries|discounts)(\/|$)/.test(cfg.url)) { cfg.url = '/wb/views' + cfg.url; cfg.timeout = Math.max(cfg.timeout || 0, 120000); }
     if (/^\/pricelog/.test(cfg.url)) { cfg.params = { ...cfg.params, platform: 'wb' }; if (cfg.data && typeof cfg.data === 'object') cfg.data.platform = 'wb'; }
   }
   return cfg;
@@ -164,6 +164,7 @@ export const getDiscountOverview = (cabinet, signal) => api.get('/discounts/over
 export const getDiscountHistory = (cabinet, range) => api.get('/discounts/history', { params: { cabinet, ...(typeof range === 'object' ? range : {days:range}) } });
 // Юнит-экономика, P&L, % выкупа
 export const getBuyerShare = cabinet => api.get('/finance/buyer-share', { params: { cabinet } });
+export const importOrderArchive = payload => api.post('/finance/archive-orders',payload,{timeout:120000});
 export const getArchiveCoverage = (cabinet,year) => api.get('/finance/archive-coverage',{params:{cabinet,year},timeout:120000});
 export const importFinanceArchive = payload => api.post('/finance/archive-report', payload, {timeout:120000});
 export const getOzonBuyoutPriceImports = cabinet => api.get('/finance/buyout-prices', { params: { cabinet } });

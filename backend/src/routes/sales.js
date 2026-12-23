@@ -27,6 +27,8 @@ function ensureSchema() {
         cabinet VARCHAR(32) NOT NULL, offer_id VARCHAR(128) NOT NULL, path VARCHAR(256) NOT NULL,
         updated_at TIMESTAMP DEFAULT NOW(), PRIMARY KEY (cabinet, offer_id))`);
       await query(`ALTER TABLE product_costs ADD COLUMN IF NOT EXISTS cabinet VARCHAR(32)`);
+      await require('../collectors/ads/sheetSync').ensureFinTables();
+      await require('../lib/orderArchive').ensureOrderArchive();
     })().catch(e => { schemaReady = null; throw e; });
   }
   return schemaReady;
@@ -150,7 +152,7 @@ async function loadSales(params = {}, onTiming, options = {}) {
     const {catalog:catalogRows,overrides:overrideRows}=snapshot;
     const [anRows, stockRows, stockBaseRows, stockNowRows, campaigns, campaignSkuRows, adRows, skuStatRows, cpoRows, prevAnRows] = await Promise.all([
       query(`SELECT date::text AS date, sku, offer_id, orders_item, revenue ${ordersOnly?'':', hits_view, hits_view_pdp, hits_tocart, position_category'}
-               FROM product_analytics_daily WHERE cabinet = $1 AND platform = 'ozon' AND date BETWEEN $2 AND $3 ${ordersOnly?'AND (orders_item <> 0 OR revenue <> 0)':''}`, [cabinet, from, to]),
+               FROM product_analytics_effective_daily WHERE cabinet = $1 AND platform = 'ozon' AND date BETWEEN $2 AND $3 ${ordersOnly?'AND (orders_item <> 0 OR revenue <> 0)':''}`, [cabinet, from, to]),
       ordersOnly ? Promise.resolve([]) : query(`SELECT snapshot_date::text AS date, offer_id, SUM(fbo_present + fbs_present) AS v
                FROM ad_product_stocks WHERE cabinet = $1 AND platform = 'ozon' AND snapshot_date BETWEEN $2 AND $3
               GROUP BY snapshot_date, offer_id`, [cabinet, from, to]),
@@ -173,7 +175,7 @@ async function loadSales(params = {}, onTiming, options = {}) {
                 AND (date BETWEEN $2 AND $3 OR order_date BETWEEN $2 AND $3)`, [cabinet, adFrom, to]).catch(() => []),
       compare
         ? query(`SELECT sku, offer_id, SUM(hits_view) v, SUM(hits_view_pdp) pv, SUM(hits_tocart) c, SUM(orders_item) o, SUM(revenue) r
-                   FROM product_analytics_daily WHERE cabinet = $1 AND platform = 'ozon' AND date BETWEEN $2 AND $3
+                   FROM product_analytics_effective_daily WHERE cabinet = $1 AND platform = 'ozon' AND date BETWEEN $2 AND $3
                   GROUP BY sku, offer_id`, [cabinet, pFrom, pTo])
         : Promise.resolve([]),
     ]);
@@ -388,7 +390,7 @@ router.get('/summary', async (req, res) => {
       const [cat, ov, rows] = await Promise.all([
         query(`SELECT offer_id, sku, product_name FROM ad_product_catalog WHERE cabinet = $1 AND platform = 'ozon'`, [cab]),
         query(OV_SQL, overrideArgs(cab)).catch(() => []),
-        query(`SELECT date::text AS date, sku, offer_id, orders_item, revenue FROM product_analytics_daily
+        query(`SELECT date::text AS date, sku, offer_id, orders_item, revenue FROM product_analytics_effective_daily
                 WHERE cabinet = $1 AND platform = 'ozon' AND date BETWEEN $2 AND $3 AND (orders_item > 0 OR revenue > 0)`, [cab, pFrom, to]),
       ]);
       const ovm = new Map(ov.map(r => [r.offer_id, r.path]));
@@ -599,7 +601,7 @@ router.get('/costs', async (req, res) => {
       query(`SELECT offer_id, sku, product_name FROM ad_product_catalog WHERE cabinet = $1 AND platform = 'ozon'`, [cabinet]),
       query(OV_SQL, overrideArgs(cabinet)),
       query(`SELECT article, platform, product_name, cost_price, updated_at, cabinet FROM product_costs`),
-      query(`SELECT offer_id, sku, SUM(orders_item) o, SUM(revenue) r FROM product_analytics_daily
+      query(`SELECT offer_id, sku, SUM(orders_item) o, SUM(revenue) r FROM product_analytics_effective_daily
               WHERE cabinet = $1 AND platform = 'ozon' AND date >= $2 GROUP BY offer_id, sku`, [cabinet, since]),
       query(`SELECT DISTINCT ON (offer_id) offer_id, fbo_present, fbo_reserved, fbs_present, fbs_reserved FROM ad_product_stocks
         WHERE cabinet=$1 AND platform='ozon' AND snapshot_date >= $2 ORDER BY offer_id,snapshot_date DESC,collected_at DESC`,[cabinet,dayjs().subtract(5,'day').format('YYYY-MM-DD')]),

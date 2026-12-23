@@ -62,6 +62,7 @@ const REQUIRED_COLUMNS = {
   Analytics: ['date', 'sku', 'hits_view'],
   AnalyticsHistory: ['date', 'sku', 'hits_view'],
   AnalyticsOrders2026: ['cabinet', 'date', 'sku', 'orders_item', 'revenue'],
+  PostingOrders2026: ['cabinet','date','sku','offer_id','orders','revenue'],
   Stocks: ['offer_id', 'fbo_present'],
   Campaigns: ['campaign_id', 'title'],
   Stats: ['campaign_id', 'spend'],
@@ -81,7 +82,7 @@ const REQUIRED_COLUMNS = {
   AnalyticsMonthly: ['month', 'revenue', 'orders'],
 };
 
-const HEAVY_TABS = ['Finance', 'FinanceHistory2026', 'AnalyticsOrders2026', 'Buyout', 'GeoOrders', 'Prices', 'StocksWh', 'Queries', 'AnalyticsMonthly'];
+const HEAVY_TABS = ['Finance', 'FinanceHistory2026', 'AnalyticsOrders2026', 'PostingOrders2026', 'Buyout', 'GeoOrders', 'Prices', 'StocksWh', 'Queries', 'AnalyticsMonthly'];
 // Короткий кэш вкладок (60 с): вкладка содержит оба кабинета, и при сборе
 // Licio сразу после Defly её не нужно скачивать и разбирать второй раз.
 const SHEET_CACHE = new Map();
@@ -783,6 +784,14 @@ async function syncFinanceFromSheet(cabinet, { coreOnly = false, includeGeo = tr
   return { rows: total, warning: warnings.length ? warnings.join('; ') : null };
 }
 
+async function syncPostingArchive(cabinet) {
+  const rows=await fetchSheetRows('PostingOrders2026',cabinet);
+  if(!rows?.length)return 0;
+  const mine=[...new Map(rows.filter(r=>r.cabinet===cabinet).map(r=>[r.date+'|'+r.sku,[r.date,String(r.sku),String(r.offer_id||''),Number(r.orders),Number(r.revenue)]])).values()];
+  if(!mine.length)return 0;
+  return (await require('../../lib/orderArchive').save(cabinet,mine,'day','Архив отправлений Ozon')).saved;
+}
+
 async function syncMonthlyFromSheet(cabinet) {
   await ensureFinTables();
   const mon = await fetchSheetRows('AnalyticsMonthly', cabinet);
@@ -883,7 +892,7 @@ async function cleanupSheetJunk() {
   }
 }
 
-module.exports = { syncFinanceOnlyFromSheet, syncMonthlyFromSheet,
+module.exports = { syncFinanceOnlyFromSheet, syncMonthlyFromSheet, syncPostingArchive,
   parseCsv,
   backfillNewCampaigns, logCampaignSwitches,
   addAutoEvent,

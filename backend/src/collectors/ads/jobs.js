@@ -18,6 +18,7 @@ const {
   syncFinanceFromSheet,
   syncFinanceOnlyFromSheet,
   syncMonthlyFromSheet,
+  syncPostingArchive,
   syncGeoFromSheet,
   cleanupSheetJunk,
 } = require('./sheetSync');
@@ -181,9 +182,10 @@ const MONTHLY_HISTORY_JOB = { id: 'monthly_history', every: HOUR, hard: 170 * 10
   run: c => withTimeout(syncMonthlyFromSheet(c), 160000, 'Продажи по месяцам') };
 const DAILY_HISTORY_2026_JOB = { id: 'daily_history_2026', every: HOUR, hard: 170 * 1000,
   run: c => withTimeout(syncAnalyticsFromSheet(c, { includeArchive: true }), 160000, 'Архив заказов 2026') };
+const POSTING_HISTORY_JOB={id:'posting_history_2026',every:2*HOUR,hard:170*1000,run:c=>withTimeout(syncPostingArchive(c),160000,'Архив отправлений Ozon')};
 function jobsForCabinet(cabinet) {
   const jobs = usesGeoJob(cabinet) ? [GEO_JOB, ...JOBS] : JOBS;
-  return cabinet !== 'licio' && CABINETS[cabinet]?.platform === 'ozon' ? [...jobs, MONTHLY_HISTORY_JOB, DAILY_HISTORY_2026_JOB, FINANCE_HISTORY_2026_JOB] : jobs;
+  return cabinet !== 'licio' && CABINETS[cabinet]?.platform === 'ozon' ? [...jobs, MONTHLY_HISTORY_JOB, DAILY_HISTORY_2026_JOB, FINANCE_HISTORY_2026_JOB, ...(['nabauto','accent','adcars'].includes(cabinet)?[POSTING_HISTORY_JOB]:[])] : jobs;
 }
 
 // Уведомления о новых заказах (вкладка «Уведомления») — для ВСЕХ кабинетов

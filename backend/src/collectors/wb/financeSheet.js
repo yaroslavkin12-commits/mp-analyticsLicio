@@ -26,8 +26,9 @@ async function importFinance(m, sheetId) {
   const total = Number(m.total);
   if (!/^\d+$/.test(m.total) || !Number.isSafeInteger(total) || total < 0 || total > 150000) throw new Error('Некорректное число строк финансов WB');
   const parts = Math.max(1, Math.ceil(total / 1000));
-  const meta = {cabinet:m.cabinet || bridge.CABINET,kind:'finance',runId:m.run_id,collectedAt:m.collected_at,from:m.from,to:m.to,warning:m.warning||'',total,parts};
-  const response = await axios.get(`https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&headers=1&sheet=WB_finance&cachebust=${encodeURIComponent(m.run_id)}`, {responseType:'stream',timeout:90000,maxContentLength:100*1024*1024});
+  const historical=/^finance_archive_2026_\d{2}$/.test(m.kind||'');
+  const meta = {cabinet:m.cabinet || bridge.CABINET,kind:historical?'finance_archive':'finance',runId:m.run_id,collectedAt:historical?new Date().toISOString():m.collected_at,from:m.from,to:m.to,warning:m.warning||'',total,parts};
+  const response = await axios.get(`https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&headers=1&sheet=${encodeURIComponent(historical?'WB_'+m.kind:'WB_finance')}&cachebust=${encodeURIComponent(m.run_id)}`, {responseType:'stream',timeout:90000,maxContentLength:100*1024*1024});
   let headers, count = 0, batch = [], part = 0, last;
   const seen = new Set();
   try {

@@ -1,7 +1,7 @@
 const dayjs = require('dayjs');
 const { autoPath, carBrand, ORDER } = require('./categories');
 const { districtOf, DISTRICT_ORDER } = require('./regions');
-const {coverageRanges}=require('./wbHistory');
+const {coverageRanges,mergeCoverage}=require('./wbHistory');
 const { CABINET } = require('./wbBridge');
 const preferenceKey = cabinet => `wb-ui:${cabinet}:v1`;
 const initial = () => ({ groups: [], members: {}, order: [], transit: {}, events: [], categories: {}, manual: {}, self: {}, clusterDecisions: {}, templates: null, sewing: {} });
@@ -21,8 +21,12 @@ function build(datasets, prefs = initial(), params = {}) {
   if (![from, to].every(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && Number.isFinite(Date.parse(d)) && dayjs(d).format('YYYY-MM-DD') === d) || from > to || dayjs(to).diff(from, 'day') > 399) throw new Error('Укажите период не более 400 дней');
   const dates = dateRange(from, to), prevTo = dayjs(from).subtract(1, 'day').format('YYYY-MM-DD'), prevFrom = dayjs(from).subtract(dates.length, 'day').format('YYYY-MM-DD');
   const ds = new Map(datasets.map(r => [r.kind, r])), get = k => ds.get(k)?.rows || [];
-  const covered = (kind, d) => !!ds.get(kind) && (!['orders', 'sales', 'ads', 'funnel'].includes(kind) || coverageRanges(ds.get(kind).meta).some(([f,t])=>f<=d&&t>=d));
-  const full = (kind, f = from, t = to) => !!ds.get(kind)&&coverageRanges(ds.get(kind).meta).some(([a,b])=>a<=f&&b>=t);
+  const primaryOrders=coverageRanges(ds.get('orders')?.meta);
+  const archiveCoverage=mergeCoverage(ds.get('orders')?.meta,ds.get('orders_archive')?.meta);
+  const ordersCoverage=mergeCoverage({ranges:archiveCoverage},ds.get('orders_report')?.meta);
+  const orderKnown=d=>primaryOrders.some(([f,t])=>f<=d&&d<=t);
+  const covered = (kind, d) => kind==='orders'?ordersCoverage.some(([f,t])=>f<=d&&d<=t): !!ds.get(kind) && (!['orders', 'sales', 'ads', 'funnel'].includes(kind) || coverageRanges(ds.get(kind).meta).some(([f,t])=>f<=d&&t>=d));
+  const full = (kind, f = from, t = to) => kind==='orders'?ordersCoverage.some(([a,b])=>a<=f&&b>=t): !!ds.get(kind)&&coverageRanges(ds.get(kind).meta).some(([a,b])=>a<=f&&b>=t);
   const articles = [], byOffer = new Map(), nm = new Map();
   function art(offer, name, sku) {
     const o = String(offer || (sku ? 'WB ' + sku : 'Без артикула')).trim(), key = o.toLowerCase();
@@ -32,7 +36,7 @@ function build(datasets, prefs = initial(), params = {}) {
   }
   for (const r of get('catalog')) art(r.offer, r.name, r.nmId);
   const offerOf = r => r.offer || nm.get(String(r.nmId));
-  for (const kind of ['orders', 'sales', 'stocks']) for (const r of get(kind)) art(offerOf(r), r.name, r.nmId);
+  for (const kind of ['orders', 'orders_archive', 'orders_report', 'sales', 'stocks']) for (const r of get(kind)) art(offerOf(r), r.name, r.nmId);
   for (const r of get('ads').filter(r => r.scope === 'sku')) art(offerOf(r), r.name, r.nmId);
   const index = r => art(offerOf(r), r.name, r.nmId);
   const self = r => !!prefs.self[`${r.srid || r.id}|${r.nmId}`];
@@ -46,6 +50,14 @@ function build(datasets, prefs = initial(), params = {}) {
     if (r.cancelled) continue; const ai = index(r), d = make(ai, r.date);
     if (self(r)) { d.selfQ++; d.selfR = add(d.selfR, number(r.price)); if (/продавца/i.test(r.warehouseType || '')) d.selfFbs++; continue; }
     d.orders = add(d.orders, 1); d.revenue = add(d.revenue, number(r.price));
+  }
+  for (const r of get('orders_archive')) {
+    if(orderKnown(r.date)||r.date<prevFrom||r.date>to)continue;
+    const d=make(index(r),r.date);d.orders=add(d.orders,number(r.quantity));d.revenue=add(d.revenue,number(r.revenue));
+  }
+  for (const r of get('orders_report')) {
+    if(archiveCoverage.some(([a,b])=>a<=r.date&&r.date<=b)||r.date<prevFrom||r.date>to)continue;
+    const d=make(index(r),r.date);d.orders=add(d.orders,number(r.quantity));d.revenue=add(d.revenue,number(r.revenue));
   }
   const campaignById = new Map(get('campaigns').map(r => [String(r.id), r]));
   for (const r of get('ads').filter(r => r.scope === 'sku' && r.date >= prevFrom && r.date <= to)) {
@@ -88,7 +100,7 @@ function build(datasets, prefs = initial(), params = {}) {
   function sales() {
     const rows = []; for (let ai = 0; ai < articles.length; ai++) dates.forEach((d, di) => { const x = make(ai, d, false); rows.push([ai, di, x.views, x.pdpViews, x.cart, x.orders, x.revenue, x.spendCpc, x.spendCpo, x.clicks, x.adOrders, x.adRevenue, x.position, x.adViews, x.spendOther]); });
     const prevDates = dateRange(prevFrom, prevTo), prev = articles.map((a, ai) => { const p = sum(ai, prevDates); return [ai, p.views, p.pdpViews, p.cart, p.orders, p.revenue, p.spend, p.adOrders]; });
-    return { _wb: true, dates, articles, rows, prev, stock: [], self: articles.flatMap((a, ai) => dates.map((d, di) => [ai, di, make(ai, d, false).selfQ, make(ai, d, false).selfR]).filter(r => r[2])), unallocated, order: ORDER.defly, coverage: Object.fromEntries(['orders','sales','ads'].map(k=>[k,ds.has(k)?{from:ds.get(k).meta.from,to:ds.get(k).meta.to,ranges:coverageRanges(ds.get(k).meta)}:null])), availability: { orders: full('orders'), sales: full('sales'), ads: full('ads') } };
+    return { _wb: true, dates, articles, rows, prev, stock: [], self: articles.flatMap((a, ai) => dates.map((d, di) => [ai, di, make(ai, d, false).selfQ, make(ai, d, false).selfR]).filter(r => r[2])), unallocated, order: ORDER.defly, coverage: Object.fromEntries(['orders','sales','ads'].map(k=>[k,k==='orders'?(ordersCoverage.length?{from:ordersCoverage[0][0],to:ordersCoverage.at(-1)[1],ranges:ordersCoverage}:null):ds.has(k)?{from:ds.get(k).meta.from,to:ds.get(k).meta.to,ranges:coverageRanges(ds.get(k).meta)}:null])), availability: { orders: full('orders'), sales: full('sales'), ads: full('ads') } };
   }
   function ads() {
     const campaignOffers=new Map(), campaignStats=new Map();
@@ -106,7 +118,7 @@ function build(datasets, prefs = initial(), params = {}) {
   }
   function feed() {
     const kind = params.kind || 'orders', source = kind === 'orders' ? get('orders') : get('sales').filter(r => kind === 'returns' ? r.type === 'return' : r.type === 'sale');
-    return { _wb: true, available:full(kind === 'orders'?'orders':'sales'), from, to, since: get('orders').map(r => r.at || r.date).sort()[0] || null, rows: source.filter(r => r.date >= from && r.date <= to).sort((a, b) => String(b.at || b.date).localeCompare(String(a.at || a.date))).map(r => ({ p: r.srid || r.id, sku: String(r.nmId), o: articles[index(r)].o, n: articles[index(r)].n, cat: articles[index(r)].cat, price: number(r.price), qty: 1, st: kind === 'orders' ? (r.cancelled ? 'cancelled' : 'ordered') : kind === 'returns' ? 'returned' : 'delivered', wh: r.warehouse, at: r.at ? r.at + (/Z$|[+-]\d\d:\d\d$/.test(r.at) ? '' : '+03:00') : null, date: r.date, sch: /продавца/i.test(r.warehouseType || '') ? 'fbs' : /WB/i.test(r.warehouseType || '') ? 'fbo' : null, self: self(r) })) };
+    return { _wb: true, available:kind==='orders'?primaryOrders.some(([a,b])=>a<=from&&b>=to):full('sales'), from, to, since: get('orders').map(r => r.at || r.date).sort()[0] || null, rows: source.filter(r => r.date >= from && r.date <= to).sort((a, b) => String(b.at || b.date).localeCompare(String(a.at || a.date))).map(r => ({ p: r.srid || r.id, sku: String(r.nmId), o: articles[index(r)].o, n: articles[index(r)].n, cat: articles[index(r)].cat, price: number(r.price), qty: 1, st: kind === 'orders' ? (r.cancelled ? 'cancelled' : 'ordered') : kind === 'returns' ? 'returned' : 'delivered', wh: r.warehouse, at: r.at ? r.at + (/Z$|[+-]\d\d:\d\d$/.test(r.at) ? '' : '+03:00') : null, date: r.date, sch: /продавца/i.test(r.warehouseType || '') ? 'fbs' : /WB/i.test(r.warehouseType || '') ? 'fbo' : null, self: self(r) })) };
   }
   function pnl(costRows = []) {
     if (ds.has('finance')) {
@@ -138,8 +150,10 @@ function build(datasets, prefs = initial(), params = {}) {
     return { _wb: true, _categoryFiltered:!!allowed, dates, articles, regions, cities: [], rows: [...out.values()].map(([a, r, q, v, c]) => [a, r, 0, q, v, c]), days: [...byDay.values()], prev: [...prev.values()], districts: DISTRICT_ORDER, order: ORDER.defly, available: { min: ds.get('orders')?.meta.from || null, max: ds.get('orders')?.meta.to || null } };
   }
   function season() {
-    const m = ds.get('orders')?.meta, months = []; if (m) for (let d = dayjs(m.from).startOf('month'); d.format('YYYY-MM') <= String(m.to).slice(0, 7); d = d.add(1, 'month')) { if (d.format('YYYY-MM-DD') >= m.from) months.push(d.format('YYYY-MM')); }
+    const m = ordersCoverage.length?{from:ordersCoverage[0][0],to:ordersCoverage.at(-1)[1]}:null, months = []; if (m) for (let d = dayjs(m.from).startOf('month'); d.format('YYYY-MM') <= String(m.to).slice(0, 7); d = d.add(1, 'month')) { if (d.format('YYYY-MM-DD') >= m.from) months.push(d.format('YYYY-MM')); }
     const byMonth=new Map(); for(const r of get('orders')) if(!r.cancelled&&!self(r)){const k=index(r)+'|'+r.date.slice(0,7),x=byMonth.get(k)||[0,0]; x[0]=add(x[0],number(r.price));x[1]++;byMonth.set(k,x);}
+    for(const r of get('orders_archive'))if(!orderKnown(r.date)){const k=index(r)+'|'+r.date.slice(0,7),x=byMonth.get(k)||[0,0];x[0]=add(x[0],number(r.revenue));x[1]+=number(r.quantity)||0;byMonth.set(k,x);}
+    for(const r of get('orders_report'))if(!archiveCoverage.some(([a,b])=>a<=r.date&&r.date<=b)){const k=index(r)+'|'+r.date.slice(0,7),x=byMonth.get(k)||[0,0];x[0]=add(x[0],number(r.revenue));x[1]+=number(r.quantity)||0;byMonth.set(k,x);}
     const rows=[]; articles.forEach((a,ai)=>months.forEach((month,mi)=>{const x=byMonth.get(ai+'|'+month)||[0,0];rows.push([ai,mi,...x]);}));return {_wb:true,articles,order:ORDER.defly,months,rows};
   }
   const coefs = (costRows=[]) => ds.has('finance') ? require('./wbFinance').coefs(ds.get('finance'),{articles,index,costs:costRows,orders:get('orders'),sales:get('sales'),prices:get('prices'),prefs,today,order:ORDER.defly}) : ({ _wb: true, _metadataOnly: true, articles, order: ORDER.defly, rows: [], coefs:[], noSku:{}, totalSale:0, names:[], fbsDays: [] });

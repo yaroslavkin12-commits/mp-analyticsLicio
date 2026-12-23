@@ -232,7 +232,8 @@ router.get('/season', async (req, res) => {
     await ensureFinTables();
     const cabinet = req.query.cabinet || 'defly';
     const m = await meta(cabinet);
-    const rows = await query(`SELECT month, sku, revenue, orders FROM analytics_monthly WHERE cabinet = $1 ORDER BY month`, [cabinet]);
+    await require('../lib/orderArchive').ensureOrderArchive();
+    const rows = await query(`SELECT month, sku, revenue, orders FROM analytics_monthly_effective WHERE cabinet = $1 ORDER BY month`, [cabinet]);
     const months = [...new Set(rows.map(r => r.month))].sort();
     const mi = new Map(months.map((x, i) => [x, i]));
     const out = [];

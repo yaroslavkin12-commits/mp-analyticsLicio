@@ -2,7 +2,8 @@ const crypto = require('crypto');
 const { query, getPool } = require('../db');
 const CABINET = 'defly_wb';
 const { isWb } = require('../config/cabinets');
-const KINDS = ['catalog', 'orders', 'sales', 'stocks', 'campaigns', 'ads', 'prices', 'funnel', 'finance'];
+const KINDS = ['catalog', 'orders', 'sales', 'stocks', 'campaigns', 'ads', 'prices', 'funnel', 'finance', 'finance_archive', 'orders_archive', 'orders_report'];
+const isFinance = kind => kind === 'finance' || kind === 'finance_archive';
 let ready;
 function ensure() {
   if (!ready) ready = (async () => {
@@ -23,9 +24,9 @@ function validate(input) {
   if (!isWb(cabinet) || !KINDS.includes(kind)) throw new Error('Неизвестный кабинет или набор WB');
   if (!/^[\w-]{8,80}$/.test(runId || '') || !Number.isFinite(Date.parse(collectedAt)) || Date.parse(collectedAt) > Date.now() + 300000) throw new Error('Некорректная версия WB');
   if (![part, parts, total].every(Number.isSafeInteger) || parts < 1 || parts > 200 || part < 0 || part >= parts || total < 0 || total > 150000 || !Array.isArray(rows) || rows.length > 1000) throw new Error('Некорректный пакет WB');
-  if (['orders', 'sales', 'ads', 'funnel', 'finance'].includes(kind) && (![from, to].every(d => /^\d{4}-\d{2}-\d{2}$/.test(d || '') && Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d) || from > to)) throw new Error('Некорректный период WB');
+  if (['orders', 'sales', 'ads', 'funnel', 'finance', 'finance_archive', 'orders_archive', 'orders_report'].includes(kind) && (![from, to].every(d => /^\d{4}-\d{2}-\d{2}$/.test(d || '') && Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d) || from > to)) throw new Error('Некорректный период WB');
   if (rows.some(r => !r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id || r.id.length > 250)) throw new Error('У строки WB отсутствует идентификатор');
-  if (kind === 'finance' && rows.some(r => !/^[1-9]\d*$/.test(r.reportId || '') || !/^[1-9]\d*$/.test(r.rrdId || '') || typeof r.reportId !== 'string' || typeof r.rrdId !== 'string' || r.id !== r.reportId + '|' + r.rrdId)) throw new Error('Некорректные точные идентификаторы финансов WB');
+  if (isFinance(kind) && rows.some(r => !/^[1-9]\d*$/.test(r.reportId || '') || !/^[1-9]\d*$/.test(r.rrdId || '') || typeof r.reportId !== 'string' || typeof r.rrdId !== 'string' || r.id !== r.reportId + '|' + r.rrdId)) throw new Error('Некорректные точные идентификаторы финансов WB');
   return { meta: { cabinet, kind, runId, collectedAt, from: from || null, to: to || null, parts, total, warning: String(input.warning || '').slice(0, 500) }, part, rows };
 }
 async function ingest(input, { deferCommit = false } = {}) {
@@ -45,11 +46,11 @@ async function ingest(input, { deferCommit = false } = {}) {
     let complete = false;
     if (received === meta.parts && !deferCommit) {
       await require('./wbHistory').captureWbHistory(client,meta);
-      const chunks = (await client.query(meta.kind === 'finance'
+      const chunks = (await client.query(isFinance(meta.kind)
         ? 'SELECT part, meta, jsonb_array_length(rows) AS row_count FROM wb_bridge_parts WHERE cabinet=$1 AND kind=$2 AND run_id=$3 ORDER BY part'
         : 'SELECT part, meta, rows FROM wb_bridge_parts WHERE cabinet=$1 AND kind=$2 AND run_id=$3 ORDER BY part', [meta.cabinet, meta.kind, meta.runId])).rows;
       if (chunks.some((c, i) => c.part !== i || JSON.stringify(c.meta) !== JSON.stringify(chunks[0].meta))) throw new Error('Пакеты WB относятся к разным версиям');
-      if (meta.kind === 'finance') {
+      if (isFinance(meta.kind)) {
         // Большой отчёт объединяет Postgres. Все строки не возвращаются в память Node.js.
         const check = (await client.query(`SELECT COUNT(*)::int AS total, COUNT(DISTINCT e.value->>'id')::int AS unique_count
           FROM wb_bridge_parts p CROSS JOIN LATERAL jsonb_array_elements(p.rows) AS e(value)
@@ -95,7 +96,7 @@ function createReader(cabinet) {
     await ensure();
     if(!excludeFinance)return query('SELECT kind, meta, rows, updated_at FROM wb_bridge_data WHERE cabinet=$1',[cabinet]);
     if(operationsCache && Date.now()-operationsCache.at<300000)return [...operationsCache.rows];
-    if(!operationsLoading){const epoch=operationsEpoch;operationsLoading=query("SELECT kind, meta, rows, updated_at FROM wb_bridge_data WHERE cabinet=$1 AND kind <> 'finance'",[cabinet]).then(rows=>{if(epoch===operationsEpoch)operationsCache={at:Date.now(),rows};return rows;}).finally(()=>{operationsLoading=null;});}
+    if(!operationsLoading){const epoch=operationsEpoch;operationsLoading=query("SELECT kind, meta, rows, updated_at FROM wb_bridge_data WHERE cabinet=$1 AND kind <> 'finance' AND kind <> 'finance_archive'",[cabinet]).then(rows=>{if(epoch===operationsEpoch)operationsCache={at:Date.now(),rows};return rows;}).finally(()=>{operationsLoading=null;});}
     const epoch=operationsEpoch,rows=await operationsLoading;
     if(epoch!==operationsEpoch)return read({excludeFinance:true});
     return [...rows];
@@ -103,10 +104,10 @@ function createReader(cabinet) {
   // Сводка не должна скачивать всю рекламную статистику и складские строки WB.
   async function readSelected(kinds,from=null,to=null,projection=null){
    await ensure();
-   if(!Array.isArray(kinds)||!kinds.length||kinds.some(k=>!KINDS.includes(k)||k==='finance'))throw Error('Неизвестный набор WB');
+   if(!Array.isArray(kinds)||!kinds.length||kinds.some(k=>!KINDS.includes(k)||isFinance(k)))throw Error('Неизвестный набор WB');
    if((from||to)&&![from,to].every(d=>/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(d||'')))throw Error('Некорректный период WB');
    if(projection&&!['aliases','metrics'].includes(projection))throw Error('Неизвестный срез WB');
-   const wanted=[...new Set(kinds)].sort(),epoch=operationsEpoch;
+   const wanted=[...new Set(kinds.includes('orders') ? [...kinds,'orders_archive','orders_report'] : kinds)].sort(),epoch=operationsEpoch;
    const aliases=d=>d&&projection&&['orders','sales'].includes(d.kind)?{...d,rows:d.rows.map(r=>projection==='aliases'?{id:r.id,offer:r.offer,nmId:r.nmId,name:r.name}:Object.fromEntries(['id','offer','nmId','name','date','price','srid','cancelled','warehouseType','type'].map(k=>[k,r[k]])))}:d;
    if(operationsCache&&Date.now()-operationsCache.at<300000)return operationsCache.rows.filter(r=>wanted.includes(r.kind)).map(r=>aliases(r.kind==='ads'&&from?{...r,rows:r.rows.filter(v=>v.date>=from&&v.date<=to)}:r));
    const key=k=>JSON.stringify([k,k==='ads'?from:null,k==='ads'?to:null,['orders','sales'].includes(k)?projection:null]);
@@ -157,14 +158,21 @@ function createReader(cabinet) {
   async function readFinance(options={}) {
     const api=await readApiFinance(options);
     const apiRanges=require('./wbHistory').coverageRanges(api?.meta);
-    const to=options.latest ? (api?.meta.to || new Date().toISOString().slice(0,10)) : options.dateTo;
+    const archive=(await readMeta()).find(r=>r.kind==='finance_archive');
+    const archiveRanges=require('./wbHistory').coverageRanges(archive?.meta);
+    const last=[api?.meta.to,archive?.meta.to].filter(Boolean).sort().at(-1);
+    const to=options.latest ? (last || new Date().toISOString().slice(0,10)) : options.dateTo;
     const from=options.latest ? new Date(Date.parse(to)-29*86400000).toISOString().slice(0,10) : options.dateFrom;
-    const manual=(await require('./manualFinance').wbManual(cabinet,from,to)).filter(r=>!apiRanges.some(([a,b])=>a<=r.date&&r.date<=b));
-    if(!manual.length)return api;
+    const archived=archive ? await query(`SELECT value FROM wb_history_rows WHERE cabinet=$1 AND kind='finance_archive'
+      AND ($2::text IS NULL OR left(value->>'rrDate',10)>=$2) AND ($3::text IS NULL OR left(value->>'rrDate',10)<=$3)`,[cabinet,from||null,to||null]) : [];
+    const archiveRows=archived.map(r=>r.value).filter(r=>!apiRanges.some(([a,b])=>a<=String(r.rrDate).slice(0,10)&&String(r.rrDate).slice(0,10)<=b));
+    const mergedRanges=require('./wbHistory').mergeCoverage(api?.meta,archive?.meta);
+    const manual=(await require('./manualFinance').wbManual(cabinet,from,to)).filter(r=>!mergedRanges.some(([a,b])=>a<=r.date&&r.date<=b));
+    if(!archive&&!manual.length)return api;
     const days=[...new Set(manual.map(r=>r.date))].sort();
-    const ranges=require('./wbHistory').mergeCoverage(api?.meta,{ranges:days.map(d=>[d,d])});
-    const rows=[...(api?.rows||[]),...manual.map(r=>({manualLedger:true,date:r.date,sku:r.sku||null,offer:r.offer||null,name:r.name,bucket:r.bucket,amount:Number(r.amount),qty:Number(r.qty),taxBase:Number(r.tax_base)}))];
-    return {...api,kind:'finance',meta:{...api?.meta,from:ranges[0][0],to:ranges.at(-1)[1],ranges,total:rows.length},rows};
+    const ranges=require('./wbHistory').mergeCoverage({ranges:mergedRanges},{ranges:days.map(d=>[d,d])});
+    const rows=[...(api?.rows||[]),...archiveRows,...manual.map(r=>({manualLedger:true,date:r.date,sku:r.sku||null,offer:r.offer||null,name:r.name,bucket:r.bucket,amount:Number(r.amount),qty:Number(r.qty),taxBase:Number(r.tax_base)}))];
+    return {...api,kind:'finance',meta:{...api?.meta,from:ranges[0]?.[0],to:ranges.at(-1)?.[1],ranges,total:rows.length},rows};
   }
   return { read, readMeta, readFinance, invalidate() { operationsEpoch++; operationsCache = null; } };
 }

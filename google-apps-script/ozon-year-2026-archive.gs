@@ -33,7 +33,7 @@ function backfill2026Finance() {
     const cab = year2026Cabinet_(), props = PropertiesService.getScriptProperties();
     const state = JSON.parse(props.getProperty(key) || '{}');
     state.from = state.from || '2026-01-01';
-    state.to = state.to || mskDate_(1);
+    state.to = state.to || [mskDate_(1),'2026-12-31'].sort()[0];
     if (state.from > state.to) { year2026Schedule_(handler, 0); Logger.log('Архив начислений завершён: ' + JSON.stringify(state)); return; }
     year2026Schedule_(handler, 180);
     const dates = [];
@@ -61,7 +61,7 @@ function backfill2026DailyOrders() {
   try {
     const cab = year2026Cabinet_(), props = PropertiesService.getScriptProperties();
     const state = JSON.parse(props.getProperty(key) || '{}');
-    state.from = state.from || '2026-01-01'; state.to = state.to || mskDate_(1); state.offset = state.offset || 0;
+    state.from = state.from || '2026-01-01'; state.to = state.to || [mskDate_(1),'2026-12-31'].sort()[0]; state.offset = state.offset || 0;
     if (state.from > state.to) { year2026Schedule_(handler,0); Logger.log('Архив заказов завершён: '+JSON.stringify(state)); return; }
     year2026Schedule_(handler,180);
     const last = year2026NextDate_(state.from,6), end = last < state.to ? last : state.to;
@@ -98,4 +98,43 @@ function backfill2026DailyOrders() {
     }
     year2026Schedule_(handler,3);
   } finally { lock.releaseLock(); }
+}
+// Один запуск включает архивы. Обычные триггеры не меняются.
+function startYear2026Archive() {
+  year2026Schedule_('backfill2026Finance',1);
+  year2026Schedule_('backfill2026DailyOrders',2);
+  const cab=year2026Cabinet_();
+  if(['nabauto','accent','adcars'].includes(cab.id))year2026Schedule_('backfill2026PostingOrders',4);
+}
+// Архив отправлений нужен там, где аналитика Ozon ограничивает даты.
+// Сумма берётся только из цены продавца в товаре; при отсутствии цены день
+// помечается неполным и не публикуется как денежный итог.
+function backfill2026PostingOrders() {
+  const handler='backfill2026PostingOrders',key='HISTORY_2026_POSTINGS',lock=LockService.getScriptLock();
+  if(!lock.tryLock(1000)){year2026Schedule_(handler,5);return;}
+  try{
+    const cab=year2026Cabinet_(),props=PropertiesService.getScriptProperties(),state=JSON.parse(props.getProperty(key)||'{}');
+    state.from=state.from||'2026-01-01';state.to=state.to||[mskDate_(1),'2026-12-31'].sort()[0];
+    if(state.from>state.to){year2026Schedule_(handler,0);return;}
+    year2026Schedule_(handler,180);const started=Date.now();
+    for(let i=0;i<3&&state.from<=state.to&&Date.now()-started<180000;i++){
+      const d=state.from,since=d+'T00:00:00+03:00',to=d+'T23:59:59+03:00',map={},seen=new Set();let missing=0;
+      const push=p=>{
+        const stamp=String(p.in_process_at||p.created_at||'');if(!stamp||Utilities.formatDate(new Date(stamp),'Europe/Moscow','yyyy-MM-dd')!==d)return;
+        (p.products||[]).forEach(prod=>{
+          const sku=String(prod.sku||''),offer=String(prod.offer_id||''),id=String(p.posting_number)+'|'+sku;
+          if(!sku||!p.posting_number||seen.has(id))return;seen.add(id);
+          const q=Number(prod.quantity),raw=prod.price,price=Number(raw&&typeof raw==='object'?(raw.amount??raw.value):raw);
+          if(!Number.isInteger(q)||q<=0||!Number.isFinite(price)||price<=0){missing++;return;}
+          const row=map[sku]||(map[sku]=[cab.id,d,sku,offer,0,0]);row[4]+=q;row[5]+=q*price;
+        });
+      };
+      eachFboPosting_(cab,since,to,{analytics_data:false,financial_data:false},push);
+      eachFbsPosting_(cab,since,to,{analytics_data:false,financial_data:false},push);
+      if(!missing)year2026Append_('PostingOrders2026',['cabinet','date','sku','offer_id','orders','revenue'],Object.values(map));
+      else Logger.log(cab.id+' отправления '+d+': '+missing+' товаров без цены продавца, день не принят');
+      state.from=year2026NextDate_(d,1);props.setProperty(key,JSON.stringify(state));
+    }
+    year2026Schedule_(handler,state.from>state.to?0:3);
+  }finally{lock.releaseLock();}
 }

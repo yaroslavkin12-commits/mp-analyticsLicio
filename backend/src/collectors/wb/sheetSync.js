@@ -27,13 +27,16 @@ function createSource(cabinet) {
     if (!['cabinet', 'kind', 'run_id', 'collected_at', 'from', 'to', 'total'].every(k => manifest.headers.includes(k))) throw new Error('В таблице пока нет WB_status. Вставьте обновлённый скрипт WB и запустите сбор.');
     const metaRows = manifest.rows.filter(r => r.cabinet === cabinet);
     if (!metaRows.length) throw new Error('В WB_status ещё нет данных этого кабинета WB. Запустите сбор в Apps Script.');
-    if (metaRows.some(r => !bridge.KINDS.includes(r.kind)) || new Set(metaRows.map(r => r.kind)).size !== metaRows.length) throw new Error('Некорректный список наборов WB_status');
-    const current = new Map((await reader.readMeta()).map(r => [r.kind, r.meta.runId]));
+    if (metaRows.some(r => !bridge.KINDS.includes(r.kind)&&!/^finance_archive_2026_(0[1-9]|1[0-2])$/.test(r.kind)) || new Set(metaRows.map(r => r.kind)).size !== metaRows.length) throw new Error('Некорректный список наборов WB_status');
+    const metadata=await reader.readMeta();
+    const current = new Map(metadata.map(r => [r.kind, r.meta.runId]));
+    const archivedRanges=require('../../lib/wbHistory').coverageRanges(metadata.find(r=>r.kind==='finance_archive')?.meta);
     const errors = []; let changed = 0;
     for (const m of metaRows) {
       if (current.get(m.kind) === m.run_id) continue;
       try {
-        if (m.kind === 'finance') {
+        if (m.kind === 'finance' || /^finance_archive_2026_\d{2}$/.test(m.kind)) {
+          if(m.kind!=='finance'&&archivedRanges.some(([a,b])=>a<=m.from&&b>=m.to))continue;
           if (!financePending) {
             state.financeError = null;
             financePending = require('./financeSheet').importFinance(m,process.env[ENV])

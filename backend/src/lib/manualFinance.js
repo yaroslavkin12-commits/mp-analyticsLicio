@@ -24,8 +24,8 @@ async function existingDays(cabinet,from,to) {
   const manual = await query('SELECT date::text AS date FROM finance_report_day WHERE cabinet=$1 AND date BETWEEN $2 AND $3',[cabinet,from,to]);
   let automatic;
   if (cabinet.endsWith('_wb')) {
-    const meta=(await require('./wbBridge').forCabinet(cabinet).readMeta()).find(r=>r.kind==='finance')?.meta;
-    const ranges=require('./wbHistory').coverageRanges(meta);
+    const sources=await require('./wbBridge').forCabinet(cabinet).readMeta();
+    const ranges=require('./wbHistory').mergeCoverage(sources.find(r=>r.kind==='finance')?.meta,sources.find(r=>r.kind==='finance_archive')?.meta);
     automatic=[];
     for(let d=Date.parse(from);d<=Date.parse(to);d+=86400000){const date=new Date(d).toISOString().slice(0,10);if(ranges.some(([a,b])=>a<=date&&date<=b))automatic.push({date});}
   } else automatic=await query('SELECT DISTINCT date::text AS date FROM finance_daily WHERE cabinet=$1 AND date BETWEEN $2 AND $3',[cabinet,from,to]);

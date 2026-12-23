@@ -31,6 +31,7 @@ const expense = (row, wb) => [row[7], row[8], wb ? row[14] : 0].every(Number.isF
   ? row[7] + row[8] + (wb ? row[14] : 0) : null;
 
 async function readCabinet(shop, dateFrom, dateTo, mode) {
+  if(shop.platform==='ozon'){await require('../collectors/ads/sheetSync').ensureFinTables();await require('./orderArchive').ensureOrderArchive();}
   const full = mode === true;
   const rnp = mode === 'rnp';
   const plan = mode === 'plan' || mode === 'plan-table';
@@ -71,9 +72,9 @@ async function readCabinet(shop, dateFrom, dateTo, mode) {
     require('../routes/sales').loadSales(params, undefined, {ordersOnly:!withMetrics,skipAdvertising:!withMetrics}),
     ignoreUnavailable(finance.loadPnl(params,{buyoutsOnly:!withExpenses || rnp})),
     discreteOrders ? query(`SELECT DISTINCT date::text AS day
-      FROM product_analytics_daily WHERE cabinet=$1 AND platform='ozon' AND date BETWEEN $2 AND $3`, [shop.id,dateFrom,dateTo])
+      FROM product_analytics_effective_daily WHERE cabinet=$1 AND platform='ozon' AND date BETWEEN $2 AND $3`, [shop.id,dateFrom,dateTo])
       : query(`SELECT MIN(date)::text AS "from", MAX(date)::text AS "to"
-      FROM product_analytics_daily WHERE cabinet=$1 AND platform='ozon'`, [shop.id]),
+      FROM product_analytics_effective_daily WHERE cabinet=$1 AND platform='ozon'`, [shop.id]),
     withMetrics ? query(`SELECT MIN(date)::text AS "from", MAX(date)::text AS "to"
       FROM ad_stats_daily WHERE cabinet=$1 AND platform='ozon'`, [shop.id]) : [],
     full ? ignoreUnavailable(Promise.resolve().then(()=>finance.loadCoefs({cabinet:shop.id}))) : null,
