@@ -70,7 +70,7 @@ function backfill2026DailyOrders() {
     for (let page=0; page < (free ? 1 : 8) && Date.now()-started < 210000; page++) {
       const res = UrlFetchApp.fetch('https://api-seller.ozon.ru/v1/analytics/data', {method:'post',contentType:'application/json',headers:sellerHeaders_(cab),muteHttpExceptions:true,payload:JSON.stringify({date_from:state.from,date_to:end,metrics:['revenue','ordered_units'],dimension:['sku','day'],limit:1000,offset:state.offset})});
       const code = res.getResponseCode();
-      if (code === 429 || code >= 500) { Logger.log(cab.id+' '+state.from+' offset '+state.offset+': HTTP '+code); year2026Schedule_(handler,code===429?180:15); return; }
+      if (code === 429 || code >= 500) { Logger.log(cab.id+' '+state.from+' offset '+state.offset+': HTTP '+code); year2026Schedule_(handler,code===429?180:15); if(code===429&&!props.getProperty('HISTORY_2026_POSTINGS')&&!ScriptApp.getProjectTriggers().some(t=>t.getHandlerFunction()==='backfill2026PostingOrders'))year2026Schedule_('backfill2026PostingOrders',4); return; }
       if (code >= 400) {
         const message = res.getContentText().slice(0,150);
         Logger.log(cab.id+' '+state.from+': HTTP '+code+' '+message);
@@ -101,10 +101,10 @@ function backfill2026DailyOrders() {
 }
 // Один запуск включает архивы. Обычные триггеры не меняются.
 function startYear2026Archive() {
+  year2026Cabinet_();
   year2026Schedule_('backfill2026Finance',1);
   year2026Schedule_('backfill2026DailyOrders',2);
-  const cab=year2026Cabinet_();
-  if(['nabauto','accent','adcars'].includes(cab.id))year2026Schedule_('backfill2026PostingOrders',4);
+  year2026Schedule_('backfill2026PostingOrders',4);
 }
 // Архив отправлений нужен там, где аналитика Ozon ограничивает даты.
 // Сумма берётся только из цены продавца в товаре; при отсутствии цены день
@@ -129,12 +129,31 @@ function backfill2026PostingOrders() {
           const row=map[sku]||(map[sku]=[cab.id,d,sku,offer,0,0]);row[4]+=q;row[5]+=q*price;
         });
       };
-      eachFboPosting_(cab,since,to,{analytics_data:false,financial_data:false},push);
-      eachFbsPosting_(cab,since,to,{analytics_data:false,financial_data:false},push);
+      year2026PostingPages_(cab,'https://api-seller.ozon.ru/v3/posting/fbo/list',since,to,push);
+      year2026PostingPages_(cab,'https://api-seller.ozon.ru/v4/posting/fbs/list',since,to,push);
       if(!missing)year2026Append_('PostingOrders2026',['cabinet','date','sku','offer_id','orders','revenue'],Object.values(map));
       else Logger.log(cab.id+' отправления '+d+': '+missing+' товаров без цены продавца, день не принят');
       state.from=year2026NextDate_(d,1);props.setProperty(key,JSON.stringify(state));
     }
     year2026Schedule_(handler,state.from>state.to?0:3);
   }finally{lock.releaseLock();}
+}
+
+function year2026PostingPages_(cab,url,since,to,push){
+  let cursor='';
+  for(let i=0;i<300;i++){
+    const request={filter:{since:since,to:to},limit:100,with:{analytics_data:false,financial_data:false}};
+    if(cursor)request.cursor=cursor;
+    const data=fetchJson_(url,{method:'post',contentType:'application/json',headers:sellerHeaders_(cab),payload:JSON.stringify(request)},'Архив отправлений');
+    const result=data.result&&!Array.isArray(data.result)?data.result:data;
+    const postings=Array.isArray(data.result)?data.result:result.postings||data.postings;
+    if(!Array.isArray(postings))throw Error('Ozon не подтвердил список отправлений');
+    postings.forEach(push);
+    const more=result.has_next??data.has_next??(postings.length===100);
+    if(!more)return;
+    const next=result.cursor||data.cursor||result.last_id||data.last_id;
+    if(!next||next===cursor||!postings.length)throw Error('Ozon не подтвердил следующую страницу отправлений');
+    cursor=next;Utilities.sleep(250);
+  }
+  throw Error('Архив отправлений: превышено число страниц; день не сохранён');
 }
