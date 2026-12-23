@@ -4,6 +4,7 @@ const num = (r,k) => { const v=r[k]; if(v==null||v==='')return 0; const n=Number
 function entries(rows) {
   const out=[];
   for(const r of rows) {
+    if(r.manualLedger){out.push({...r,operation:r.name,reason:'Из загруженного отчёта'});continue;}
     const date=String(r.rrDate||'').slice(0,10);
     if(!/^\d{4}-\d{2}-\d{2}$/.test(date))throw new Error('В финансовом отчёте WB отсутствует дата операции');
     if(r.currency && r.currency!=='RUB')throw new Error('Финансовый отчёт WB содержит валюту, отличную от рублей');
@@ -40,7 +41,7 @@ function pnl(dataset, {articles, index, costs=[], prefs, dates, order}) {
   }
   const costMap=new Map();for(const c of costs)if(!costMap.has(c.article.toLowerCase()))costMap.set(c.article.toLowerCase(),Number(c.cost_price));
   const triples=map=>[...map].map(([key,v])=>[...key.split('|').map(Number),v]);
-  return {_wb:true,financeSource:'wb',dates,articles,rows:[...rows.values()],noSku:triples(noSku),taxBase:triples(taxBase),self:triples(self),buckets:BUCKETS,cost:articles.map(a=>costMap.get(a.o.toLowerCase())??null),ads:[],adNoSku:dates.map(()=>0),order,available:{mn:dataset.meta.from,mx:dataset.meta.to},from:dates[0],to:dates.at(-1),sourceRows:dataset.rows.length};
+  return {_wb:true,financeSource:'wb',dates,articles,rows:[...rows.values()],noSku:triples(noSku),taxBase:triples(taxBase),self:triples(self),buckets:BUCKETS,cost:articles.map(a=>costMap.get(a.o.toLowerCase())??null),ads:[],adNoSku:dates.map(()=>0),order,available:{mn:dataset.meta.from,mx:dataset.meta.to,ranges:dataset.meta.ranges},from:dates[0],to:dates.at(-1),sourceRows:dataset.rows.length};
 }
 module.exports={BUCKETS,entries,pnl};
 function coefs(dataset,{articles,index,costs=[],orders=[],sales=[],prices=[],prefs,today,order}) {

@@ -222,7 +222,7 @@ export default function ShopsSummary({ active, cabinet }) {
       <div className="page-sticky">
         <div className="a-top">
           <h1>Сводка по магазинам</h1>
-          <QuickPeriods from={from} to={to} onChange={(f,t)=>{setFrom(f);setTo(t);}} periods={[7, 14, 30, 90]} />
+          <QuickPeriods from={from} to={to} onChange={(f,t)=>{setFrom(f);setTo(t);}} periods={[7, 14, 30, 90]} yearToDate />
           <DateRangePicker from={from} to={to} onChange={(f, t) => { setFrom(f); setTo(t); }} />
           <button className={'a-btn '+(showTax?'on':'ghost')} aria-pressed={showTax} onClick={()=>setShowTax(v=>!v)}>Налог</button>
           <span className="a-seg" style={{ marginLeft: 'auto' }}>

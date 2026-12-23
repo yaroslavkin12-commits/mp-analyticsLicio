@@ -625,6 +625,13 @@ function ensureFinTables() {
     checked_at TIMESTAMP, PRIMARY KEY (cabinet, offer_id))`);
   await query(`CREATE TABLE IF NOT EXISTS finance_daily (cabinet VARCHAR(32) NOT NULL, date DATE NOT NULL, sku VARCHAR(32) NOT NULL DEFAULT '',
     name VARCHAR(160) NOT NULL, amount DECIMAL(14,2) DEFAULT 0, qty DECIMAL(10,2) DEFAULT 0, PRIMARY KEY (cabinet, date, sku, name))`);
+  await query(`CREATE TABLE IF NOT EXISTS finance_report_day (cabinet VARCHAR(32) NOT NULL,date DATE NOT NULL,source_file TEXT NOT NULL,incoming_rows INT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(cabinet,date))`);
+  await query(`CREATE TABLE IF NOT EXISTS finance_report_daily (cabinet VARCHAR(32) NOT NULL,date DATE NOT NULL,sku VARCHAR(32) NOT NULL,offer VARCHAR(128) NOT NULL,name VARCHAR(160) NOT NULL,bucket VARCHAR(20) NOT NULL,amount NUMERIC(18,2) NOT NULL,qty NUMERIC(14,2) NOT NULL,tax_base NUMERIC(18,2) NOT NULL,PRIMARY KEY(cabinet,date,sku,offer,name,bucket))`);
+  await query(`CREATE OR REPLACE VIEW finance_effective_daily AS
+    SELECT cabinet,date,sku,name,amount::numeric,qty::numeric FROM finance_daily
+    UNION ALL SELECT m.cabinet,m.date,m.sku,m.name,SUM(m.amount),SUM(m.qty) FROM finance_report_daily m
+    WHERE right(m.cabinet,3) <> '_wb' AND NOT EXISTS(SELECT 1 FROM finance_daily a WHERE a.cabinet=m.cabinet AND a.date=m.date)
+    GROUP BY m.cabinet,m.date,m.sku,m.name`);
   await query(`CREATE TABLE IF NOT EXISTS ozon_buyout_price_daily (
     cabinet VARCHAR(32) NOT NULL, date DATE NOT NULL, sku VARCHAR(32) NOT NULL,
     kind VARCHAR(8) NOT NULL CHECK (kind IN ('sale','return')), amount NUMERIC(14,2) NOT NULL, qty NUMERIC(10,2) NOT NULL,

@@ -417,7 +417,7 @@ export default function SalesMarkets({ scope, category, setCategory, search, set
       <div className="a-top">
         <h1>Аналитика продаж</h1>
         <ArtSearch value={search} onChange={setSearch} options={data?.options} style={{ minWidth:200 }} />
-        <QuickPeriods from={dateFrom} to={dateTo} onChange={setDateRange} periods={[7,14,30,90]} />
+        <QuickPeriods from={dateFrom} to={dateTo} onChange={setDateRange} periods={[7,14,30,90]} yearToDate />
         <DateRangePicker from={dateFrom} to={dateTo} onChange={setDateRange} />
         {control}
       </div>

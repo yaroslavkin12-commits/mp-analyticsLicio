@@ -1190,7 +1190,7 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
           <div className="a-top">
             <h1>РНП</h1>
             <ArtSearch value={search} onChange={setSearch} options={all} style={{ minWidth: 200 }} />
-            <QuickPeriods from={dateFrom} to={dateTo} onChange={(f,t)=>{setDateFrom(f);setDateTo(t);}} periods={[7, 14, 30, 90]} />
+            <QuickPeriods from={dateFrom} to={dateTo} onChange={(f,t)=>{setDateFrom(f);setDateTo(t);}} periods={[7, 14, 30, 90]} yearToDate={cabinet !== 'licio'} />
             <DateRangePicker from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
             {brands.length > 0 && (
               <select className="a-sel" value={brand} onChange={e => setBrand(e.target.value)} title="Марка автомобиля">
@@ -1214,7 +1214,7 @@ function CabinetSales({ cabinet, view, active, control, dateFrom, dateTo, setDat
       <div className="a-top">
         <h1>Аналитика продаж</h1>
         <ArtSearch value={search} onChange={setSearch} options={all} style={{ minWidth: 200 }} />
-        <QuickPeriods from={dateFrom} to={dateTo} onChange={(f,t)=>{setDateFrom(f);setDateTo(t);}} periods={[7, 14, 30, 90]} />
+        <QuickPeriods from={dateFrom} to={dateTo} onChange={(f,t)=>{setDateFrom(f);setDateTo(t);}} periods={[7, 14, 30, 90]} yearToDate={cabinet !== 'licio'} />
         <DateRangePicker from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
         {control}
         {brands.length > 0 && (

@@ -48,7 +48,8 @@ function period(q, defDays = 30) {
   if (q.dateFrom && q.dateTo) {
     from = dayjs(q.dateFrom).format('YYYY-MM-DD'); to = dayjs(q.dateTo).format('YYYY-MM-DD');
     if (dayjs(to).isBefore(from)) [from, to] = [to, from];
-    if (dayjs(to).diff(from, 'day') > 92) from = dayjs(to).subtract(92, 'day').format('YYYY-MM-DD');
+    const maxDays = q.cabinet === 'licio' ? 92 : 365;
+    if (dayjs(to).diff(from, 'day') > maxDays) from = dayjs(to).subtract(maxDays, 'day').format('YYYY-MM-DD');
   } else { to = dayjs().format('YYYY-MM-DD'); from = dayjs().subtract(defDays - 1, 'day').format('YYYY-MM-DD'); }
   const dates = [];
   for (let d = dayjs(from); !d.isAfter(to, 'day'); d = d.add(1, 'day')) dates.push(d.format('YYYY-MM-DD'));
@@ -85,13 +86,13 @@ async function loadCoefsUncached(params = {}) {
     const bFrom = dayjs().subtract(90, 'day').format('YYYY-MM-DD'), bTo = dayjs().subtract(7, 'day').format('YYYY-MM-DD');
     const m = await meta(cabinet);
     const [fin, buy, ord, prices, costs, names, disc] = await Promise.all([
-      query(`SELECT sku, name, SUM(amount) a, SUM(qty) q, ${FINANCE_RATE_COLUMNS} FROM finance_daily WHERE cabinet = $1 AND date >= $2 GROUP BY sku, name`, [cabinet, since, cabinet === 'licio']),
+      query(`SELECT sku, name, SUM(amount) a, SUM(qty) q, ${FINANCE_RATE_COLUMNS} FROM finance_effective_daily WHERE cabinet = $1 AND date >= $2 GROUP BY sku, name`, [cabinet, since, cabinet === 'licio']),
       query(`SELECT offer_id, SUM(delivered)::int d, SUM(cancelled)::int c, SUM(in_progress)::int p FROM buyout_daily
               WHERE cabinet = $1 AND date BETWEEN $2 AND $3 GROUP BY offer_id`, [cabinet, bFrom, bTo]),
       query(`SELECT offer_id, SUM(ordered)::int o, SUM(COALESCE(ordered_fbs, 0))::int f FROM buyout_daily WHERE cabinet = $1 AND date >= $2 GROUP BY offer_id`, [cabinet, since]),
       query(`SELECT offer_id, price, seller_price, acquiring, pct_fbo, pct_fbs FROM product_prices WHERE cabinet = $1`, [cabinet]),
       query(`SELECT article, cost_price, cabinet FROM product_costs`),
-      query(`SELECT name, SUM(amount) a FROM finance_daily WHERE cabinet = $1 AND date >= $2 GROUP BY name ORDER BY SUM(amount)`, [cabinet, since]),
+      query(`SELECT name, SUM(amount) a FROM finance_effective_daily WHERE cabinet = $1 AND date >= $2 GROUP BY name ORDER BY SUM(amount)`, [cabinet, since]),
       query(`SELECT offer_id, pct, pct_card, seller_price, card_price, checked_at FROM product_discount_latest WHERE cabinet = $1`, [cabinet]).catch(() => []),
     ]);
     // [saleAmt, saleQty, commission, logistics, acquiring, storage, promo, other, ordered30, delivered, cancelled, pctFbo, acqPerItem, price, cost, pctFbs, ordered30Fbs, ads, commFbs, saleFbs, commFbo, saleFbo,
@@ -181,14 +182,14 @@ async function loadPnl(params = {}, { buyoutsOnly = false } = {}) {
     const { from, to, dates } = period(params);
     const m = await meta(cabinet);
     const [fin, adRows, skuRows, cpoRows, campaigns, campSkus, costs, range, prices] = await Promise.all([
-      query(`SELECT date::text d, sku, name, SUM(amount) a, SUM(qty) q FROM finance_daily WHERE cabinet = $1 AND date BETWEEN $2 AND $3 GROUP BY date, sku, name`, [cabinet, from, to]),
+      query(`SELECT date::text d, sku, name, SUM(amount) a, SUM(qty) q FROM finance_effective_daily WHERE cabinet = $1 AND date BETWEEN $2 AND $3 GROUP BY date, sku, name`, [cabinet, from, to]),
       buyoutsOnly ? Promise.resolve([]) : query(`SELECT date::text AS date, campaign_id, spend FROM ad_stats_daily WHERE cabinet = $1 AND platform = 'ozon' AND date BETWEEN $2 AND $3`, [cabinet, from, to]),
       buyoutsOnly ? Promise.resolve([]) : query(`SELECT date::text AS date, campaign_id, sku, expense FROM ad_sku_stats_daily WHERE cabinet = $1 AND platform = 'ozon' AND date BETWEEN $2 AND $3`, [cabinet, from, to]).catch(() => []),
       buyoutsOnly ? Promise.resolve([]) : query(`SELECT date::text AS date, sku, promoted_sku, expense FROM ad_cpo_orders WHERE cabinet = $1 AND platform = 'ozon' AND date BETWEEN $2 AND $3`, [cabinet, from, to]).catch(() => []),
       buyoutsOnly ? Promise.resolve([]) : query(`SELECT campaign_id, matched_offer_id, payment_type FROM ad_campaigns WHERE cabinet = $1 AND platform = 'ozon'`, [cabinet]),
       buyoutsOnly ? Promise.resolve([]) : query(`SELECT campaign_id, sku FROM ad_campaign_skus WHERE cabinet = $1 AND platform = 'ozon' AND sku != 0`, [cabinet]).catch(() => []),
       buyoutsOnly ? Promise.resolve([]) : query(`SELECT article, cost_price, cabinet FROM product_costs`),
-      query(`SELECT MIN(date)::text mn, MAX(date)::text mx FROM finance_daily WHERE cabinet = $1`, [cabinet]),
+      query(`SELECT MIN(date)::text mn, MAX(date)::text mx FROM finance_effective_daily WHERE cabinet = $1`, [cabinet]),
       cabinet === 'licio' || to < FIRST_DATE ? [] : query(`SELECT date::text d,sku,kind,amount,qty ,0 AS priority FROM ozon_buyout_price_daily WHERE cabinet=$1 AND date BETWEEN $2 AND $3
         UNION ALL SELECT date::text d,sku,kind,amount,qty ,1 AS priority FROM ozon_buyout_price_report_daily WHERE cabinet=$1 AND date BETWEEN $2 AND $3 ORDER BY priority`, [cabinet,from,to]),
     ]);
@@ -234,9 +235,9 @@ async function loadPnl(params = {}, { buyoutsOnly = false } = {}) {
       const ext = dayjs(from).subtract(45, 'day').format('YYYY-MM-DD');
       // Сопоставление использует только продажи. Не передаём по медленному
       // соединению все комиссии и услуги за дополнительные 45 дней.
-      const names=await query('SELECT DISTINCT name FROM finance_daily WHERE cabinet=$1 AND date BETWEEN $2 AND $3',[cabinet,ext,to]).catch(()=>null);
+      const names=await query('SELECT DISTINCT name FROM finance_effective_daily WHERE cabinet=$1 AND date BETWEEN $2 AND $3',[cabinet,ext,to]).catch(()=>null);
       const saleNames=names?.filter(r=>bucketOf(r.name, cabinet)==='sale').map(r=>r.name);
-      const saleRows = saleNames?.length===0?[]:await query(`SELECT date::text d, sku, name, SUM(qty) q FROM finance_daily WHERE cabinet = $1 AND date BETWEEN $2 AND $3 AND sku IS NOT NULL ${saleNames?'AND name=ANY($4::text[])':''} GROUP BY date, sku, name`,saleNames?[cabinet,ext,to,saleNames]:[cabinet,ext,to]).catch(() => []);
+      const saleRows = saleNames?.length===0?[]:await query(`SELECT date::text d, sku, name, SUM(qty) q FROM finance_effective_daily WHERE cabinet = $1 AND date BETWEEN $2 AND $3 AND sku IS NOT NULL ${saleNames?'AND name=ANY($4::text[])':''} GROUP BY date, sku, name`,saleNames?[cabinet,ext,to,saleNames]:[cabinet,ext,to]).catch(() => []);
       const sales = [];
       for (const r of saleRows) { const b = bucketOf(r.name, cabinet); if (b === 'sale') sales.push({ sku: r.sku, d: r.d, q: Math.abs(num(r.q)) }); }
       const matched = await OF.matchToSales(cabinet, sales, ext, to).catch(() => new Map());
@@ -257,6 +258,20 @@ router.get('/pnl', async (req, res) => {
 
 const canImportBuyoutPrices = cabinet => typeof cabinet === 'string' && require('../config/cabinets').listCabinets()
   .some(s => s.id === cabinet && s.family === 'defly' && s.platform === 'ozon');
+
+router.get('/archive-coverage', async (req,res) => {
+  if (!require('../lib/accessPolicy').isOwner(req)) return res.status(403).json({success:false,error:'Доступно только главному администратору'});
+  try { res.json({success:true,data:await require('../lib/yearCoverage').read(req.query.cabinet,String(req.query.year||2026))}); }
+  catch(e) { res.status(400).json({success:false,error:e.message}); }
+});
+router.post('/archive-report', async (req,res) => {
+  if (!require('../lib/accessPolicy').isOwner(req)) return res.status(403).json({success:false,error:'Доступно только главному администратору'});
+  try {
+    const manual=require('../lib/manualFinance');
+    const data=await (req.body?.preview ? manual.preview(req.body) : manual.save(req.body));
+    res.json({success:true,data});
+  } catch(e) { console.error('[Архив отчётов]',e.message); res.status(400).json({success:false,error:e.message}); }
+});
 
 router.get('/buyout-prices', async (req, res) => {
   if (!require('../lib/accessPolicy').isOwner(req)) return res.status(403).json({success:false,error:'Доступно только главному администратору'});
@@ -306,7 +321,7 @@ router.get('/ops', async (req, res) => {
     if (!BUCKET_KEYS.includes(bucket)) return res.status(400).json({ success: false, error: 'Неизвестная статья' });
     const { from, to, dates } = period(req.query);
     const m = await meta(cabinet);
-    const fin = await query(`SELECT date::text d, sku, name, SUM(amount) a, SUM(qty) q FROM finance_daily
+    const fin = await query(`SELECT date::text d, sku, name, SUM(amount) a, SUM(qty) q FROM finance_effective_daily
       WHERE cabinet = $1 AND date BETWEEN $2 AND $3 GROUP BY date, sku, name`, [cabinet, from, to]);
     const di = new Map(dates.map((d, i) => [d, i]));
     const rows = [];
@@ -370,7 +385,7 @@ router.get('/calc-base', async (req, res) => {
       query(`SELECT article, cost_price, cabinet FROM product_costs`),
       query(`SELECT offer_id, SUM(ordered)::int o, SUM(COALESCE(ordered_fbs, 0))::int f FROM buyout_daily WHERE cabinet = $1 AND date >= $2 GROUP BY offer_id`, [cabinet, since]),
       query(`SELECT offer_id, SUM(delivered)::int d, SUM(cancelled)::int c FROM buyout_daily WHERE cabinet = $1 AND date BETWEEN $2 AND $3 GROUP BY offer_id`, [cabinet, bFrom, bTo]),
-      query(`SELECT sku, name, SUM(amount) a, SUM(qty) q, ${FINANCE_RATE_COLUMNS} FROM finance_daily WHERE cabinet = $1 AND date >= $2 AND sku <> '' GROUP BY sku, name`, [cabinet, since, cabinet === 'licio']),
+      query(`SELECT sku, name, SUM(amount) a, SUM(qty) q, ${FINANCE_RATE_COLUMNS} FROM finance_effective_daily WHERE cabinet = $1 AND date >= $2 AND sku <> '' GROUP BY sku, name`, [cabinet, since, cabinet === 'licio']),
       query(`SELECT sku, SUM(expense) e, SUM(CASE WHEN date >= $3 THEN expense ELSE 0 END) e7 FROM ad_sku_stats_daily WHERE cabinet = $1 AND platform = 'ozon' AND date >= $2 GROUP BY sku`, [cabinet, since, since7]).catch(() => []),
       query(`SELECT COALESCE(NULLIF(promoted_sku, 0), sku) sku, SUM(expense) e, SUM(CASE WHEN date >= $3 THEN expense ELSE 0 END) e7 FROM ad_cpo_orders WHERE cabinet = $1 AND platform = 'ozon' AND date >= $2 GROUP BY 1`, [cabinet, since, since7]).catch(() => []),
       query(`SELECT offer_id, SUM(revenue) r, SUM(orders_item) q, SUM(CASE WHEN date >= $3 THEN revenue ELSE 0 END) r7, SUM(CASE WHEN date >= $3 THEN orders_item ELSE 0 END) q7 FROM product_analytics_daily WHERE cabinet = $1 AND platform = 'ozon' AND date >= $2 GROUP BY offer_id`, [cabinet, since, since7]),

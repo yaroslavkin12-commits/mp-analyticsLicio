@@ -56,7 +56,7 @@ async function buildMorningDigest(cabinet) {
                   SUM(CASE WHEN date >= $4 THEN orders_item ELSE 0 END) / 14.0 v
              FROM product_analytics_daily WHERE cabinet = $1 AND platform = 'ozon' AND date BETWEEN $2 AND $3 GROUP BY offer_id`,
       [cabinet, f7, Y, msk.subtract(14, 'day').format('YYYY-MM-DD')]),
-    query(`SELECT date::text d, sku, name, SUM(amount) a, SUM(qty) q FROM finance_daily WHERE cabinet = $1 AND date BETWEEN $2 AND $3 GROUP BY date, sku, name`, [cabinet, f30, Y]).catch(() => []),
+    query(`SELECT date::text d, sku, name, SUM(amount) a, SUM(qty) q FROM finance_effective_daily WHERE cabinet = $1 AND date BETWEEN $2 AND $3 GROUP BY date, sku, name`, [cabinet, f30, Y]).catch(() => []),
     query(`SELECT SUM(delivered)::int d, SUM(cancelled)::int c FROM buyout_daily WHERE cabinet = $1 AND date BETWEEN $2 AND $3`, [cabinet, b45, b5]).catch(() => []),
     query(`SELECT article, cost_price FROM product_costs WHERE cabinet = $1 OR cabinet IS NULL`, [require('./config/cabinets').familyOf(cabinet)]).catch(() => []),
     query(`SELECT DISTINCT ON (offer_id) offer_id, fbo_present - fbo_reserved + fbs_present - fbs_reserved s FROM ad_product_stocks

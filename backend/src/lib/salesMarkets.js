@@ -8,7 +8,7 @@ const normalize = value => String(value ?? '').trim().toLowerCase();
 const cache = new Map();
 const known = (ranges, date) => ranges.some(([from,to]) => date >= from && date <= to);
 const rangesOf = range => range?.from && range?.to ? (range.ranges || [[range.from, range.to]]) : [];
-const financeRanges = pnl => pnl && !pnl._operational ? rangesOf({from:pnl.available?.mn,to:pnl.available?.mx}) : [];
+const financeRanges = pnl => pnl && !pnl._operational ? rangesOf({from:pnl.available?.mn,to:pnl.available?.mx,ranges:pnl.available?.ranges}) : [];
 const roll = (a, b) => Number.isFinite(a) && Number.isFinite(b) ? a + b : null;
 
 function compactOrders(sales, ranges) {
@@ -254,8 +254,8 @@ async function financial(source, matched, context, cabinet) {
 async function load(params, contexts) {
   const {dateFrom:from,dateTo:to} = params;
   const valid = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && dayjs(d).format('YYYY-MM-DD') === d;
-  if (!valid(from) || !valid(to) || from > to || dayjs(to).diff(from,'day') > 92) {
-    throw Object.assign(new Error('Выберите период не более 93 дней'), {status:400});
+  if (!valid(from) || !valid(to) || from > to || dayjs(to).diff(from,'day') > 365) {
+    throw Object.assign(new Error('Выберите период не более 366 дней'), {status:400});
   }
   const text = typeof params.search === 'string' ? normalize(params.search.slice(0,200)) : '';
   const category = typeof params.category === 'string' ? params.category.slice(0,256) : '';

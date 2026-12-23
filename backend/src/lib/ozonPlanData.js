@@ -25,7 +25,7 @@ async function marketPeriod(month, ids = Object.keys(CABINETS).filter(id => CABI
   let limit = [dayjs(month + '-01').subtract(1, 'day').format('YYYY-MM-DD'), cutoff()].sort()[0];
   const ozon = ids.filter(id => CABINETS[id].platform === 'ozon');
   if (ozon.length) {
-    const ranges = await query(`SELECT cabinet, MIN(date)::text mn, MAX(date)::text mx FROM finance_daily WHERE cabinet = ANY($1::text[]) GROUP BY cabinet`, [ozon]);
+    const ranges = await query(`SELECT cabinet, MIN(date)::text mn, MAX(date)::text mx FROM finance_effective_daily WHERE cabinet = ANY($1::text[]) GROUP BY cabinet`, [ozon]);
     for (const r of ranges) if (validDate(r.mx) && r.mx < limit) limit = r.mx;
   }
   for (const id of ids.filter(id => CABINETS[id].platform === 'wb')) {

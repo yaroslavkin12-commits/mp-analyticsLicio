@@ -129,7 +129,7 @@ function createReader(cabinet) {
 
   let financeCache, financeLoading;
   const financeWindows=new Map();
-  async function readFinance(options={}) {
+  async function readApiFinance(options={}) {
     const meta=(await readMeta()).find(r=>r.kind==='finance');
     if(!meta)return null;
     if(options.dateFrom||options.latest){
@@ -144,7 +144,7 @@ function createReader(cabinet) {
           (left(item.value->>'rrDate',10) BETWEEN $2 AND $3
             OR NOT COALESCE(left(item.value->>'rrDate',10) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$',false))
         ORDER BY item.ordinality`,[cabinet,from,to,meta.meta.runId]).then(async rows=>{
-          if(!rows.length){const current=(await readMeta()).find(r=>r.kind==='finance');if(!current)return null;if(current.meta.runId!==meta.meta.runId){financeWindows.delete(key);return readFinance(options);}}
+          if(!rows.length){const current=(await readMeta()).find(r=>r.kind==='finance');if(!current)return null;if(current.meta.runId!==meta.meta.runId){financeWindows.delete(key);return readApiFinance(options);}}
           return {...meta,rows:rows.map(r=>{const item=Object.fromEntries(fields.map((k,i)=>[k,r.payload[i]]));if(!r.payload[fields.length])delete item.bonusTypeName;return item;})};
         });
       financeWindows.set(key,promise);while(financeWindows.size>12)financeWindows.delete(financeWindows.keys().next().value);
@@ -153,6 +153,18 @@ function createReader(cabinet) {
     if(financeCache?.meta.runId===meta.meta.runId)return financeCache;
     if(!financeLoading)financeLoading=query("SELECT kind, meta, rows, updated_at FROM wb_bridge_data WHERE cabinet=$1 AND kind='finance'",[cabinet]).then(rows=>financeCache=rows[0]||null).finally(()=>financeLoading=null);
     return financeLoading;
+  }
+  async function readFinance(options={}) {
+    const api=await readApiFinance(options);
+    const apiRanges=require('./wbHistory').coverageRanges(api?.meta);
+    const to=options.latest ? (api?.meta.to || new Date().toISOString().slice(0,10)) : options.dateTo;
+    const from=options.latest ? new Date(Date.parse(to)-29*86400000).toISOString().slice(0,10) : options.dateFrom;
+    const manual=(await require('./manualFinance').wbManual(cabinet,from,to)).filter(r=>!apiRanges.some(([a,b])=>a<=r.date&&r.date<=b));
+    if(!manual.length)return api;
+    const days=[...new Set(manual.map(r=>r.date))].sort();
+    const ranges=require('./wbHistory').mergeCoverage(api?.meta,{ranges:days.map(d=>[d,d])});
+    const rows=[...(api?.rows||[]),...manual.map(r=>({manualLedger:true,date:r.date,sku:r.sku||null,offer:r.offer||null,name:r.name,bucket:r.bucket,amount:Number(r.amount),qty:Number(r.qty),taxBase:Number(r.tax_base)}))];
+    return {...api,kind:'finance',meta:{...api?.meta,from:ranges[0][0],to:ranges.at(-1)[1],ranges,total:rows.length},rows};
   }
   return { read, readMeta, readFinance, invalidate() { operationsEpoch++; operationsCache = null; } };
 }

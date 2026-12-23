@@ -38,7 +38,8 @@ function period(q) {
     from = dayjs(q.dateFrom).format('YYYY-MM-DD');
     to = dayjs(q.dateTo).format('YYYY-MM-DD');
     if (dayjs(to).isBefore(from)) [from, to] = [to, from];
-    if (dayjs(to).diff(from, 'day') > 92) from = dayjs(to).subtract(92, 'day').format('YYYY-MM-DD');
+    const maxDays = q.cabinet === 'licio' ? 92 : 365;
+    if (dayjs(to).diff(from, 'day') > maxDays) from = dayjs(to).subtract(maxDays, 'day').format('YYYY-MM-DD');
   } else {
     to = dayjs().format('YYYY-MM-DD');
     from = dayjs().subtract(29, 'day').format('YYYY-MM-DD');

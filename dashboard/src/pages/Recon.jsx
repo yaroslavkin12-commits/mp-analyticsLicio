@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import dayjs from 'dayjs';
-import { getAdsCabinets, getFinancePnl, saveBuyerShare, deleteBuyerShare, getOzonBuyoutPriceImports, saveOzonBuyoutPrices } from '../api';
-import { parseWbReport } from '../lib/wbRecon';
+import { getAdsCabinets, getFinancePnl, saveBuyerShare, deleteBuyerShare, getOzonBuyoutPriceImports, saveOzonBuyoutPrices, importFinanceArchive, getArchiveCoverage } from '../api';
+import { parseWbReport, parseWbFinanceArchive } from '../lib/wbRecon';
+import { ozonFinanceArchive } from '../lib/financeArchive';
 import { bucketOfReport, decemberAccruals, legacyBuyerShare, OZON_ACCRUAL_CHANGE, reportBuyoutPrices } from '../lib/ozonAccrualReport';
 import { useAccess } from '../lib/AccessContext';
 import { isWbCabinet, shopOf } from '../lib/cabinets';
@@ -132,10 +133,24 @@ export default function Recon({ cabinet, active }) {
   return <ReconReport key={chosen} cabinet={chosen} controls={controls} />;
 }
 
+function ArchiveCoverage({cabinet,version}) {
+  const [year,setYear]=useState(2026),[data,setData]=useState(null),[error,setError]=useState(''),[open,setOpen]=useState(false);
+  useEffect(()=>{if(!open)return;let active=true;setData(null);setError('');getArchiveCoverage(cabinet,year).then(r=>{if(active)setData(r.data.data);}).catch(e=>{if(active)setError(e.response?.data?.error||e.message);});return()=>{active=false;};},[cabinet,year,version,open]);
+  const f=v=>v==null?'—':fmtInt(v),cash=v=>v==null?'—':fmtInt(v)+' ₽';
+  return <div className="a-card" style={{padding:14,marginBottom:12}}>
+    <div className="a-bar" style={{gap:10}}><b>История с начала года</b><button type="button" className="a-btn" onClick={()=>setOpen(!open)}>{open?'Свернуть':'Показать покрытие'}</button>{open&&<select className="a-input" aria-label="Год архива" value={year} onChange={e=>setYear(Number(e.target.value))}>{[2024,2025,2026,2027].map(y=><option key={y}>{y}</option>)}</select>}</div>
+    {open&&error&&<p className="a-hint">{error}</p>}{open&&!data&&!error&&<p className="a-hint">Сверяем сохранённые данные…</p>}
+    {open&&data&&<div className="a-scroll"><table className="a-t s-slice"><thead><tr><th>Месяц</th><th>Заказы, шт</th><th>Заказы, ₽</th><th>Ср. чек заказа</th><th>Источник заказов</th><th>Выкупы, шт</th><th>Реализация, ₽</th><th>Начисления, ₽</th><th>Ср. начисление на выкуп</th><th>Дней с начислениями</th></tr></thead><tbody>{data.months.map(m=><tr key={m.month}><td>{dayjs(m.month+'-01').format('MM.YYYY')}</td><td>{f(m.orders)}</td><td>{cash(m.orderRub)}</td><td>{cash(m.orderAverage)}</td><td>{m.orderSource==='monthly'?'Месячный отчёт':m.orderSource==='daily'?`${m.orderDays} дней с заказами`:'—'}</td><td>{f(m.buyouts)}</td><td>{cash(m.buyoutRub)}</td><td>{cash(m.payout)}</td><td>{cash(m.payoutAverage)}</td><td>{m.financeDays||'—'}</td></tr>)}</tbody></table><p className="a-hint">Показаны только сохранённые данные. Дни без операций могут отсутствовать в отчёте. Среднее начисление считается по проведённым финансовым операциям.</p></div>}
+  </div>;
+}
+
 function ReconReport({ cabinet, controls }) {
   const wb = isWbCabinet(cabinet), market = wb ? 'WB' : 'Ozon';
   const access = useAccess();
-  const canSavePrices = !wb && cabinet !== 'licio' && access?.role === 'owner';
+  const canArchive = cabinet !== 'licio' && access?.role === 'owner';
+  const canSavePrices = !wb && canArchive;
+  const [archivePreview,setArchivePreview] = useState(null);
+  const [archiveMessage,setArchiveMessage] = useState('');
   const [shareMsg, setShareMsg] = useState('');
   const [priceMsg, setPriceMsg] = useState('');
   const [priceSaved, setPriceSaved] = useState(false);
@@ -159,14 +174,18 @@ function ReconReport({ cabinet, controls }) {
 
   async function onFile(file) {
     if (!file) return;
+    setArchivePreview(null); setArchiveMessage('');
     setError(null); setBusy('Читаю отчёт…'); setOurs(null); setRep(null); setShareMsg(''); setPriceMsg(''); setPriceSaved(false);
     try {
       const XLSX = await import('xlsx');
       const buffer = await file.arrayBuffer();
       if (wb) {
         const book = XLSX.read(buffer, { type: 'array', cellDates: true });
-        const report = parseWbReport(book.SheetNames.map(name => XLSX.utils.sheet_to_json(book.Sheets[name], { header: 1, raw: true })), day);
-        setRep({ ...report, name: file.name });
+        const matrices=book.SheetNames.map(name => XLSX.utils.sheet_to_json(book.Sheets[name], {header:1,raw:true}));
+        const report = parseWbReport(matrices,day);
+        let archiveRows;
+        if(canArchive)try{archiveRows=parseWbFinanceArchive(matrices,day);}catch(e){setArchiveMessage(e.message);}
+        setRep({ ...report, name: file.name, archiveRows });
         setBusy('Загружаю данные сервиса за тот же период…');
         const response = await getFinancePnl(cabinet, { dateFrom: report.from, dateTo: report.to });
         const data = response.data.data;
@@ -224,6 +243,22 @@ function ReconReport({ cabinet, controls }) {
     finally { setBusy(''); }
   }
 
+  async function archive(preview) {
+    if (!rep) return;
+    setBusy(preview ? 'Проверяю недостающие дни…' : 'Сохраняю архив…'); setArchiveMessage('');
+    try {
+      const rows=wb?rep.archiveRows:ozonFinanceArchive(rep.rows,rep.from,rep.to);
+      if(!rows?.length)throw Error('В отчёте нет подходящих финансовых строк');
+      const {data}=(await importFinanceArchive({cabinet,from:rep.from,to:rep.to,file:rep.name,rows,preview})).data;
+      if(preview){setArchivePreview(data);return;}
+      setArchivePreview(null);
+      refreshImports(v=>v+1);
+      setArchiveMessage(`Добавлено ${fmtInt(data.acceptedDays)} дней, ${fmtInt(data.saved)} строк. Уже сохранено ${fmtInt(data.skippedDays)} дней.`);
+      const response=await getFinancePnl(cabinet,{dateFrom:rep.from,dateTo:rep.to});setOurs(response.data.data);setError(null);
+    } catch(e){setArchiveMessage(e.response?.data?.error||e.message);}
+    finally{setBusy('');}
+  }
+
   const cmp = useMemo(() => {
     if (!rep || !ours) return null;
     const R = { b: {}, d: new Map(), a: new Map(), types: new Map() }, O = { b: {}, d: new Map(), a: new Map() };
@@ -260,6 +295,17 @@ function ReconReport({ cabinet, controls }) {
         {busy && <span className="a-hint">{busy}</span>}
       </div></div>
 
+      {canArchive && <ArchiveCoverage cabinet={cabinet} version={importsVersion} />}
+      {canArchive && rep && <div className="a-card" style={{padding:14,marginBottom:12}}>
+        <b>Восстановление истории начислений</b>
+        <p className="a-hint">Кабинет {shopOf(cabinet)?.label || cabinet}. Сервис сохранит дни, по которым отсутствуют начисления, с указанием исходного файла.</p>
+        <div className="a-bar" style={{gap:8,flexWrap:'wrap'}}>
+          <button type="button" className="a-btn" disabled={!!busy || (wb&&!rep.archiveRows?.length)} onClick={()=>archive(true)}>Проверить недостающие дни</button>
+          {archivePreview && <><span className="a-hint">В файле {fmtInt(archivePreview.days)} дней · из API {fmtInt(archivePreview.automatic)} · ранее загружено {fmtInt(archivePreview.manual)} · добавится {fmtInt(archivePreview.missing.length)} дней, {fmtInt(archivePreview.rows)} строк</span>
+            <button type="button" className="a-btn primary" disabled={!!busy || !archivePreview.rows} onClick={()=>archive(false)}>Восстановить недостающие дни</button></>}
+          {archiveMessage && <span className="a-hint" role="status">{archiveMessage}</span>}
+        </div>
+      </div>}
       {error && <div className="c-msg bad">{error}</div>}
       {!wb && <TaxPeriods cabinet={cabinet} />}
       {canSavePrices && (imports.length > 0 || importsError) && (
