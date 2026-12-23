@@ -49,7 +49,9 @@ test('Цены заказов заполняют только пробелы п�
   await dailyAdPrices('nabauto', '2026-12-12', '2026-12-16', ['A']);
   await dailyAdPrices('defly', '2026-12-16', '2026-12-18', ['A']);
   const result = await dailyAdPrices('defly', '2026-12-14', '2026-12-20', ['A', 'B']);
-  assert.deepEqual(orderCalls, [['defly', '2026-12-14', '2026-12-15']]);
+  assert.deepEqual(orderCalls, [['defly', '2026-12-14', '2026-12-15'], ['defly', '2026-12-20', '2026-12-20']]);
   assert.deepEqual({ ...result.get('A|2026-12-15') }, { sellerPrice: 13080.75, clientPrice: null, sellerFromOrders: true });
   assert.deepEqual({ ...result.get('B|2026-12-15') }, { sellerPrice: 200, clientPrice: 100 });
+  await dailyAdPrices('alex', '2026-12-19', '2026-12-23', ['A']);
+  assert.deepEqual(orderCalls.at(-1), ['alex', '2026-12-20', '2026-12-22']);
 });

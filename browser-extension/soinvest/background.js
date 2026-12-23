@@ -13,21 +13,33 @@ const CHUNK = 200;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 importScripts('price-outbox.js');
 
+// Будильники могут исчезнуть при выгрузке расширения или перезапуске браузера.
+// Проверяем их при каждом пробуждении, сохраняя уже установленное расписание.
+async function ensurePriceAlarms() {
+  const alarms = await chrome.alarms.getAll();
+  for (const [name, period] of [['soinvest', 60], ['soinvest-retry', 5]]) {
+    if (!alarms.some(alarm => alarm.name === name && alarm.periodInMinutes === period)) {
+      await chrome.alarms.create(name, { delayInMinutes: 1, periodInMinutes: period });
+    }
+  }
+}
+function repairPriceAlarms() {
+  return ensurePriceAlarms().catch(error => console.warn('Расписание цен:', error.message));
+}
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.alarms.create('soinvest', { delayInMinutes: 1, periodInMinutes: 60 });
-  chrome.alarms.create('soinvest-retry', { delayInMinutes: 1, periodInMinutes: 5 });
+  repairPriceAlarms();
   chrome.alarms.create('cards', { delayInMinutes: 3, periodInMinutes: 360 });
 });
 chrome.runtime.onStartup.addListener(() => {
-  chrome.alarms.create('soinvest', { delayInMinutes: 2, periodInMinutes: 60 });
-  chrome.alarms.create('soinvest-retry', { delayInMinutes: 1, periodInMinutes: 5 });
+  repairPriceAlarms();
   chrome.alarms.create('cards', { delayInMinutes: 5, periodInMinutes: 360 });
 });
 chrome.alarms.onAlarm.addListener(a => {
-  if (a.name === 'soinvest') run('по расписанию');
-  if (a.name === 'soinvest-retry') retryPrices();
+  repairPriceAlarms();
+  if (a.name === 'soinvest' || a.name === 'soinvest-retry' || a.name === 'agent') scheduledPrices();
   if (a.name === 'cards') runCards('по расписанию');
 });
+repairPriceAlarms();
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (msg?.type === 'checkConnection') { checkConnection().then(() => reply({ ok: true })); return true; }
   if (msg && msg.type === 'runNow') { run('вручную').then(() => reply({ ok: true })); return true; }
@@ -133,6 +145,28 @@ async function retryPrices() {
   finally { pricesBusy = false; }
 }
 
+// Часовой сбор и отправка очереди раньше могли одновременно захватить
+// pricesBusy, из-за чего часовой запуск пропускался без изменения статуса.
+let priceScheduleBusy = false;
+async function scheduledPrices() {
+  if (priceScheduleBusy || pricesBusy) return;
+  priceScheduleBusy = true;
+  try {
+    const { lastRun } = await chrome.storage.local.get('lastRun');
+    const failed = lastRun?.error || Object.values(lastRun?.cabinets || {}).some(c => c.scanFailed || (c.asked > 0 && !c.got));
+    const last = Date.parse(lastRun?.finished || lastRun?.updatedAt || lastRun?.at || '');
+    const interval = lastRun?.running || failed ? 15 : 60;
+    if (!Number.isFinite(last) || Date.now() - last >= interval * 60000) {
+      await run('по расписанию');
+    }
+    await retryPrices();
+  } catch (error) {
+    console.warn('Автоматический сбор цен:', error.message);
+    await chrome.action.setBadgeText({ text: '!' });
+    await chrome.action.setBadgeBackgroundColor({ color: '#b33d31' });
+  } finally { priceScheduleBusy = false; }
+}
+
 async function getPriceTargets(server) {
   const key = 'ozonPriceTargets:' + server;
   try {
@@ -154,9 +188,9 @@ async function run(reason) {
   const started = new Date().toISOString();
   const status = { at: started, reason, cabinets: {}, error: null, running: true, phase: 'Проверяем связь с сервисом' };
   const progress = phase => { status.phase = phase; return chrome.storage.local.set({ lastRun: { ...status, updatedAt: new Date().toISOString() } }); };
-  await progress(status.phase);
   let tab = null, server;
   try {
+    await progress(status.phase);
     server = await getServer();
     const targets = await getPriceTargets(server);
     if (!targets.some(t => t.productIds && t.productIds.length)) throw new Error('сервис пока не знает товаров ни одного кабинета');

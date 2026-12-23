@@ -46,6 +46,7 @@ async function render() {
   const el = document.getElementById('status');
   if (!lastRun) { el.innerHTML = '<div class="muted">Ещё не запускалось — нажмите «Собрать сейчас».</div>'; return; }
   let html = `<div class="row"><span>Последний сбор</span><b>${fmt(lastRun.finished || lastRun.at)}</b></div>`;
+  if (!lastRun.running && Date.now() - Date.parse(lastRun.finished || lastRun.at) > 90 * 60000) html += '<div class="bad">Автоматический сбор задерживается более 90 минут. Расширение проверяет расписание каждые 5 минут.</div>';
   if (ozonPricePending?.count) html += `<div class="bad">Сохранено в браузере, ждут отправки: ${ozonPricePending.count}. Повтор каждые 5 минут.</div>`;
   if (lastRun.running) html += '<div class="muted">' + (Date.now()-Date.parse(lastRun.updatedAt || lastRun.at)>120000 ? 'Сбор прервался. Запустите заново.' : lastRun.phase || 'Идёт сбор…') + '</div>';
   if (lastRun.error) html += `<div class="bad" style="margin-top:6px">${escapeText(lastRun.error)}</div>`;

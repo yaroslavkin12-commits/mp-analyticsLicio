@@ -40,18 +40,22 @@ function mergeDailyPrices(samples, history, daily) {
   return result;
 }
 async function decemberOrderPrices(cabinet, from, to, offers) {
-  const first = from > '2026-12-13' ? from : '2026-12-13';
-  const last = to < '2026-12-15' ? to : '2026-12-15';
-  if (cabinet !== 'defly' || first > last) return [];
+  // Подтверждённые сбои сбора. На остальные даты цены заказа не подставляем.
+  const ranges = [['2026-12-20', '2026-12-22']];
+  if (cabinet === 'defly') ranges.unshift(['2026-12-13', '2026-12-15']);
+  const windows = ranges.map(([start, end]) => [from > start ? from : start, to < end ? to : end])
+    .filter(([start, end]) => start <= end);
+  if (cabinet === 'licio' || !windows.length) return [];
   await require('./orderFeed').ensure();
-  return query(`SELECT f.offer_id, (f.created_at AT TIME ZONE 'Europe/Moscow')::date::text AS d,
+  const rows = await Promise.all(windows.map(([first, last]) => query(`SELECT f.offer_id, (f.created_at AT TIME ZONE 'Europe/Moscow')::date::text AS d,
     SUM(f.price * f.qty) / SUM(f.qty) AS price
     FROM order_feed f
     WHERE f.cabinet=$1 AND f.created_at >= ($2::date::timestamp AT TIME ZONE 'Europe/Moscow')
       AND f.created_at < (($3::date + 1)::timestamp AT TIME ZONE 'Europe/Moscow')
       AND f.offer_id=ANY($4::text[]) AND f.price > 0 AND f.qty > 0 AND f.status IS DISTINCT FROM 'cancelled'
       AND NOT EXISTS (SELECT 1 FROM self_buyouts s WHERE s.cabinet=f.cabinet AND s.posting_number=f.posting_number AND s.sku=f.sku)
-    GROUP BY f.offer_id, (f.created_at AT TIME ZONE 'Europe/Moscow')::date`, [cabinet, first, last, offers]);
+    GROUP BY f.offer_id, (f.created_at AT TIME ZONE 'Europe/Moscow')::date`, [cabinet, first, last, offers])));
+  return rows.flat();
 }
 async function dailyAdPrices(cabinet, from, to, offers, { withOrderFallback = true } = {}) {
   if (!offers.length || cabinet === 'licio') return new Map();
