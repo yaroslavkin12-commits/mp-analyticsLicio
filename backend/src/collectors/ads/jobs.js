@@ -17,6 +17,7 @@ const {
   syncAdDetailsFromSheet,
   syncFinanceFromSheet,
   syncFinanceOnlyFromSheet,
+  syncMonthlyFromSheet,
   syncGeoFromSheet,
   cleanupSheetJunk,
 } = require('./sheetSync');
@@ -152,7 +153,7 @@ const JOBS = [
       () => syncStatsFromSheet(c)) },
   { id: 'analytics', every: 30 * MIN, run: c => withSheetFallback(c, 'analytics',
       () => collectProductAnalytics(c, { dateFrom: mskDate(6), dateTo: mskDate(0) }),
-      () => syncAnalyticsFromSheet(c)) },
+      () => syncAnalyticsFromSheet(c, { includeArchive: false })) },
   { id: 'stocks', every: 1 * HOUR, run: c => withSheetFallback(c, 'stocks',
       () => collectProductStocks(c), () => syncStocksFromSheet(c)) },
   // Раз в сутки — полная докачка истории: Ozon задним числом уточняет
@@ -164,10 +165,10 @@ const JOBS = [
       () => collectClicks(c, { dateFrom: mskDate(59), dateTo: mskDate(0) }),
       () => syncStatsFromSheet(c)) },
   // Выкуп, цены/комиссии и финансы (юнит-экономика, P&L, % выкупа) — только из таблицы.
-  { id: 'finance', every: 1 * HOUR, hard: 170 * 1000, run: c => withTimeout(syncFinanceFromSheet(c, { coreOnly: false, includeGeo: !usesGeoJob(c) }), 160000, 'finance(таблица)') },
+  { id: 'finance', every: 1 * HOUR, hard: 170 * 1000, run: c => withTimeout(syncFinanceFromSheet(c, { coreOnly: false, includeGeo: !usesGeoJob(c), includeMonthly: c === 'licio' }), 160000, 'finance(таблица)') },
   { id: 'analytics_full', every: 20 * HOUR, run: c => withSheetFallback(c, 'analytics_full',
       () => collectProductAnalytics(c, { dateFrom: mskDate(59), dateTo: mskDate(0) }),
-      () => syncAnalyticsFromSheet(c)) },
+      () => syncAnalyticsFromSheet(c, { includeArchive: false })) },
 ];
 
 // География не зависит от готовности каталога. В Licio остаётся прежний импорт.
@@ -176,9 +177,13 @@ const FINANCE_HISTORY_2026_JOB = { id: 'finance_history_2026', every: 2 * HOUR, 
   const rows = await withTimeout(syncFinanceOnlyFromSheet(cabinet, { sheetName: 'FinanceHistory2026', onWarning: message => warnings.push(message) }), 160000, 'Архив начислений 2026');
   return { rows, warning: warnings.join('; ') || null };
 } };
+const MONTHLY_HISTORY_JOB = { id: 'monthly_history', every: HOUR, hard: 170 * 1000,
+  run: c => withTimeout(syncMonthlyFromSheet(c), 160000, 'Продажи по месяцам') };
+const DAILY_HISTORY_2026_JOB = { id: 'daily_history_2026', every: HOUR, hard: 170 * 1000,
+  run: c => withTimeout(syncAnalyticsFromSheet(c, { includeArchive: true }), 160000, 'Архив заказов 2026') };
 function jobsForCabinet(cabinet) {
   const jobs = usesGeoJob(cabinet) ? [GEO_JOB, ...JOBS] : JOBS;
-  return cabinet !== 'licio' && CABINETS[cabinet]?.platform === 'ozon' ? [...jobs, FINANCE_HISTORY_2026_JOB] : jobs;
+  return cabinet !== 'licio' && CABINETS[cabinet]?.platform === 'ozon' ? [...jobs, MONTHLY_HISTORY_JOB, DAILY_HISTORY_2026_JOB, FINANCE_HISTORY_2026_JOB] : jobs;
 }
 
 // Уведомления о новых заказах (вкладка «Уведомления») — для ВСЕХ кабинетов
@@ -423,7 +428,7 @@ async function runCabinet(cabinet) {
             () => syncStatsFromSheet(c))],
         [JOBS[3], c => withSheetFallback(c, 'analytics(forced)',
             () => collectProductAnalytics(c, { dateFrom: mskDate(days - 1), dateTo: mskDate(0) }),
-            () => syncAnalyticsFromSheet(c))],
+            () => syncAnalyticsFromSheet(c, { includeArchive: false }))],
         [JOBS[4], null],
       ];
       for (const [job, fn] of plan) { busy.set(cabinet, job.id); await runJobGuarded(cabinet, job, fn); }

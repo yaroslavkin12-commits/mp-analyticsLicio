@@ -149,9 +149,10 @@ async function syncCatalogFromSheet(cabinet) {
   return { rows: saved };
 }
 
-async function syncAnalyticsFromSheet(cabinet) {
-  const cur = await fetchSheetRows('Analytics', cabinet);
-  if (cur === null) return { rows: 0 };
+async function syncAnalyticsFromSheet(cabinet, { includeArchive = true } = {}) {
+  const current = await fetchSheetRows('Analytics', cabinet);
+  if (current === null && (!includeArchive || cabinet === 'licio')) return { rows: 0 };
+  const cur = current || [];
   // История (вкладка AnalyticsHistory, её пишет syncAnalyticsHistory и не обрезает
   // по сроку хранения) + свежая вкладка. Пропущенная воронка в свежих
   // данных не должна затирать уже собранные показатели за тот же день.
@@ -159,7 +160,7 @@ async function syncAnalyticsFromSheet(cabinet) {
   const empty = value => value == null || String(value).trim() === '';
   const [hist, archive] = await Promise.all([
     fetchSheetRows('AnalyticsHistory', cabinet).catch(() => null),
-    cabinet === 'licio' ? Promise.resolve(null) : fetchSheetRows('AnalyticsOrders2026', cabinet).catch(() => null),
+    includeArchive && cabinet !== 'licio' ? fetchSheetRows('AnalyticsOrders2026', cabinet) : Promise.resolve(null),
   ]);
   let rows = cur;
   if (hist?.length || archive?.length) {
@@ -710,7 +711,7 @@ async function importPrices(cabinet) {
   return total;
 }
 
-async function syncFinanceFromSheet(cabinet, { coreOnly = false, includeGeo = true } = {}) {
+async function syncFinanceFromSheet(cabinet, { coreOnly = false, includeGeo = true, includeMonthly = true } = {}) {
   // Отдельная задача 'finance' раз в час (см. jobs.js) — со своим, более
   // длинным таймаутом: вкладки большие (Finance ~30 тыс. строк).
   await ensureFinTables();
@@ -732,15 +733,7 @@ async function syncFinanceFromSheet(cabinet, { coreOnly = false, includeGeo = tr
     catch (error) { financeError = error; }
     if (includeGeo) await importReport('География', async () => (await syncGeoFromSheet(cabinet)).rows || 0);
     await importReport('Поисковые запросы', () => syncQueriesIncremental(cabinet));
-    await importReport('Продажи по месяцам', async () => {
-      const mon = await fetchSheetRows('AnalyticsMonthly', cabinet);
-      if (mon) {
-        const out = mon.filter(r => r.cabinet === cabinet && r.sku && /^\d{4}-\d{2}/.test(String(r.month)))
-          .map(r => [cabinet, String(r.month).slice(0, 7), num(r.sku), num(r.revenue), Math.round(num(r.orders))]);
-        if (out.length) return bulkUpsert('analytics_monthly', ['cabinet', 'month', 'sku', 'revenue', 'orders'], out, ['cabinet', 'month', 'sku'], undefined, { diff: `monthly:${cabinet}` });
-      }
-      return 0;
-    });
+    if (includeMonthly) await importReport('Продажи по месяцам', () => syncMonthlyFromSheet(cabinet));
     await importReport('Остатки по складам', async () => {
       // Остатки FBO по складам/кластерам — снимок на сегодня (история копится по дням).
       const wh = await fetchSheetRows('StocksWh', cabinet);
@@ -783,6 +776,16 @@ async function syncFinanceFromSheet(cabinet, { coreOnly = false, includeGeo = tr
   return { rows: total, warning: warnings.length ? warnings.join('; ') : null };
 }
 
+async function syncMonthlyFromSheet(cabinet) {
+  await ensureFinTables();
+  const mon = await fetchSheetRows('AnalyticsMonthly', cabinet);
+  if (!mon) return 0;
+  const rows = mon.filter(r => r.cabinet === cabinet && r.sku && /^\d{4}-\d{2}/.test(String(r.month)))
+    .map(r => [cabinet, String(r.month).slice(0, 7), num(r.sku), num(r.revenue), Math.round(num(r.orders))]);
+  return rows.length ? bulkUpsert('analytics_monthly', ['cabinet', 'month', 'sku', 'revenue', 'orders'], rows,
+    ['cabinet', 'month', 'sku'], undefined, { diff: `monthly:${cabinet}` }) : 0;
+}
+
 async function syncFinanceOnlyFromSheet(cabinet,{onWarning,sheetName='Finance'}={}) {
   await ensureFinTables();
   let fin=await fetchSheetRows(sheetName,cabinet);
@@ -795,8 +798,26 @@ async function syncFinanceOnlyFromSheet(cabinet,{onWarning,sheetName='Finance'}=
     if (!fin.length) return 0;
   }
   if(!fin || !fin.length) throw new Error('Финансовая выгрузка пуста или недоступна. Накопленная история сохранена.');
-  const same = archive ? rowDiff.sameAsLast(`finance-history-2026:${cabinet}`,fin) : null;
-  if (same?.same) return 0;
+  if (archive) {
+    const months = new Map();
+    for (const row of fin) {
+      const month = String(row.date).slice(0, 7);
+      if (!months.has(month)) months.set(month, []);
+      months.get(month).push(row);
+    }
+    let total = 0;
+    for (const [month, rows] of [...months].sort(([a], [b]) => a.localeCompare(b))) {
+      const same = rowDiff.sameAsLast(`finance-history-2026:${month}:${cabinet}`, rows);
+      if (same.same) continue;
+      total += await importFinanceRows(cabinet, rows, onWarning);
+      same.save();
+    }
+    return total;
+  }
+  return importFinanceRows(cabinet, fin, onWarning);
+}
+
+async function importFinanceRows(cabinet, fin, onWarning) {
   const map=new Map(), prices=new Map();
   const { FIRST_DATE, ROW_NAMES } = require('../../lib/ozonBuyoutPrices');
   for(const r of fin){
@@ -822,7 +843,6 @@ async function syncFinanceOnlyFromSheet(cabinet,{onWarning,sheetName='Finance'}=
   if (prices.size) await importHistory('ozon_buyout_price_daily',cabinet,[...prices.values()],
     ['cabinet','date','sku','kind','amount','qty'],['cabinet','date','sku','kind'],[],
     {preserveIncompleteDays:true,onIncomplete:m=>onWarning?.(m)});
-  if (same) same.save();
   return count;
 }
 
@@ -856,7 +876,7 @@ async function cleanupSheetJunk() {
   }
 }
 
-module.exports = { syncFinanceOnlyFromSheet,
+module.exports = { syncFinanceOnlyFromSheet, syncMonthlyFromSheet,
   parseCsv,
   backfillNewCampaigns, logCampaignSwitches,
   addAutoEvent,

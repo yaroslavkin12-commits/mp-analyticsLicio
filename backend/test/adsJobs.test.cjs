@@ -8,7 +8,7 @@ function scheduler(){
  const mocks={
   '../../db':{query:async(sql,p)=>{if(sql.startsWith('SELECT * FROM ad_job_status'))return [];
    if(sql.startsWith('SELECT COUNT'))return[{n:1}];if(sql.startsWith('SELECT 1'))return[{}];return[]}},
-  '../../config/cabinets':{CABINETS:{licio:{},defly:{},nabauto:{sheetOnly:true},off:{sheetOnly:true}},isConnected:id=>id!=='off'},
+  '../../config/cabinets':{CABINETS:{licio:{},defly:{platform:'ozon'},nabauto:{platform:'ozon',sheetOnly:true},off:{sheetOnly:true}},isConnected:id=>id!=='off'},
   './sheetSync':sheet,'./ozonHttp':{mskDate:()=> '2026-10-26'},
   './ozonCatalog':{},'./ozonPerf':{},'./ozonClicks':{},'./ozonProductAnalytics':{},'./ozonProductStocks':{},
   './ozonDiscounts':{},'./discountSettings':{},'../../telegram':{},'../../digest':{},'../trackedOrdersPoll':{},'../../lib/rowDiff':{dropCabinet:()=>{}}
@@ -31,4 +31,15 @@ test('Одновременные ручные обновления магази�
  assert.ok(s.calls.some(([c,n,o])=>c==='defly'&&n==='syncGeoFromSheet'&&o.requireRows===true));
  assert.ok(!s.calls.some(([c,n])=>c==='licio'&&n==='syncGeoFromSheet'));
  assert.equal(s.max(),4,'Параллельны только четыре части рекламы одного магазина');
+});
+
+test('Годовые архивы Ozon импортируются независимо от текущей аналитики и финансов', async()=>{
+ const s=scheduler();
+ for(const c of ['defly','nabauto']) for(const id of ['monthly_history','daily_history_2026','finance_history_2026']) assert.ok(s.jobsForCabinet(c).some(j=>j.id===id));
+ assert.ok(!s.jobsForCabinet('licio').some(j=>j.id.includes('history')));
+ s.requestRefresh('defly',30);await idle(s,['defly']);
+ assert.ok(s.calls.some(([c,n,o])=>c==='defly'&&n==='syncAnalyticsFromSheet'&&o.includeArchive===true));
+ assert.ok(s.calls.some(([c,n,o])=>c==='defly'&&n==='syncAnalyticsFromSheet'&&o.includeArchive===false));
+ assert.ok(s.calls.some(([c,n,o])=>c==='defly'&&n==='syncFinanceOnlyFromSheet'&&o.sheetName==='FinanceHistory2026'));
+ assert.ok(s.calls.some(([c,n])=>c==='defly'&&n==='syncMonthlyFromSheet'));
 });
