@@ -16,6 +16,7 @@ const {
   syncCampaignSkusFromSheet,
   syncAdDetailsFromSheet,
   syncFinanceFromSheet,
+  syncFinanceOnlyFromSheet,
   syncGeoFromSheet,
   cleanupSheetJunk,
 } = require('./sheetSync');
@@ -170,7 +171,15 @@ const JOBS = [
 ];
 
 // География не зависит от готовности каталога. В Licio остаётся прежний импорт.
-function jobsForCabinet(cabinet) { return usesGeoJob(cabinet) ? [GEO_JOB, ...JOBS] : JOBS; }
+const FINANCE_HISTORY_2026_JOB = { id: 'finance_history_2026', every: 2 * HOUR, hard: 170 * 1000, run: async cabinet => {
+  const warnings = [];
+  const rows = await withTimeout(syncFinanceOnlyFromSheet(cabinet, { sheetName: 'FinanceHistory2026', onWarning: message => warnings.push(message) }), 160000, 'Архив начислений 2026');
+  return { rows, warning: warnings.join('; ') || null };
+} };
+function jobsForCabinet(cabinet) {
+  const jobs = usesGeoJob(cabinet) ? [GEO_JOB, ...JOBS] : JOBS;
+  return cabinet !== 'licio' && CABINETS[cabinet]?.platform === 'ozon' ? [...jobs, FINANCE_HISTORY_2026_JOB] : jobs;
+}
 
 // Уведомления о новых заказах (вкладка «Уведомления») — для ВСЕХ кабинетов
 // (Licio и Defly), заказы берутся из вкладки Orders Google-таблицы (её

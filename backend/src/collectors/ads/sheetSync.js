@@ -61,6 +61,7 @@ const REQUIRED_COLUMNS = {
   Cabinets: ['cabinet', 'client_id'],
   Analytics: ['date', 'sku', 'hits_view'],
   AnalyticsHistory: ['date', 'sku', 'hits_view'],
+  AnalyticsOrders2026: ['cabinet', 'date', 'sku', 'orders_item', 'revenue'],
   Stocks: ['offer_id', 'fbo_present'],
   Campaigns: ['campaign_id', 'title'],
   Stats: ['campaign_id', 'spend'],
@@ -74,12 +75,13 @@ const REQUIRED_COLUMNS = {
   Buyout: ['ordered', 'delivered', 'in_progress'],
   Prices: ['pct_fbo', 'fbo_deliv', 'acquiring'],
   Finance: ['name', 'amount', 'qty'],
+  FinanceHistory2026: ['cabinet', 'date', 'sku', 'name', 'amount', 'qty'],
   StocksWh: ['warehouse', 'available', 'transit'],
   Queries: ['query', 'position', 'searches'],
   AnalyticsMonthly: ['month', 'revenue', 'orders'],
 };
 
-const HEAVY_TABS = ['Finance', 'Buyout', 'GeoOrders', 'Prices', 'StocksWh', 'Queries', 'AnalyticsMonthly'];
+const HEAVY_TABS = ['Finance', 'FinanceHistory2026', 'AnalyticsOrders2026', 'Buyout', 'GeoOrders', 'Prices', 'StocksWh', 'Queries', 'AnalyticsMonthly'];
 // Короткий кэш вкладок (60 с): вкладка содержит оба кабинета, и при сборе
 // Licio сразу после Defly её не нужно скачивать и разбирать второй раз.
 const SHEET_CACHE = new Map();
@@ -155,11 +157,16 @@ async function syncAnalyticsFromSheet(cabinet) {
   // данных не должна затирать уже собранные показатели за тот же день.
   const funnelColumns = ['hits_view', 'hits_view_search', 'hits_view_pdp', 'hits_tocart', 'position_category'];
   const empty = value => value == null || String(value).trim() === '';
-  const hist = await fetchSheetRows('AnalyticsHistory', cabinet).catch(() => null);
+  const [hist, archive] = await Promise.all([
+    fetchSheetRows('AnalyticsHistory', cabinet).catch(() => null),
+    cabinet === 'licio' ? Promise.resolve(null) : fetchSheetRows('AnalyticsOrders2026', cabinet).catch(() => null),
+  ]);
   let rows = cur;
-  if (hist && hist.length) {
+  if (hist?.length || archive?.length) {
     const m = new Map();
-    for (const r of hist) m.set(r.cabinet + '|' + r.date + '|' + r.sku, r);
+    // Архив заказов дополняет прежнюю дневную аналитику, не затирая воронку.
+    for (const r of archive || []) if (r.cabinet === cabinet) m.set(r.cabinet + '|' + r.date + '|' + r.sku, r);
+    for (const r of hist || []) m.set(r.cabinet + '|' + r.date + '|' + r.sku, r);
     for (const r of cur) {
       const key = r.cabinet + '|' + r.date + '|' + r.sku;
       const prev = m.get(key);
@@ -776,10 +783,20 @@ async function syncFinanceFromSheet(cabinet, { coreOnly = false, includeGeo = tr
   return { rows: total, warning: warnings.length ? warnings.join('; ') : null };
 }
 
-async function syncFinanceOnlyFromSheet(cabinet,{onWarning}={}) {
+async function syncFinanceOnlyFromSheet(cabinet,{onWarning,sheetName='Finance'}={}) {
   await ensureFinTables();
-  const fin=await fetchSheetRows('Finance',cabinet);
+  let fin=await fetchSheetRows(sheetName,cabinet);
+  const archive = sheetName === 'FinanceHistory2026';
+  if (archive) {
+    if (!fin?.length) return 0;
+    // Архив уже агрегирован по дню, SKU и статье. Повтор записи после сбоя
+    // не должен удвоить начисления.
+    fin = [...new Map(fin.filter(r => r.cabinet === cabinet).map(r => [JSON.stringify([r.date,r.sku,r.name]),r])).values()];
+    if (!fin.length) return 0;
+  }
   if(!fin || !fin.length) throw new Error('Финансовая выгрузка пуста или недоступна. Накопленная история сохранена.');
+  const same = archive ? rowDiff.sameAsLast(`finance-history-2026:${cabinet}`,fin) : null;
+  if (same?.same) return 0;
   const map=new Map(), prices=new Map();
   const { FIRST_DATE, ROW_NAMES } = require('../../lib/ozonBuyoutPrices');
   for(const r of fin){
@@ -805,6 +822,7 @@ async function syncFinanceOnlyFromSheet(cabinet,{onWarning}={}) {
   if (prices.size) await importHistory('ozon_buyout_price_daily',cabinet,[...prices.values()],
     ['cabinet','date','sku','kind','amount','qty'],['cabinet','date','sku','kind'],[],
     {preserveIncompleteDays:true,onIncomplete:m=>onWarning?.(m)});
+  if (same) same.save();
   return count;
 }
 
