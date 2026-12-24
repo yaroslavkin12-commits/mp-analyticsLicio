@@ -30,9 +30,9 @@ async function read(cabinet,year){
    for(const e of require('./wbFinance').entries(fin?.rows||[])){if(e.date<from||e.date>to)continue;const month=e.date.slice(0,7),row=finance.get(month)||{qty:0,amount:0,revenue:0,days:new Set()};row.amount+=e.amount;if(e.bucket==='sale'||e.bucket==='return'){row.qty+=e.qty;row.revenue+=e.amount;}row.days.add(e.date);finance.set(month,row);}
  }else{
    const [mon,days,fin]=await Promise.all([
-     query('SELECT month::text month,SUM(orders) qty,SUM(revenue) amount FROM analytics_monthly_effective WHERE cabinet=$1 AND month BETWEEN $2 AND $3 GROUP BY month',[cabinet,year+'-01',year+'-12']),
-     query("SELECT date::text date,SUM(orders_item) qty,SUM(revenue) amount FROM product_analytics_effective_daily WHERE cabinet=$1 AND platform='ozon' AND date BETWEEN $2 AND $3 GROUP BY date",[cabinet,from,to]),
-     query(`SELECT date::text date,SUM(amount) payout,SUM(amount) FILTER(WHERE name ~ '^(Продажа|Возврат выручки)( [A-Za-z0-9_]+)?$') revenue,SUM(qty) FILTER(WHERE name ~ '^(Продажа|Возврат выручки)( [A-Za-z0-9_]+)?$') qty FROM finance_effective_daily WHERE cabinet=$1 AND date BETWEEN $2 AND $3 GROUP BY date`,[cabinet,from,to])]);
+     query('SELECT month::text AS month,SUM(orders) AS qty,SUM(revenue) AS amount FROM analytics_monthly_effective WHERE cabinet=$1 AND month BETWEEN $2 AND $3 GROUP BY month',[cabinet,year+'-01',year+'-12']),
+     query("SELECT date::text AS date,SUM(orders_item) AS qty,SUM(revenue) AS amount FROM product_analytics_effective_daily WHERE cabinet=$1 AND platform='ozon' AND date BETWEEN $2 AND $3 GROUP BY date",[cabinet,from,to]),
+     query(`SELECT date::text AS date,SUM(amount) AS payout,SUM(amount) FILTER(WHERE name ~ '^(Продажа|Возврат выручки)( [A-Za-z0-9_]+)?$') AS revenue,SUM(qty) FILTER(WHERE name ~ '^(Продажа|Возврат выручки)( [A-Za-z0-9_]+)?$') AS qty FROM finance_effective_daily WHERE cabinet=$1 AND date BETWEEN $2 AND $3 GROUP BY date`,[cabinet,from,to])]);
    for(const r of mon)add(monthly,r.month,r.qty,r.amount);
    for(const r of days)add(daily,r.date.slice(0,7),r.qty,r.amount,r.date);
    for(const r of fin){const month=r.date.slice(0,7),row=finance.get(month)||{qty:0,amount:0,revenue:0,days:new Set()};row.qty+=n(r.qty);row.revenue+=n(r.revenue);row.amount+=n(r.payout);row.days.add(r.date);finance.set(month,row);}
