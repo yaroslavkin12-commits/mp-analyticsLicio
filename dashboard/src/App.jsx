@@ -205,7 +205,7 @@ function Workspace() {
                 position:'absolute', inset:0, overflow:'auto',
                 visibility: on ? 'visible' : 'hidden', zIndex: on ? 1 : 0, pointerEvents: on ? 'auto' : 'none',
               }}>
-                {cabinet === 'licio' && !['settings', 'notifications', 'calculator', 'fbsOperations'].includes(id) && <div style={{padding:'8px 20px 0',fontSize:12,color:'var(--text2)'}}>Ozon · данные кабинета Licio</div>}
+                {cabinet === 'licio' && !['settings', 'notifications', 'calculator', 'fbsOperations'].includes(id) && (id !== 'plan' || access?.role !== 'owner' || Boolean(scope)) && <div style={{padding:'8px 20px 0',fontSize:12,color:'var(--text2)'}}>Ozon · данные кабинета Licio</div>}
                 <PageBoundary>
                   {id === 'fbsOperations'
                     ? <FbsOperations active={on} fullWidth={fullFbs} onlyFbs={fbsOnly} setExpanded={setFbsExpanded}/>
