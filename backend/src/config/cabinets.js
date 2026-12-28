@@ -56,6 +56,7 @@ const WB_SHOPS = ['defly', 'nabauto', 'alex', 'accent', 'adcars'];
 for (const id of WB_SHOPS) {
   CABINETS[id + '_wb'] = { label: CABINETS[id].label + ' WB', platform: 'wb', family: 'defly', wbBridge: true };
 }
+CABINETS.licio_wb = { label: 'Licio WB', platform: 'wb', family: 'licio', wbBridge: true };
 const isWb = id => typeof id === 'string' && Object.hasOwn(CABINETS, id) && CABINETS[id].wbBridge === true;
 
 const sheetEnv = id => process.env[`ADS_SHEET_ID_${id.toUpperCase()}`] || null;

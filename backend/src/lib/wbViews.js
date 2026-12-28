@@ -14,7 +14,7 @@ async function update(fn, cabinet = CABINET) {
 const number = v => v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v);
 function add(a, b) { return a == null || b == null ? null : a + b; }
 const dateRange = (from, to) => { const out = []; for (let d = dayjs(from); d.format('YYYY-MM-DD') <= to; d = d.add(1, 'day')) out.push(d.format('YYYY-MM-DD')); return out; };
-function build(datasets, prefs = initial(), params = {}) {
+function build(datasets, prefs = initial(), params = {}, { categoryCabinet = 'defly' } = {}) {
   prefs = { ...initial(), ...prefs };
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(new Date());
   const to = params.dateTo || today, from = params.dateFrom || dayjs(to).subtract(29, 'day').format('YYYY-MM-DD');
@@ -30,8 +30,8 @@ function build(datasets, prefs = initial(), params = {}) {
   const articles = [], byOffer = new Map(), nm = new Map();
   function art(offer, name, sku) {
     const o = String(offer || (sku ? 'WB ' + sku : 'Без артикула')).trim(), key = o.toLowerCase();
-    if (!byOffer.has(key)) { byOffer.set(key, articles.length); articles.push({ o, n: name || '', sku: sku ? String(sku) : null, cat: prefs.categories[o] || autoPath('defly', name, o).join(' / ') || 'Без категории', brand: carBrand(name), st: covered('stocks', today) ? 0 : null }); }
-    const a = articles[byOffer.get(key)]; if (!a.n && name) { a.n = name; a.cat = prefs.categories[a.o] || autoPath('defly', name, o).join(' / '); a.brand = carBrand(name); }
+    if (!byOffer.has(key)) { byOffer.set(key, articles.length); articles.push({ o, n: name || '', sku: sku ? String(sku) : null, cat: prefs.categories[o] || autoPath(categoryCabinet, name, o).join(' / ') || 'Без категории', brand: carBrand(name), st: covered('stocks', today) ? 0 : null }); }
+    const a = articles[byOffer.get(key)]; if (!a.n && name) { a.n = name; a.cat = prefs.categories[a.o] || autoPath(categoryCabinet, name, o).join(' / '); a.brand = carBrand(name); }
     if (sku) nm.set(String(sku), a.o); return byOffer.get(key);
   }
   for (const r of get('catalog')) art(r.offer, r.name, r.nmId);

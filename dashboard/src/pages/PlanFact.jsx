@@ -5,6 +5,7 @@ import dayjs from 'dayjs';
 import { getOzonPlan, getOzonPlanBasis, previewOzonPlan, fixOzonPlan, getOzonPlanExecution } from '../api';
 import { SHOPS } from '../lib/cabinets';
 import { planTotal as total } from '../lib/planEvaluation';
+import LicioWeeklyPlan from './LicioWeeklyPlan';
 import PlanExecution from './PlanExecution';
 import PlanDashboard from './PlanDashboard';
 import MonthlyPlan from './MonthlyPlan';
@@ -39,9 +40,10 @@ function AllocationTable({row:r}) {
   return <div className="op-scroll"><table className="op-table"><thead><tr><th>Площадка / кабинет</th><th>Доля</th><th>План, шт.</th><th>База, ₽/выкуп</th><th>Цель, ₽/выкуп</th><th>Всего к поступлению</th></tr></thead><tbody>{markets.map(m=><React.Fragment key={m.id}><tr className="op-parent"><td>{m.label}</td><td>{pct(m.share*100)}</td><td>{fmt(m.qty)}</td><td/><td>{rub(m.mean)}</td><td>{rub(m.amount)}</td></tr>{m.shops.map(s=><tr key={s.id}><td style={{paddingLeft:28}}>{s.label}{(s.manualWeight||s.manualMean)&&<small>Ручная настройка</small>}</td><td>{pct(r.qty?s.qty/r.qty*100:0)}</td><td>{fmt(s.qty)}</td><td>{rub(s.baseMean)}</td><td>{rub(s.mean)}</td><td>{rub(s.amount)}</td></tr>)}</React.Fragment>)}<tr className="op-parent"><td>Общий итог</td><td>{r.qty?'100%':'—'}</td><td>{fmt(r.qty)}</td><td/><td>{rub(r.mean)}</td><td>{rub(r.amount)}</td></tr></tbody></table></div>;
 }
 export default function PlanFact(props) {
+  const user = useAccess();
   const [history, setHistory] = useState(false);
   const [dashboard,setDashboard] = useState(false);
-  if (props.cabinet === 'licio') return <LegacyPlan {...props} />;
+  if (props.cabinet === 'licio') return user?.role === 'owner' && !user.accessScope ? <LicioWeeklyPlan active={props.active} /> : <LegacyPlan {...props} />;
   if (history) return <LegacyPlan {...props} onMonthly={() => setHistory(false)} />;
   if (dashboard) return <MonthlyPlan key={props.cabinet} {...props} onTable={() => setDashboard(false)} onHistory={() => setHistory(true)} />;
   return <MonthlyPlanTable key={props.cabinet} {...props} onDashboard={() => setDashboard(true)} onHistory={() => setHistory(true)} />;

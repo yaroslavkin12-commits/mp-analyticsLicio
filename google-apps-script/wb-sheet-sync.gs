@@ -133,7 +133,7 @@ function wbLock_(name, fn) {
   WB_JOB_STARTED = Date.now();
   try {
     var cabinet = wbCabinet_();
-    if (['defly_wb', 'nabauto_wb', 'alex_wb', 'accent_wb', 'adcars_wb'].indexOf(cabinet) < 0) throw new Error('Неизвестное значение CABINET_ID для WB');
+    if (['defly_wb', 'nabauto_wb', 'alex_wb', 'accent_wb', 'adcars_wb', 'licio_wb'].indexOf(cabinet) < 0) throw new Error('Неизвестное значение CABINET_ID для WB');
     var expected = PropertiesService.getScriptProperties().getProperty('WB_SHEET_ID');
     if (!expected && cabinet === 'defly_wb') expected = '13_54MPKRjkSz49DmDhV5eA4Q0SJoPgAPwXnikKBqoHs';
     var sheet = SpreadsheetApp.getActiveSpreadsheet();

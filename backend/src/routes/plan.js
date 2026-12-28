@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { query } = require('../db');
 router.use('/ozon', require('./ozonPlan'));
+router.use('/licio-weekly', require('./licioWeeklyPlan'));
 router.use('/monthly', require('./monthlyPlan'));
 
 // План месяца: { 'Все': {revenue, orders, profit, sales}, 'Чехлы': {...}, 'Чехлы / Чехлы на сиденья': {...} }
