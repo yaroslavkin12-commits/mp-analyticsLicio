@@ -6,7 +6,7 @@ const article = (o,n) => ({o,n,cat:'Дефлекторы / Окна',sku:'1012',
 const allowed = new Map([['A-1',{path:'Дефлекторы / Окна'}],['AA-1',{path:'Дефлекторы / Окна'}]]);
 const articles = [article('A-1','Дефлектор'),article('AA-1','Другой'),article('hidden','Закрытый')];
 const sales = {dates,articles,rows:[[0,0,100,10,3,3,300,30,3,4,1],[1,0,200,20,6,9,900,60,6,8,2],[2,0,300,30,9,12,1200,12,2,2,1]]};
-const pnl = {dates,articles,available:{mn:dates[0],mx:dates[0]},buckets:['sale','return','commission'],
+const pnl = {dates,articles,ads:[],noSku:[],cost:[],available:{mn:dates[0],mx:dates[0]},buckets:['sale','return','commission'],
   rows:[[0,0,0,280,3],[0,0,1,-90,-1],[0,0,2,-60,3],[1,0,0,200,2],[2,0,0,100,1]]};
 const mock = (name,exports) => { require.cache[require.resolve(name)] = {exports}; };
 mock('../src/db', {query:async(sql, [,from,to] = []) => sql.includes('SELECT DISTINCT date::text AS day')
@@ -25,9 +25,10 @@ mock('../src/lib/taxSettings', {getTaxSettings:async()=>({effectiveRate:0})});
 mock('../src/lib/wbBridge', {forCabinet:()=>({read:async()=>[],readFinance:async()=>({})})});
 mock('../src/lib/wbViews', {
   preferences:async()=>({}),
-  build:()=>({sales:()=>({...sales,rows:[[0,0,0,0,0,2,250]],coverage:{orders:{from:dates[0],to:dates[0]}}}),pnl:()=>pnl}),
+  build:()=>({sales:()=>({...sales,rows:[[0,0,0,0,0,2,250]],coverage:{orders:{from:dates[0],to:dates[0]},sales:{from:dates[0],to:dates[1]}}}),pnl:()=>pnl,
+    operationalPnl:()=>({...pnl,rows:[[0,0,0,700,7],[0,1,0,180,2],[0,1,1,-80,-1]]})}),
 });
-const {load} = require('../src/lib/salesMarkets');
+const {load,planFacts} = require('../src/lib/salesMarkets');
 
 test('Сравнение суммирует точный артикул отдельно по кабинетам и сохраняет пробелы в истории', async () => {
   const data = await load({dateFrom:dates[0],dateTo:dates[1],search:'a-1'}, {defly:{allowed},nabauto_wb:{allowed}});
@@ -86,4 +87,16 @@ test('Средний чек учитывает сумму и количеств�
   assert.deepEqual(shop.categories[1].daily[0].slice(11),[480,5,1]);
   assert.deepEqual(shop.articles[0].totals.slice(11),[280,3,1]);
   assert.deepEqual(shop.daily[1].slice(11),[null,null,null]);
+});
+
+
+test('План берёт выкупы и сумму продаж WB из дневной ленты только за даты без финансового отчёта', async () => {
+  const shop = {id:'nabauto_wb',label:'NABauto WB',platform:'wb'};
+  const data = await planFacts([shop], dates, 'Дефлекторы / Окна', null, {detailed:true});
+  const [booked, recent] = data.shops[0].daily;
+  assert.equal(booked.buyouts, 5);
+  assert.ok(Number.isFinite(booked.payout));
+  assert.equal(recent.buyouts, 1);
+  assert.equal(recent.buyoutRub, 100);
+  assert.equal(recent.payout, null);
 });

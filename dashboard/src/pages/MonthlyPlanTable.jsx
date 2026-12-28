@@ -123,7 +123,7 @@ export default function MonthlyPlanTable({ cabinet, active = true, onDashboard, 
             <button type="button" key={id} aria-pressed={gran === id} className={gran === id ? 'on' : ''} onClick={() => setGran(id)}>{label}</button>)}</div>
         </div>
         {isDirectionTotal && !groupComparison ? <div className="a-empty">{groupError ? 'Не удалось загрузить данные направления.' : !currentDirection.paths.length ? 'Добавьте категории в направление.' : 'Загружаем категории направления…'}</div> : <MonthlyPlanGrid {...{reports,category,scope,columns,comparisonForScope}} shops={visibleShops} metrics={visibleMetrics.metrics} />}
-        <p className="a-hint plan-compare-note">Цвет факта показывает выполнение плана за завершённые дни. * Неполные данные. СПП рассчитана по заказам с известной ценой продавца и покупателя.</p>
+        <p className="a-hint plan-compare-note">Цвет факта показывает выполнение плана за завершённые дни. СПП рассчитана по заказам с известной ценой продавца и покупателя.</p>
         </section>
         {mode === 'directions' && (groups.length > 1 || currentDirection?.paths.length > 1) &&
           <DirectionOverview groups={groups} selected={direction} category={category} onSelect={selectDirection}

@@ -123,10 +123,13 @@ function build(datasets, prefs = initial(), params = {}, { categoryCabinet = 'de
   function pnl(costRows = []) {
     if (ds.has('finance')) {
       const result=require('./wbFinance').pnl(ds.get('finance'),{articles,index,costs:costRows,prefs,dates,order:ORDER.defly});
-      result.adStatistics={from:ds.get('ads')?.meta.from||null,to:ds.get('ads')?.meta.to||null,rows:[],unallocated:dates.map(d=>unallocated.byDate[d]??0)};
+      result.adStatistics={from:ds.get('ads')?.meta.from||null,to:ds.get('ads')?.meta.to||null,ranges:coverageRanges(ds.get('ads')?.meta),rows:[],unallocated:dates.map(d=>unallocated.byDate[d]??0)};
       for(let ai=0;ai<articles.length;ai++)dates.forEach((d,di)=>{const v=make(ai,d,false).spend;if(Number.isFinite(v)&&v!==0)result.adStatistics.rows.push([ai,di,v]);});
       return result;
     }
+    return operationalPnl();
+  }
+  function operationalPnl() {
     const rows = []; articles.forEach((a,ai)=>dates.forEach((d,di)=>rows.push([ai,di,0,covered('sales',d)?0:null,covered('sales',d)?0:null]))); for (const r of get('sales')) { if (r.date < from || r.date > to || !['sale', 'return'].includes(r.type)) continue; rows.push([index(r), dates.indexOf(r.date), r.type === 'sale' ? 0 : 1, number(r.price) == null ? null : (r.type === 'return' ? -1 : 1) * r.price, r.type === 'return' ? -1 : 1]); }
     return { _wb: true, _operational: true, dates, articles, rows, cost: articles.map(() => null), noSku: [], buckets: ['sale', 'return'], ads: [], adNoSku: [], self: [], order: ORDER.defly, available: { mn: ds.get('sales')?.meta.from || null, mx: ds.get('sales')?.meta.to || null }, from, to };
   }
@@ -176,6 +179,6 @@ function build(datasets, prefs = initial(), params = {}, { categoryCabinet = 'de
     return {_wb:true,dates,articles,rows:[...current.values()],prev:[...previous.values()],order:ORDER.defly,available:{mn:ds.get('orders')?.meta.from||null,mx:ds.get('orders')?.meta.to||null}};
   }
 
-  return { sales, ads, feed, pnl, buyout, stocks, clusters, geo, season, coefs, costs, calcBase, articles, covered, prefs, dates, full };
+  return { sales, ads, feed, pnl, operationalPnl, buyout, stocks, clusters, geo, season, coefs, costs, calcBase, articles, covered, prefs, dates, full };
 }
 module.exports = { build, preferences, update, initial };

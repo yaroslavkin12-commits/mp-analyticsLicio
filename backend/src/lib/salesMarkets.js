@@ -60,12 +60,17 @@ async function readCabinet(shop, dateFrom, dateTo, mode) {
     if (finance || full) {
       try {
         pnl = model.pnl(costs);
-        if (plan) pnl = require('./wbActivityPnl').activityPnl(pnl);
+        if (plan) pnl = require('./wbActivityPnl').activityPnl(pnl, { keepFinancialCoverage:mode === 'plan-table' });
       } catch (error) { console.warn('[Аналитика площадок] Финансы', shop.id, error.message); }
     }
+    const salesRanges = rangesOf(sales.coverage.sales);
+    // В ежедневной ленте есть выкупы WB за даты, которых ещё нет в отчёте начислений.
+    const operational = mode === 'plan-table' &&
+      sales.dates.some(date => known(salesRanges, date) && !known(financeRanges(pnl), date))
+      ? model.operationalPnl() : null;
     const coefs = latest ? V.build([...ds, latest], prefs, params).coefs(costs) : null;
     return {sales:compactOrders(sales,orderRanges),rawSales:withMetrics ? sales : null,pnl,orderRanges,coefs,
-      adsRanges:rangesOf(sales.coverage.ads),salesRanges:rangesOf(sales.coverage.sales),buyerShare:null};
+      adsRanges:rangesOf(sales.coverage.ads),salesRanges,operational,buyerShare:null};
   }
   const finance = require('../routes/finance');
   const [sales,pnl,coverage,adsCoverage,coefs,buyerShare] = await Promise.all([
@@ -118,9 +123,8 @@ function visibleArticles(source, context) {
   });
 }
 
-function summarize(source, dates, matches) {
+function summarize(source, dates, matches, finRanges = financeRanges(source.pnl)) {
   const {sales,pnl,orderRanges} = source;
-  const finRanges = financeRanges(pnl);
   const buckets = dates.map(d => [...Array(2).fill(known(orderRanges,d) ? 0 : null), ...Array(2).fill(known(finRanges,d) ? 0 : null)]);
   const plan = new Map(dates.map((d,i) => [d,i]));
   for (const [ai,di,qty,rub] of sales.rows) {
@@ -331,7 +335,7 @@ async function planFacts(shops, dates, path, contexts, { detailed = false } = {}
     for (const a of visible) for (const p of groupNames(a.category).filter(Boolean)) categories.add(p);
     const matches = new Map(visible.filter(a => !path || a.category === path || a.category.startsWith(path + SEP)).map(a => [a.o, a.category]));
     const pnl = ctx && source.pnl ? require('./categoryAccess').projection('/finance/pnl', source.pnl, ctx) : source.pnl;
-    const ranges = detailed && pnl?._operational ? source.salesRanges || [] : financeRanges(pnl);
+    const ranges = financeRanges(pnl);
     const opts = { tax: 0, withDays: true };
     const prices = new Map(snapshots.map(p => [JSON.stringify([p.offer_id,p.day]), p]));
     const build = (offers, finance) => {
@@ -347,12 +351,14 @@ async function planFacts(shops, dates, path, contexts, { detailed = false } = {}
         day.pricedOrders += qty;
         pairs.set(date, day);
       }
-      const orders = summarize({ ...source, pnl: null }, dates, offers);
+      const operational = source.operational;
+      const stats = summarize({ ...source, pnl:operational }, dates, offers, operational ? source.salesRanges : []);
       const financeDays = new Map((finance?.days || []).map(d => [d.date, d]));
       return dates.map((date, i) => {
         const f = financeDays.get(date), covered = known(ranges, date);
-        return { date, orders: orders[i][0], buyouts: covered ? (f ? f.qty : 0) : null, payout: covered && !pnl?._operational ? (f ? f.payout : 0) : null,
-          ...(detailed ? { orderRub:orders[i][1], buyoutRub:covered ? (f ? f.revenue : 0) : null, ...pairs.get(date) } : {}),
+        const [orders, orderRub, dailyBuyouts, dailyBuyoutRub] = stats[i];
+        return { date, orders, buyouts: covered ? (f ? f.qty : 0) : dailyBuyouts, payout: covered ? (f ? f.payout : 0) : null,
+          ...(detailed ? { orderRub, buyoutRub:covered ? (f ? f.revenue : 0) : dailyBuyoutRub, ...pairs.get(date) } : {}),
         };
       });
     };
