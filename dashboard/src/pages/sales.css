@@ -747,28 +747,78 @@
 .mpui .plan-compare-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;margin:12px 0}
 .mpui .plan-compare-fields label{display:grid;align-content:space-between;gap:6px;color:var(--a-ink2)}
 .mpui .plan-compare-fields input{width:100%;min-width:0}
-.mpui .plan-compare-card{overflow:visible}
-.mpui .plan-compare-scroll{max-height:calc(100vh - 260px);overflow:auto}
-.mpui table.a-t.plan-compare-table{--plan-label-width:clamp(155px,25vw,244px);min-width:100%;width:max-content;border-collapse:separate;border-spacing:0}
-.mpui .plan-compare-table th,.mpui .plan-compare-table td{height:26px;padding:3px 9px;min-width:82px;box-sizing:border-box;text-align:right;white-space:nowrap;font-size:12.5px}
-.mpui .plan-compare-table thead th{position:sticky;top:0;z-index:3;background:var(--a-panel2)}
-.mpui .plan-compare-table .plan-grid-label,.mpui .plan-compare-table .plan-grid-total{position:sticky;z-index:2;background:var(--a-panel);border-right:1px solid var(--a-line)}
-.mpui .plan-compare-table thead .plan-grid-label,.mpui .plan-compare-table thead .plan-grid-total{z-index:4;background:var(--a-panel2)}
-.mpui .plan-compare-table .plan-grid-label{left:0;width:var(--plan-label-width);min-width:var(--plan-label-width);max-width:var(--plan-label-width);text-align:left;overflow:hidden;text-overflow:ellipsis}
-.mpui .plan-grid-label .rnp-drill{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mpui .plan-compare-table .plan-grid-total{left:var(--plan-label-width);min-width:100px}
-.mpui .plan-grid-target td.n{font-weight:700;color:var(--a-ink)}
-.mpui .plan-compare-table .plan-grid-good{background:color-mix(in srgb,var(--a-good) 20%,var(--a-panel));color:var(--a-good)}
-.mpui .plan-compare-table .plan-grid-bad{background:color-mix(in srgb,var(--a-bad) 19%,var(--a-panel));color:var(--a-bad)}
-.mpui .plan-grid-result sup{line-height:0}
+.mpui .plan-compare-scroll {
+  max-height: min(66vh, 760px);
+  overflow: auto;
+  isolation: isolate;
+}
+.mpui .plan-compare-table {
+  --plan-label-width: clamp(150px, 23vw, 260px);
+  --plan-total-width: 103px;
+  width: max(100%, calc(var(--plan-label-width) + var(--plan-total-width) + 96px * var(--plan-periods)));
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.mpui .plan-compare-table th, .mpui .plan-compare-table td {
+  padding: 5px 9px;
+  min-width: 82px;
+  box-sizing: border-box;
+  text-align: right;
+  white-space: nowrap;
+  font-size: 12.5px;
+  background: var(--plan-row, var(--a-panel));
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mpui .plan-compare-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  color: var(--a-ink2);
+  background: var(--a-panel2);
+  border-bottom: 1px solid var(--a-line2);
+}
+.mpui .plan-compare-table .plan-grid-label, .mpui .plan-compare-table .plan-grid-total {
+  position: sticky;
+  z-index: 2;
+  border-right: 1px solid var(--a-line);
+}
+.mpui .plan-compare-table thead .plan-grid-label, .mpui .plan-compare-table thead .plan-grid-total {z-index:4}
+.mpui .plan-compare-table .plan-grid-label {
+  left: 0;
+  width: var(--plan-label-width);
+  min-width: var(--plan-label-width);
+  max-width: var(--plan-label-width);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mpui .plan-compare-table .plan-grid-total {
+  left: var(--plan-label-width);
+  width: var(--plan-total-width);
+  box-shadow: 3px 0 0 var(--a-line);
+}
+.mpui .plan-grid-label .rnp-drill {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.mpui .plan-grid-label .rnp-drill:focus-visible {outline:2px solid var(--a-accent);outline-offset:-2px}
+.mpui .plan-grid-result sup {line-height:0}
 .mpui .plan-compare-note{margin:9px 14px}
 
 /* План / факт: направления, сравнение категорий и иерархия чисел. */
-.mpui .op-plan-shop-filters{display:grid;gap:6px;margin:6px 0}
-.mpui .op-plan-filter-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.mpui .op-plan-filter-row>span{min-width:42px;font-size:12px;color:var(--a-ink3)}
-.mpui .op-plan-filter-row .a-seg{flex-wrap:wrap;max-width:100%}
-.mpui .op-plan-mode{margin:8px 0;border-top:1px solid var(--a-line);padding-top:8px}
+.mpui.op-plan-page {gap:10px}
+.mpui .op-plan-header {display:grid;gap:8px;padding-bottom:8px;border-bottom:1px solid var(--a-line)}
+.mpui .op-plan-assortment,.mpui .op-plan-shop-filters {display:flex;flex-wrap:wrap;gap:6px 12px}
+.mpui .op-plan-filter-row {display:flex;align-items:center;gap:6px;max-width:100%;flex-wrap:wrap}
+.mpui .op-plan-filter-row>span {font-size:12px;color:var(--a-ink2)}
+.mpui .op-plan-filter-row .a-seg {flex-wrap:wrap;max-width:100%}
+.mpui .op-plan-filter-row .a-seg button {padding:4px 8px}
+.mpui .op-plan-page .plan-compare-card,.mpui .op-plan-page .op-plan-overview {margin-top:0}
+.mpui .op-plan-page .op-plan-overview {padding:8px 12px}
+.mpui .op-plan-page .op-plan-overview .op-direction-values strong {font-size:21px}
+.mpui .op-plan-page .op-plan-overview .op-direction-values strong em {font-size:13px}
+.mpui .op-plan-page .op-direction-values>div {gap:2px}
+.mpui .op-plan-page .op-direction-forecast {margin:0;padding-top:3px}
+.mpui .op-plan-page .plan-compare-toolbar {padding:7px 10px}
 .mpui .op-directions-board{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:10px;margin-top:12px}
 .mpui .op-direction-card{display:flex;flex-direction:column;gap:10px;text-align:left;color:var(--a-ink);padding:14px;cursor:pointer;min-width:0;font:inherit}
 .mpui .op-direction-card.selected,.mpui .op-direction-category.selected{border-color:var(--a-accent);background:var(--a-accent-soft)}
@@ -802,16 +852,30 @@
 .mpui .op-direction-edit-group{display:grid;gap:6px;border:1px solid var(--a-line);border-radius:7px;padding:10px;margin:8px 0}
 .mpui .op-direction-edit-group input{width:100%;min-width:0}
 .mpui .op-direction-edit-group .a-btn{justify-self:start}
-.mpui .plan-compare-table .plan-grid-target td.n{font-weight:400;color:var(--a-ink2)}
-.mpui .plan-compare-table .plan-grid-target .plan-grid-label{color:var(--a-ink2)}
-.mpui .plan-compare-table .plan-grid-result td.n{font-weight:600}
-.mpui .plan-compare-table .plan-grid-main.plan-grid-target>*{border-top:2px solid var(--a-line2)}
-.mpui .plan-compare-table .plan-grid-main .plan-grid-total{font-weight:700}
-.mpui .plan-compare-table .plan-grid-result .plan-grid-label{color:var(--a-ink)}
-.mpui .plan-compare-table .plan-grid-target td,.mpui .plan-compare-table .plan-grid-target th{border-bottom:0}
-.mpui .plan-compare-table .plan-grid-result td,.mpui .plan-compare-table .plan-grid-result th{border-bottom:1px solid var(--a-line2)}
-.mpui .plan-compare-table .plan-grid-good{background:color-mix(in srgb,var(--a-good) 12%,var(--a-panel))}
-.mpui .plan-compare-table .plan-grid-bad{background:color-mix(in srgb,var(--a-bad) 12%,var(--a-panel))}
+.mpui .plan-grid-target {color:var(--a-ink2)}
+.mpui .plan-grid-target th {font-weight:550}
+.mpui .plan-grid-result td {font-weight:600}
+.mpui .plan-grid-main {--plan-row:var(--a-panel2)}
+.mpui .plan-grid-main.plan-grid-target>* {border-top:2px solid var(--a-line2)}
+.mpui .plan-grid-main .plan-grid-total {font-weight:700}
+.mpui .plan-grid-result>* {border-bottom:1px solid var(--a-line)}
+.mpui .plan-grid-market {--plan-row:color-mix(in srgb,var(--market-accent) 9%,var(--a-panel))}
+.mpui .plan-grid-ozon {--market-accent:var(--sa-ozon,#3386ee)}
+.mpui .plan-grid-wb {--market-accent:var(--a-accent)}
+.mpui .plan-compare-table .plan-grid-market .plan-grid-label {
+  padding-inline-start:18px;
+  box-shadow:inset 3px 0 var(--market-accent);
+}
+.mpui .plan-grid-market.plan-grid-target>* {border-top:1px solid var(--a-line2)}
+.mpui .plan-grid-shop {--plan-row:var(--a-panel)}
+.mpui .plan-grid-alt {--plan-row:var(--a-panel2)}
+.mpui .plan-compare-table .plan-grid-shop .plan-grid-label {padding-inline-start:30px}
+.mpui .plan-compare-table .plan-grid-good {color:var(--a-good)}
+.mpui .plan-compare-table .plan-grid-bad {color:var(--a-bad)}
+.mpui .plan-compare-table .plan-grid-main .plan-grid-good,
+.mpui .plan-compare-table .plan-grid-market .plan-grid-good {background:color-mix(in srgb,var(--a-good) 10%,var(--plan-row))}
+.mpui .plan-compare-table .plan-grid-main .plan-grid-bad,
+.mpui .plan-compare-table .plan-grid-market .plan-grid-bad {background:color-mix(in srgb,var(--a-bad) 10%,var(--plan-row))}
 @media(max-width:720px){.mpui .op-direction-editor-grid{grid-template-columns:1fr}.mpui .op-direction-values strong{font-size:16px}.mpui .op-plan-overview .op-direction-values strong{font-size:23px}}
 .mpui .plan-allocation label{display:flex;align-items:center;gap:8px}
 .mpui .plan-allocation td input{width:88px}

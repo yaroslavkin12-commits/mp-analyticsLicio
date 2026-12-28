@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { getLicioWeeklyActual, getLicioWeeklyPlan, saveLicioWeeklyPlan } from '../api';
 import { buildLicioWeekly, mainMetrics, platforms, secondaryMetrics } from '../lib/licioWeeklyModel';
+import './ads2.css';
 import './licioWeekly.css';
 
 const moscowMonth = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(new Date()).slice(0, 7);
@@ -35,11 +36,11 @@ function PlanEditor({ month, categories, initial, initialPlatform, onClose, onSa
   }
   return <dialog ref={ref} aria-label="План Licio по категориям" onCancel={event => { event.preventDefault(); if (!saving) onClose(); }}>
     <form className="lw-editor" onSubmit={save}>
-      <div className="lw-details-head"><h3>План по категориям · {month}</h3><button type="button" disabled={saving} onClick={onClose}>Закрыть</button></div>
+      <div className="lw-details-head"><h3>План по категориям · {month}</h3><button className="a-btn ghost" type="button" disabled={saving} onClick={onClose}>Закрыть</button></div>
       <fieldset disabled={saving}>
-        <div className="lw-filters" role="group" aria-label="Площадка плана">
+        <div className="a-seg lw-filters" role="group" aria-label="Площадка плана">
           {Object.entries({ ozon: 'Ozon', wb: 'WB', workshop: 'Цех · общий' }).map(([id, name]) =>
-            <button type="button" key={id} aria-pressed={id === platform} onClick={() => setPlatform(id)}>{name}</button>)}
+            <button type="button" key={id} className={id === platform ? 'on' : ''} aria-pressed={id === platform} onClick={() => setPlatform(id)}>{name}</button>)}
         </div>
         <div className="lw-scroll"><table><thead><tr><th>Категория</th>{fields.map(([id, name, unit]) => <th key={id}>{name}, {unit}</th>)}</tr></thead>
           <tbody>{categories.map(name => <tr key={name}><th scope="row">{name}</th>{fields.map(([id, label, unit]) =>
@@ -47,7 +48,7 @@ function PlanEditor({ month, categories, initial, initialPlatform, onClose, onSa
               max={['margin','buyoutRate'].includes(id) ? 100 : undefined} aria-label={name + ' · ' + label} value={draft[platform]?.[name]?.[id] ?? ''}
               placeholder="—" onChange={event => change(name, id, event.target.value)} /></td>)}</tr>)}</tbody></table></div>
         <p className="lw-note">{platform === 'workshop' ? 'План и факт цеха вводятся вручную за месяц.' : 'Начисления рассчитываются из плановых выкупов и среднего поступления. План в штуках распределяется по календарным дням.'}</p>
-        <button className="lw-edit-button" type="submit">{saving ? 'Сохраняем…' : 'Сохранить план'}</button>
+        <button className="a-btn primary" type="submit">{saving ? 'Сохраняем…' : 'Сохранить план'}</button>
       </fieldset>
       {error && <p className="lw-panel-error" role="alert">{error}</p>}
     </form>
@@ -62,7 +63,7 @@ function WeekChart({ row, weeks, week, setWeek, metric, name, unit }) {
   const min = Math.min(0, ...values), max = Math.max(1, ...values);
   const position = value => 94 * (value - min) / (max - min);
   const zero = position(0);
-  return <section className="lw-insight" aria-label="Динамика выбранной категории">
+  return <section className="a-card lw-insight" aria-label="Динамика выбранной категории">
     <div className="lw-block-head"><h3>{row.name}</h3><span>{week === null ? 'За месяц' : weeks[week].label}</span></div>
     <div className="lw-insight-main"><strong>{show(actual)}</strong><span>{unit} · {name}</span></div>
     <small>План на дату {show(target, unit)}{current.through[metric === 'orders' ? 'orders' : 'finance'] && ' · по ' + dateLabel(current.through[metric === 'orders' ? 'orders' : 'finance'])}{delta !== null && <> · <b className={delta < 0 ? 'lw-lag' : ''}>{delta > 0 ? '+' : ''}{show(delta, unit)}</b></>}</small>
@@ -113,28 +114,31 @@ export default function LicioWeeklyPlan({ active = true }) {
   const onlyWbOrders = market !== 'ozon' && actual?.to && (!wb?.financialPayout || !wb?.finance?.mx || wb.finance.mx < actual.to);
   const weeks = model.weeks.map(w => ({ ...w, label: w.label + ' · ' + w.from.slice(5, 7) }));
 
-  return <div className="licio-weekly">
-    <header className="lw-header"><div><div className="lw-brand">Licio <span> / </span> Продажи</div><h2>План / факт</h2></div>
+  return <div className="mpui licio-weekly">
+    <header className="a-top lw-header"><h1>План / факт</h1>
       <div className="lw-header-actions"><label>Месяц <input type="month" value={month} onChange={event => {
         if (event.target.value) { setMonth(event.target.value); setWeek(null); setCategory(''); }
-      }} /></label><button type="button" className="lw-edit-button" disabled={!plan} onClick={() => setEditing(true)}>Настроить план</button></div>
+      }} /></label></div>
+      <div className="a-seg lw-filters" role="group" aria-label="Площадка">
+        {Object.entries(platforms).map(([id, name]) => <button type="button" key={id} className={market === id ? 'on' : ''} aria-pressed={market === id} onClick={() => setMarket(id)}>{name}</button>)}
+      </div>
+      <button type="button" className="a-btn primary" disabled={!plan} onClick={() => setEditing(true)}>Настроить план</button>
+      <small className="lw-status">{actual?.to ? 'Закрытые дни по ' + dateLabel(actual.to) : !actual && !actualError ? 'Загружаем факт…' : 'Нет завершённых дней'}</small>
     </header>
-    <div className="lw-toolbar"><div className="lw-filters" role="group" aria-label="Площадка">
-      {Object.entries(platforms).map(([id, name]) => <button type="button" key={id} aria-pressed={market === id} onClick={() => setMarket(id)}>{name}</button>)}
-    </div><small>{actual?.to ? 'Закрытые дни по ' + dateLabel(actual.to) : !actual && !actualError ? 'Загружаем факт…' : 'Нет завершённых дней'}</small></div>
     {(planError || actualError) && <p className="lw-panel-error" role="alert">{[planError, actualError].filter(Boolean).join(' · ')} <button type="button" onClick={() => setReload(x => x + 1)}>Повторить</button></p>}
     <div className="lw-kpis" aria-label="Итого за месяц">{mainMetrics.map(([key, name, unit]) => {
       const month = model.total.month, score = fraction(month.fact[key], month.expected[key]);
-      return <div className="lw-kpi" key={key}><small>{name}</small><strong>{show(month.fact[key])} <span>{unit}</span></strong>
+      return <div className="a-kpi lw-kpi" key={key}><small>{name}</small><strong>{show(month.fact[key])} <span>{unit}</span></strong>
         <small><span>План месяца {show(month.plan[key])}</span>{score !== null && <b className={score < 90 ? 'lw-lag' : ''}>{score}% на дату</b>}</small></div>;
     })}</div>
     {onlyWbOrders && <p className="lw-note">Начисления WB пока не покрывают весь выбранный период. Общий факт рассчитан по совпадающим датам. Дата расчёта показана рядом с графиком.</p>}
     <div className="lw-workspace">
-      <section className="lw-board" aria-label="План по неделям">
+      <section className="a-card lw-board" aria-label="План по неделям">
         <div className="lw-block-head"><h3>Как идём по неделям</h3>
-          <select aria-label="Недельный показатель" value={metric} onChange={event => setMetric(event.target.value)}>
-            {mainMetrics.map(([id, name]) => <option value={id} key={id}>{name}</option>)}
-          </select>
+          <div className="a-seg lw-metrics" role="group" aria-label="Недельный показатель">
+            {mainMetrics.map(([id, name]) => <button type="button" className={metric === id ? 'on' : ''} aria-pressed={metric === id}
+              onClick={() => setMetric(id)} key={id}>{name}</button>)}
+          </div>
         </div>
         <small>Факт от плана на дату · отставание ниже 90%</small>
         <div className="lw-scroll"><table><thead><tr><th scope="col">Категория</th>{weeks.map(w => <th scope="col" key={w.from}>{w.label}</th>)}<th scope="col">Месяц</th></tr></thead>
@@ -151,7 +155,7 @@ export default function LicioWeeklyPlan({ active = true }) {
       </section>
       <WeekChart row={selected} weeks={weeks} week={week} setWeek={setWeek} metric={metric} name={metricName} unit={unit} />
     </div>
-    <section className="lw-details" aria-label="Показатели выбранной категории">
+    <section className="a-card lw-details" aria-label="Показатели выбранной категории">
       <div className="lw-details-head"><h3>{selected.name} · показатели за месяц</h3><span>{platforms[market]}</span></div>
       <div className="lw-detail-grid">{[...mainMetrics, ...secondaryMetrics].map(([key, name, unit]) =>
         <div className="lw-detail-cell" key={key}><small>{name}{key === 'workshop' ? ' · обе площадки' : ''}</small>

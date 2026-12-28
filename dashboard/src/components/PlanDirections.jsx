@@ -77,18 +77,17 @@ export function DirectionValues({ compare, dates, compact = false, forecast = fa
   </div>;
 }
 
-export function DirectionOverview({ groups, selected, category, onSelect, onCategory, compare, scope, dates, errors, children }) {
+export function DirectionOverview({ groups, selected, category, onSelect, onCategory, compare, scope, dates, errors }) {
   const current = groups.find(group => group.id === selected);
   const status = paths => !paths.length ? 'Добавьте категории' : paths.some(path => errors.has(path)) ? 'Не удалось загрузить часть данных' : null;
   return <>
-    <div className="op-directions-board" aria-label="Направления бизнеса">
+    {groups.length > 1 && <div className="op-directions-board" aria-label="Направления бизнеса">
       {groups.map(group => <button type="button" className={`a-card op-direction-card${selected === group.id ? ' selected' : ''}`} key={group.id} aria-pressed={selected === group.id} onClick={() => onSelect(group.id)}>
         <div className="op-direction-title"><b>{group.name}</b><span>{group.paths.length} кат.</span></div>
         {status(group.paths) ? <span className="a-hint">{status(group.paths)}</span> : <DirectionValues compare={compare(group.paths,scope)} dates={dates} compact />}
       </button>)}
-    </div>
-    {children}
-    {current && <section className="a-card op-directions-comparison" aria-label={`Категории направления ${current.name}`}>
+    </div>}
+    {current?.paths.length > 1 && <section className="a-card op-directions-comparison" aria-label={`Категории направления ${current.name}`}>
       <div className="op-direction-title"><h3>{current.name}</h3><span>Сравнение категорий · {current.paths.length}</span></div>
       <div className="op-direction-category-grid">{current.paths.map(path => <button type="button" className={`op-direction-category${category === path ? ' selected' : ''}`} key={path} aria-pressed={category === path} onClick={() => onCategory(category === path ? '' : path)}>
         <b>{displayPath(path)}</b>{errors.has(path) ? <span className="a-hint">Не удалось загрузить данные</span> : <DirectionValues compare={compare([path],scope)} dates={dates} />}
