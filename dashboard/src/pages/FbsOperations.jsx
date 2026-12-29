@@ -37,14 +37,22 @@ export default function FbsOperations({ active, fullWidth, onlyFbs, setExpanded 
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
+    const timeout = setTimeout(() => {
+      controller.abort();
+      setStatus({ error: 'FBS Control не ответил за 15 секунд. Попробуйте обновить раздел.' });
+    }, 15_000);
     fetch(url + 'api/real', { cache: 'no-store', signal: controller.signal }).then(async response => {
-      if (response.ok) return setStatus({ ready: true });
+      if (controller.signal.aborted) return;
+      if (response.ok) return setStatus({ ready:true });
       const result = await response.json().catch(() => ({}));
-      setStatus({ error: result.error || 'Не удалось открыть FBS Control' });
+      if (!controller.signal.aborted) setStatus({ error: result.error || 'Не удалось открыть FBS Control' });
     }).catch(() => {
       if (!controller.signal.aborted) setStatus({ error: 'Не удалось подключиться к FBS Control' });
-    });
-    return () => controller.abort();
+    }).finally(() => clearTimeout(timeout));
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
   }, [active, attempt]);
 
   if (status.ready) return <iframe
