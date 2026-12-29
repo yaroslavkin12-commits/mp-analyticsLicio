@@ -222,8 +222,8 @@ function PenaltyAmount({ item, posting }) {
   </div>
 }
 
-async function request(path, data) {
-  const res = await fetch(path, data === undefined ? undefined : {
+async function request(path, data, signal) {
+  const res = await fetch(path, data === undefined ? { signal } : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   })
   const value = await res.json()
@@ -231,18 +231,32 @@ async function request(path, data) {
   return value
 }
 
-function useData(path, revision) {
+function useData(path, revision, interval = 0) {
   const [result, setResult] = useState({ path: '', data: null, error: '' })
   useEffect(() => {
     if (!path) return
-    let current = true
-    request(path).then(data => {
-      if (current) setResult({ path, data, error: '' })
-    }, error => {
-      if (current) setResult({ path, data: null, error: error.message })
-    })
-    return () => { current = false }
-  }, [path, revision])
+    const controller = new AbortController()
+    let timer
+    async function load() {
+      try {
+        const data = await request(path, undefined, controller.signal)
+        if (!controller.signal.aborted) setResult({ path, data, error: '' })
+      } catch (error) {
+        if (!controller.signal.aborted) setResult({ path, data: null, error: error.message })
+      } finally {
+        if (interval && !controller.signal.aborted) timer = setTimeout(poll, interval)
+      }
+    }
+    function poll() {
+      if (document.hidden) timer = setTimeout(poll, interval)
+      else void load()
+    }
+    void load()
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
+  }, [path, revision, interval])
   return path && result.path === path ? result : { data: null, error: '' }
 }
 
@@ -289,7 +303,7 @@ function App() {
   const [confirmationReason, setConfirmationReason] = useState('')
   const base = api + mode + '/' + accountId
   const rootData = useData(api + mode, revision)
-  const meta = useData(base, revision)
+  const meta = useData(base, revision, 2000)
   const refresh = () => setRevision(x => x + 1)
   useEffect(() => {
     if (!embedded || window.parent === window) return
@@ -306,10 +320,6 @@ function App() {
     window.parent.postMessage({ type: 'fbs:ready' }, window.location.origin)
     return () => window.removeEventListener('message', receive)
   }, [])
-  useEffect(() => {
-    const timer = setInterval(() => setRevision(x => x + 1), meta.data?.account.busy ? 2000 : 10000)
-    return () => clearInterval(timer)
-  }, [meta.data?.account.busy])
   useEffect(() => {
     const refreshVisible = () => {
       if (!document.hidden) setRevision(x => x + 1)
@@ -449,7 +459,7 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
   const [downloading, setDownloading] = useState(false)
   const [downloadError, setDownloadError] = useState('')
   const scope = '?warehouse=' + warehouse.id
-  const state = useData(base + '/postings' + scope + '&day=' + day, revision)
+  const state = useData(base + '/postings' + scope + '&day=' + day + '&compact=1', revision, 10000)
   const data = state.data
   const rows = data?.rows ?? []
   const q = find.trim().toLocaleLowerCase('ru')
@@ -659,7 +669,7 @@ function Postings({ base, warehouse, enabled, account, mode, revision, working, 
         days={(data.accountingDays ?? []).filter(entry => entry.day < warehouse.today)} day={day} working={downloading}
         openHistory={openHistory}
         openDay={date => { setDate(date); setFind(''); setColumnFilters({}) }}
-        exportDay={date => downloadForAccounting(date, rows.filter(row => row.eligible && row.actualDay === date).map(row => row.item))}/>}
+        exportDay={date => downloadForAccounting(date, data.exportItemsByDay?.[date] ?? rows.filter(row => row.eligible && row.actualDay === date).map(row => row.item))}/>}
       {filter === 'reconcile' && <div className="accounting-help"><span>
         Для выгрузки выберите невнесённые позиции с одной датой фактической передачи.
         {' '}{!account.price_verified ? 'Сначала подтвердите сверку цены в настройках.' :
@@ -772,7 +782,7 @@ function ControlBadge({ row }) {
 }
 
 function PostingDetail({ path, revision, close, reasons, mutate, working, zone }) {
-  const { data, error } = useData(path, revision)
+  const { data, error } = useData(path, revision, 10000)
   const [draft, setDraft] = useState(null)
   const latest = data?.notes[0]
   const note = draft ?? { reason: latest?.reason ?? reasons[0], comment: latest?.comment ?? '', reply: latest?.reply ?? '' }
@@ -813,7 +823,7 @@ function PostingDetail({ path, revision, close, reasons, mutate, working, zone }
 
 function HistoryPage({ base, warehouse, enabled, chooseWarehouse, account, revision, working, mutate, ask }) {
   const scope = '?warehouse=' + warehouse.id
-  const { data, error } = useData(base + '/history' + scope, revision)
+  const { data, error } = useData(base + '/history' + scope, revision, 10000)
   const [detail, setDetail] = useState(null)
   const current = data?.batches.find(b => b.id === detail)
   const columns = [
@@ -884,7 +894,7 @@ function FinancePage({ base, revision, mode, enabled, working, mutate, moscowDay
   const [period, setPeriod] = useState({ from: offsetDay(moscowDay, -6), to: moscowDay })
   const valid = period.from && period.to && period.from <= period.to && offsetDay(period.from, 30) >= period.to && period.to <= moscowDay
   const path = base + '/finance' + (warehouse ? '/' + warehouse : '') + '?from=' + period.from + '&to=' + period.to
-  const { data, error } = useData(valid ? path : null, revision)
+  const { data, error } = useData(valid ? path : null, revision, 10000)
   const stats = [
     { id: 'rating', label: 'Индекс ошибок Ozon', value: data?.rating == null ? '—' : number(data.rating) + '%', description: 'По кабинету, за последние 14 дней', icon: ShieldAlert },
     { id: 'late', label: 'Нарушения графика', value: data ? number(data.late) : '—', description: 'По внутренним срокам склада', icon: ClipboardList, tone: 'danger' },

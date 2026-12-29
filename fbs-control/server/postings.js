@@ -107,20 +107,19 @@ export function rowsFor(store, warehouse, day, now = nowUtc(), account = null) {
     const [controlId, statusLabel, action] = control(row, day, now)
     const zone = row.shift_zone ?? account?.warehouseZone ?? 'Asia/Novosibirsk'
     const actualDay = row.handed_at ? local(row.handed_at, zone).slice(0, 10) : null
-    const receiptDay = row.received ? local(row.received, zone).slice(0, 10) : null
-    const earliestDay = actualDay ?? receiptDay
+    const earliestDay = actualDay ?? (row.handed && row.received ? local(row.received, zone).slice(0, 10) : null)
     const legacyCandidate = Boolean(row.handed && (!account?.start_day || !earliestDay || earliestDay < account.start_day))
     const cancellationAfterHandoff = (row.had_cancellation || cancelledStatuses.has(row.status)) && (row.handed || row.cancel_after)
     const returnReview = Boolean(cancellationAfterHandoff && !row.return_review_outcome && (!legacyCandidate || row.accounting))
     const couldShip = row.active && row.handed && !row.return_status && !cancelledStatuses.has(row.status) && !cancellationAfterHandoff
     const accountingAction = couldShip && !row.accounting && !actualDay ? 'Уточнить время передачи' : action
     const exportable = Boolean(couldShip && actualDay && row.price != null && row.offer && account?.price_verified && !row.accounting)
-    return { ...row, controlId, statusLabel, action: accountingAction, actualDay, legacyCandidate, returnReview,
+    return Object.assign(row, { controlId, statusLabel, action: accountingAction, actualDay, legacyCandidate, returnReview,
       eligible: exportable && !legacyCandidate,
       reconcileEligible: exportable && Boolean(account?.start_day) && actualDay < account.start_day,
       forAccounting: Boolean(couldShip && !['confirmed', 'legacy'].includes(row.accounting)),
       problem: unresolved.has(controlId) && row.shift_day <= day,
-    }
+    })
   }).sort((a, b) => Number(b.controlId === 'carry') - Number(a.controlId === 'carry')
     || (a.deadline ?? 'z').localeCompare(b.deadline ?? 'z') || a.number.localeCompare(b.number) || a.item - b.item)
 }
@@ -150,7 +149,6 @@ export function viewRows(store, warehouse, account, day, now = nowUtc()) {
   const breakdown = { inPlan: 0, earlier: 0, later: 0, cancelled: 0, unplanned: 0,
     planPending: 0, planUnknown: 0, planOtherDay: 0, byDeadline: 0, afterDeadline: 0 }
   for (const row of rows) {
-    const orderDay = row.received ? local(row.received, row.shift_zone ?? schedules.at(-1)?.zone ?? 'Asia/Novosibirsk').slice(0, 10) : null
     row.tags = []
     if (row.active && plan(row)) {
       row.tags.push('plan')
@@ -183,8 +181,11 @@ export function viewRows(store, warehouse, account, day, now = nowUtc()) {
     if (['confirmed', 'legacy'].includes(row.accounting)) row.tags.push('tracked')
     if (following && !row.handed && row.shift_day === following && row.controlId === 'next') row.tags.push('next')
     if (cancelledStatuses.has(row.status)) row.tags.push('cancel')
-    if (row.shift_day === day || actual(row) || row.problem || row.tags.includes('next')
-        || (!row.shift_day && (orderDay === day || (!row.handed && !cancelledStatuses.has(row.status))))) row.tags.push('all')
+    const unscheduled = !row.shift_day && (
+      (!row.handed && !cancelledStatuses.has(row.status)) ||
+      (row.received && local(row.received, row.shift_zone ?? schedules.at(-1)?.zone ?? 'Asia/Novosibirsk').slice(0, 10) === day)
+    )
+    if (row.shift_day === day || actual(row) || row.problem || row.tags.includes('next') || unscheduled) row.tags.push('all')
   }
   return { rows, breakdown, nextShiftDay: following, accountingDays: [...accountingDays.values()].sort((a, b) => b.day.localeCompare(a.day)),
     counts: Object.fromEntries(['plan', 'actual', 'problem', 'accounting'].map(tag => [

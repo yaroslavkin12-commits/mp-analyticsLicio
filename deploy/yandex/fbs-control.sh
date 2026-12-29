@@ -22,7 +22,7 @@ User=mp
 WorkingDirectory=$app
 Environment=FBS_CONTROL_DATA=$data
 Environment=FBS_CONTROL_PORT=4174
-ExecStart=$runtime --prof --logfile=$data/fbs-cpu.log server/index.js
+ExecStart=$runtime server/index.js
 Restart=on-failure
 RestartSec=5
 

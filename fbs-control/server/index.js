@@ -120,6 +120,7 @@ export function startServer({ directory = process.env.FBS_CONTROL_DATA || join(r
   const vault = makeVault(directory)
   const sync = syncService(real, vault)
   const interval = auto ? setInterval(sync.refreshDue, postingSyncInterval) : null
+  const postingsCache = new Map()
 
   async function handle(req, res) {
     res.setHeader('Cache-Control', 'no-store')
@@ -202,9 +203,31 @@ export function startServer({ directory = process.env.FBS_CONTROL_DATA || join(r
       return json(res, { ok: true })
     }
     if (action === 'postings' && method === 'GET' && day) {
-      const now = nowUtc()
-      return json(res, { ...viewRows(store, warehouse.id, account, day, now),
-        shift: dispatchShiftOn(day, schedulesFor(store, warehouse.id)) })
+      const compact = url.searchParams.get('compact') === '1'
+      const key = JSON.stringify([mode, warehouse.id, day, compact])
+      let cached = postingsCache.get(key)
+      if (!cached || cached.lastSync !== account.last_sync || cached.expires <= Date.now()) {
+        const view = viewRows(store, warehouse.id, account, day, nowUtc())
+        if (compact) {
+          const exportItemsByDay = {}
+          for (const row of view.rows) {
+            if (row.eligible) (exportItemsByDay[row.actualDay] ??= []).push(row.item)
+          }
+          view.exportItemsByDay = exportItemsByDay
+          view.rows = view.rows.filter(row => row.tags.length || (row.legacyCandidate && !row.accounting))
+        }
+        const body = Buffer.from(JSON.stringify({ ...view,
+          shift: dispatchShiftOn(day, schedulesFor(store, warehouse.id)) }))
+        postingsCache.delete(key)
+        // Keep only a few recent responses and bound their total memory use.
+        if (body.length <= 16 * 1024 * 1024) {
+          if (postingsCache.size === 4) postingsCache.delete(postingsCache.keys().next().value)
+          postingsCache.set(key, { body, lastSync: account.last_sync, expires: Date.now() + 15_000 })
+        }
+        cached = { body }
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+      return res.end(cached.body)
     }
     if (action === 'posting' && method === 'GET') return json(res, postingDetails(store, warehouse.id, arg))
     if (action === 'posting' && method === 'POST') {
@@ -232,7 +255,9 @@ export function startServer({ directory = process.env.FBS_CONTROL_DATA || join(r
     throw new InputError('Действие не найдено.', 404)
   }
   const server = createServer((req, res) => {
-    handle(req, res).catch(error => {
+    handle(req, res).finally(() => {
+      if (req.method === 'POST') postingsCache.clear()
+    }).catch(error => {
       if (res.headersSent) return res.destroy()
       if (error instanceof InputError) json(res, { error: error.message }, error.status)
       else {

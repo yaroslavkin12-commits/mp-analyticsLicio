@@ -29,21 +29,6 @@ if [[ "$before" != '200 '* ]]; then
   static=$(probe '/')
 fi
 boot=$(printf '%s\n' "$journal" | grep -cE '^FBS Control —' || true)
-profile=
-if [[ "$before" != '200 '* && "$pid" =~ ^[1-9][0-9]*$ ]]; then
-  for log in "$state_dir"/fbs-control/isolate-*-"$pid"-fbs-cpu.log; do
-    [[ -s "$log" ]] || continue
-    sample_log=$(mktemp)
-    awk '/^tick,/ && ++ticks>15000 {exit} {print}' "$log" > "$sample_log"
-    profile=$(timeout 18s "/proc/$pid/exe" --prof-process "$sample_log" 2>/dev/null |
-      awk '/^ \[JavaScript\]|^ \[C\+\+\]/{left=4;next} /^ \[/{left=0} left>0 && $1 ~ /^[0-9]+$/ {print;left--}' |
-      sed -E 's#(/[^ ]*/)([^ /]+:[0-9]+:[0-9]+)#\2#g' |
-      tr -cd '[:alnum:] ._:<>+,%~\n-' | paste -sd '|' - | cut -c1-450)
-    rm -f -- "$sample_log"
-    break
-  done
-fi
-printf 'fbsCpuProfile=%s\n' "$profile"
 printf 'fbsStaticProbe=%s\nfbsMainSample=%s / %s\nfbsBootLines=%s\n' "$static" "$cpu_before" "$cpu_after" "$boot"
 after=
 action=
