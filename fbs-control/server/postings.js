@@ -145,7 +145,7 @@ export function viewRows(store, warehouse, account, day, now = nowUtc()) {
   const actual = row => row.actualDay === day
   const shiftDeadline = shiftOn(day, schedules)?.deadline
   const accountingDays = new Map()
-  const penalties = confirmedPenalties(store, warehouse)
+  let penalties
   const breakdown = { inPlan: 0, earlier: 0, later: 0, cancelled: 0, unplanned: 0,
     planPending: 0, planUnknown: 0, planOtherDay: 0, byDeadline: 0, afterDeadline: 0 }
   for (const row of rows) {
@@ -165,6 +165,7 @@ export function viewRows(store, warehouse, account, day, now = nowUtc()) {
     }
     if (problemForDay(row, day)) {
       row.tags.push('problem')
+      penalties ??= confirmedPenalties(store, warehouse)
       row.postingPenalty = penalties.get(JSON.stringify([row.number,null])) ?? null
       row.itemPenalty = penalties.get(JSON.stringify([row.number,row.sku])) ?? null
     }

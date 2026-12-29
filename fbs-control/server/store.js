@@ -107,6 +107,11 @@ CREATE TABLE return_review_resolutions (
 PRAGMA user_version=5;
 `
 
+const penaltyLookup = `
+CREATE INDEX IF NOT EXISTS charges_penalty_posting ON charges(account,posting_number) WHERE kind='penalty';
+PRAGMA user_version=6;
+`
+
 export function openStore(directory, demo = false) {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const file = join(directory, demo ? 'demo.sqlite' : 'fbs.sqlite')
@@ -133,7 +138,8 @@ export function openStore(directory, demo = false) {
   if (version < 3) transaction(() => db.exec(reconciledBatches))
   if (version < 4) transaction(() => db.exec(bulkHandoffs))
   if (version < 5) transaction(() => db.exec(returnReviews))
-  if (version > 5) throw new Error('Версия базы новее версии приложения.')
+  if (version < 6) transaction(() => db.exec(penaltyLookup))
+  if (version > 6) throw new Error('Версия базы новее версии приложения.')
   async function snapshot() {
     const base = demo ? 'demo' : 'fbs'
     const destination = join(directory, base + '-backup-' + new Date().toISOString().replaceAll(':', '-') + '.sqlite')

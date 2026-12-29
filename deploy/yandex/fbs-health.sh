@@ -28,6 +28,16 @@ static=
 if [[ "$before" != '200 '* ]]; then
   static=$(probe '/')
 fi
+postings=
+if [[ "$before" == '200 '* ]]; then
+  path=$(curl -fsS --max-time 3 http://127.0.0.1:4174/api/real/defly 2>/dev/null |
+    python3 -c 'import json,sys,datetime
+d=json.load(sys.stdin)
+w=next((w for w in d["warehouses"] if w["enabled"]), None)
+if w: print("/api/real/defly/postings?warehouse=%d&day=%s&compact=1" % (int(w["id"]), datetime.date.fromisoformat(w["today"])))' 2>/dev/null) || path=
+  if [[ -n "$path" ]]; then postings=$(probe "$path"); fi
+fi
+printf 'fbsPostingsProbe=%s\n' "$postings"
 boot=$(printf '%s\n' "$journal" | grep -cE '^FBS Control —' || true)
 printf 'fbsStaticProbe=%s\nfbsMainSample=%s / %s\nfbsBootLines=%s\n' "$static" "$cpu_before" "$cpu_after" "$boot"
 after=
