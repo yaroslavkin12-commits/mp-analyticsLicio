@@ -7,8 +7,8 @@ state_dir=/var/lib/mp
 systemctl is-enabled --quiet "$unit" || exit 0
 
 probe() {
-  curl --silent --max-time 8 --output /dev/null --write-out '%{http_code} %{time_total}' \
-    http://127.0.0.1:4174/api/real || true
+  curl --silent --max-time 8 --output /dev/null --write-out '%{http_code} %{time_total} %{time_connect}' \
+    "http://127.0.0.1:4174${1:-/api/real}" || true
 }
 
 state=$(systemctl show "$unit" -p ActiveState --value 2>/dev/null)
@@ -16,7 +16,20 @@ result=$(systemctl show "$unit" -p Result --value 2>/dev/null)
 restarts=$(systemctl show "$unit" -p NRestarts --value 2>/dev/null)
 journal=$(journalctl -u "$unit" --since '2 hours ago' -n 250 --no-pager -o cat 2>/dev/null || true)
 codes=$(printf '%s\n' "$journal" | grep -oiE 'SQLITE_[A-Z_]+|ERR_SQLITE_ERROR|EADDRINUSE|ENOSPC|EACCES|ENOMEM|out of memory|start request repeated too quickly' | sort -u | paste -sd ',' -)
+pid=$(systemctl show "$unit" -p MainPID --value 2>/dev/null)
+sample() {
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 0
+  awk '{print $3, $14 + $15}' "/proc/$pid/stat" 2>/dev/null || true
+}
+cpu_before=$(sample)
 before=$(probe)
+cpu_after=$(sample)
+static=
+if [[ "$before" != '200 '* ]]; then
+  static=$(probe '/')
+fi
+boot=$(printf '%s\n' "$journal" | grep -cE '^FBS Control:|^FBS Control доступен' || true)
+printf 'fbsStaticProbe=%s\nfbsMainSample=%s / %s\nfbsBootLines=%s\n' "$static" "$cpu_before" "$cpu_after" "$boot"
 after=
 action=
 if [[ "$before" != '200 '* ]]; then
