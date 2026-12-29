@@ -2,9 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { authLogout } from '../api';
 
 const url = '/api/fbs-operations/';
+const timeoutError = 'FBS Control не ответил за 15 секунд. Попробуйте обновить раздел.';
 
 export default function FbsOperations({ active, fullWidth, onlyFbs, setExpanded }) {
   const iframe = useRef(null);
+  const frameTimeout = useRef(null);
   const [status, setStatus] = useState({ loading: true });
   const [attempt, retry] = useState(0);
 
@@ -39,7 +41,7 @@ export default function FbsOperations({ active, fullWidth, onlyFbs, setExpanded 
     const controller = new AbortController();
     const timeout = setTimeout(() => {
       controller.abort();
-      setStatus({ error: 'FBS Control не ответил за 15 секунд. Попробуйте обновить раздел.' });
+      setStatus({ error:timeoutError });
     }, 15_000);
     fetch(url + 'api/real', { cache: 'no-store', signal: controller.signal }).then(async response => {
       if (controller.signal.aborted) return;
@@ -55,9 +57,25 @@ export default function FbsOperations({ active, fullWidth, onlyFbs, setExpanded 
     };
   }, [active, attempt]);
 
+  useEffect(() => {
+    if (!status.ready) return;
+    frameTimeout.current = setTimeout(() => setStatus({ error:timeoutError }), 15_000);
+    return () => clearTimeout(frameTimeout.current);
+  }, [status.ready]);
+
+  function handleFrameLoad() {
+    clearTimeout(frameTimeout.current);
+    const document = iframe.current?.contentDocument;
+    if (document?.contentType === 'application/json' || !document) {
+      setStatus({ error:'Сервер FBS Control недоступен. Попробуйте обновить раздел.' });
+      return;
+    }
+    sendLayout();
+  }
+
   if (status.ready) return <iframe
     ref={iframe}
-    onLoad={sendLayout}
+    onLoad={handleFrameLoad}
     title="FBS Control"
     src={url}
     style={{ display:'block', width:'100%', height:'100%', border:0, background:'#f3f5f8' }}
