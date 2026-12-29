@@ -37,6 +37,10 @@ fi
 # Изменение migrate.stamp больше не перезаписывает рабочую базу.
 # Отметка, что обновлялка жива.
 st checkedAt="$(date -Is)"
+if [ -f "$APP/deploy/yandex/fbs-health.sh" ]; then
+  mapfile -t fbs_status < <(bash "$APP/deploy/yandex/fbs-health.sh")
+  if (("${#fbs_status[@]}")); then st "${fbs_status[@]}"; fi
+fi
 
 # Видимость одноразовой подготовки базы без публикации содержимого журналов.
 if [ -f /var/log/mp-migrate-safe.log ]; then
