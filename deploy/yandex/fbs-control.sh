@@ -22,7 +22,7 @@ User=mp
 WorkingDirectory=$app
 Environment=FBS_CONTROL_DATA=$data
 Environment=FBS_CONTROL_PORT=4174
-ExecStart=$runtime server/index.js
+ExecStart=$runtime --prof --logfile=$data/fbs-cpu.log server/index.js
 Restart=on-failure
 RestartSec=5
 
@@ -34,7 +34,11 @@ systemctl daemon-reload
 systemctl enable mp-fbs-control.service
 systemctl restart mp-fbs-control.service
 curl --fail --silent --retry 5 --retry-connrefused --retry-delay 1 --max-time 10 http://127.0.0.1:4174/api/real >/dev/null
-mkdir -p /etc/systemd/system/mp.service.d
-printf '[Service]\nEnvironment=FBS_OPERATIONS_PORT=4174\n' > /etc/systemd/system/mp.service.d/fbs-control.conf
-systemctl daemon-reload
-systemctl restart mp.service
+proxy_config=/etc/systemd/system/mp.service.d/fbs-control.conf
+proxy_settings=$'[Service]\nEnvironment=FBS_OPERATIONS_PORT=4174'
+if [[ "$(cat "$proxy_config" 2>/dev/null)" != "$proxy_settings" ]]; then
+  mkdir -p /etc/systemd/system/mp.service.d
+  printf '%s\n' "$proxy_settings" > "$proxy_config"
+  systemctl daemon-reload
+  systemctl restart mp.service
+fi
