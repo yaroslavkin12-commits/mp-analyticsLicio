@@ -1071,7 +1071,7 @@ function WarehouseForm({ warehouse, account, base, working, mutate }) {
     <div className="monitor"><label className="check-label"><input type="checkbox" checked={enabled}
       onChange={e => setEnabled(e.target.checked)}/> Включить в мониторинг</label>
       <button className="button small" disabled={working || Boolean(warehouse.enabled) === enabled} onClick={() =>
-        mutate(path, { enabled }, 'Мониторинг обновлён')}>Сохранить</button></div>
+        mutate(path, { enabled }, 'Мониторинг обновлён')}>Сохранить мониторинг</button></div>
     {warehouse.schedules.length > 0 && <details className="audit"><summary>Версии графика · {warehouse.schedules.length}</summary>
       {warehouse.schedules.map(v => <p key={v.effective}>{dateText(v.effective)} · {v.zone} · {v.cutoff}–{v.deadline}<br/>
         {v.weekdays.map(d => weekdayNames[d-1]).join(', ')} · {v.dispatchDelay ? 'Отгрузка на следующий рабочий день' : 'Отгрузка в день приёма'}</p>)}</details>}
@@ -1096,10 +1096,14 @@ function WarehouseForm({ warehouse, account, base, working, mutate }) {
         <label>Крайнее время отгрузки<input required type="time" value={rule.deadline} onChange={e => set('deadline',e.target.value)}/></label>
       </div>
       {rule.dispatchDelay === 1 && <p>Заказы, принятые до окончания приёма, планируются на следующий рабочий день. Выходные и праздники пропускаются.</p>}
-      <label>Рабочие дни</label>
-      <div className="weekdays">{weekdayNames.map((day,i) => <button key={day} type="button"
+      <label id="warehouse-weekdays-label">Рабочие дни</label>
+      <div className="weekdays" role="group" aria-labelledby="warehouse-weekdays-label"
+        aria-describedby={!rule.weekdays.length ? 'warehouse-weekdays-hint' : undefined}>{weekdayNames.map((day,i) => <button key={day} type="button"
         aria-pressed={rule.weekdays.includes(i+1)} className={rule.weekdays.includes(i+1) ? 'active' : ''} onClick={() => set('weekdays',
           rule.weekdays.includes(i+1) ? rule.weekdays.filter(x => x !== i+1) : [...rule.weekdays,i+1].sort())}>{day}</button>)}</div>
+      {!rule.weekdays.length && <p id="warehouse-weekdays-hint" role="status">
+        Выберите хотя бы один рабочий день, чтобы сохранить график.
+      </p>}
       <div className="exceptions"><b>Праздники и исключения</b>
         {Object.entries(rule.exceptions).sort().map(([day, value]) => <div className="exception" key={day}><span>{dateText(day)} · {value ? value.cutoff + '–' + value.deadline : 'Выходной'}</span>
           <button type="button" className="icon-only" aria-label={'Удалить исключение ' + day} onClick={() =>
